@@ -26,13 +26,26 @@
 //! rule, so the first irrep's start is exactly the single start of a structure without symmetry.
 //! A projected start (orbitals of a degenerate set) is signed by its AO form C_v kappa C_o^T: the
 //! largest element positive, which is a property of the rotation, not of the eigensolver's basis.
+//! Where the irrep's share of the pairs between the two orbitals' degenerate sets
+//! ([`super::DEGENERATE`]) has more than one dimension, one pair's projection is a direction in
+//! that share that the eigensolver's basis chose (Te2's pi pairs in A_u: the device loop's probe
+//! started almost orthogonal to the saddle's mode and missed it). The start is then the whole
+//! share, an orthonormal basis of it (each vector signed by its AO form), and each of its vectors
+//! gets a product: the subspace it spans is the same whatever the rotation within a degenerate
+//! set, though its basis is not (one-sided products' O(h) term, which depends on the basis, stays
+//! at the finite difference's accuracy).
 //!
 //! A search of [`super::WIDE_START_PRODUCTS`] or more products (the full analysis, the zero-mode
-//! check of a Hessian SCF) starts from the irrep's wide start instead: the normalized sum of its
-//! [`super::WIDE_PAIRS`] lowest-gap pairs, each signed as above. The orbital-energy gap can misrank
-//! a pair's curvature by 0.2 Eh in a transition metal's d shell (FeH, B3LYP/def2-SVP: a dxy -> sigma
-//! pair third in its irrep by gap, 0.19 Eh, carries a -1.1e-3 mode that a search from the lowest
-//! pair alone never reaches); a two-product probe keeps the single pair, which a sum dilutes.
+//! check of a Hessian SCF) starts from the irrep's wide start instead ([`IrrepStart::wide_start`]):
+//! its lowest units by gap until they span [`super::WIDE_PAIRS`] dimensions, a unit being a pair or
+//! a degenerate block whole (its share, counted by its dimension, as the start); a share of more
+//! than one dimension enters as its vectors, the other units are summed and normalized, each signed
+//! as above. Summing single pairs of a block, as the wide start did, depended on the rotation as
+//! the start did (which of the block's pairs pass [`START_WEIGHT`], and so which pairs beyond the
+//! block enter). The orbital-energy gap can misrank a pair's curvature by 0.2 Eh in a transition
+//! metal's d shell (FeH, B3LYP/def2-SVP: a dxy -> sigma pair third in its irrep by gap, 0.19 Eh,
+//! carries a -1.1e-3 mode that a search from the lowest pair alone never reaches); a two-product
+//! probe keeps the start alone, which a sum dilutes.
 
 use super::phase;
 use faer::{Mat, MatRef, Par};
@@ -53,6 +66,10 @@ pub const START_WEIGHT: f64 = 0.1;
 
 /// A pair this close to lying wholly in one irrep is its own start (unprojected).
 const PURE: f64 = 1.0 - 1e-6;
+
+/// A degenerate pair whose projection onto an irrep keeps less than this norm beyond the share's
+/// vectors before it adds nothing to the share's basis ([`PairSymmetry::block_start`]).
+const BLOCK_DROP: f64 = 1e-6;
 
 /// The structure and basis set an SCF's analyses read the molecule's symmetry from
 /// (`ScfInput::geometry`); the group is built once, when an analysis first needs it.
@@ -81,15 +98,35 @@ impl<'a> Geometry<'a> {
     }
 }
 
-/// One irrep's start: the irrep, its lowest gap eps_a - eps_i and the unit start vector
-/// (flattened as the Davidson vectors).
+/// One irrep's start: the irrep, its lowest gap eps_a - eps_i and the start vectors (flattened as
+/// the Davidson vectors, orthonormal): its lowest pair's, or, where that pair's orbitals are
+/// degenerate and the irrep's share of the pairs between their degenerate sets has more than one
+/// dimension, a basis of that share ([`PairSymmetry::starts`]).
 #[derive(Clone, Debug)]
 pub struct IrrepStart {
     pub irrep: usize,
     pub gap: f64,
-    pub vector: Vec<f64>,
-    /// The wide start: the normalized sum of the irrep's [`super::WIDE_PAIRS`] lowest pairs.
-    pub wide: Vec<f64>,
+    pub vectors: Vec<Vec<f64>>,
+    /// What the wide start ([`Self::wide_start`]) holds beyond `vectors` where they are a share:
+    /// the further shares' vectors and the normalized sum.
+    wide: Vec<Vec<f64>>,
+}
+
+impl IrrepStart {
+    /// The wide start of a search of [`super::WIDE_START_PRODUCTS`] or more products: the irrep's
+    /// lowest units in the order of their gaps, until they span [`super::WIDE_PAIRS`] dimensions
+    /// (a pair, or a degenerate block whole, counted by its share's dimension); the vectors of each
+    /// share of more than one dimension (the start's first), then the normalized sum of the other
+    /// units (pairs, one-dimensional shares), each signed as a start is. No rotation within a
+    /// degenerate set changes the subspace it spans.
+    pub fn wide_start(&self) -> Vec<Vec<f64>> {
+        let share: &[Vec<f64>] = if self.vectors.len() > 1 {
+            &self.vectors
+        } else {
+            &[]
+        };
+        share.iter().chain(&self.wide).cloned().collect()
+    }
 }
 
 /// The symmetry group of a converged state acting on its orbital rotations (see the module
@@ -246,7 +283,8 @@ impl PairSymmetry {
     }
 
     /// One start per irrep that has a pair (see the module docs), in the order of their gaps
-    /// (ties: the irrep found first), for the orbitals `c` (per spin) with energies `eps`.
+    /// (ties: the irrep found first; a degenerate block's irreps in their order, the block
+    /// weighed as a whole), for the orbitals `c` (per spin) with energies `eps`.
     pub fn starts(&self, c: &[MatRef<'_, f64>], eps: &[&[f64]]) -> Vec<IrrepStart> {
         let mut pairs: Vec<(f64, usize, usize, usize, usize)> = Vec::new();
         let mut off = 0;
@@ -262,49 +300,142 @@ impl PairSymmetry {
         pairs.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
         let n = self.group.order();
         let mut out: Vec<IrrepStart> = Vec::new();
+        // a degenerate block (the pairs between two degenerate sets) is taken at its first pair,
+        // whole: the irreps it has weight in, in their order, each from its share of the block
+        let mut blocks: Vec<Vec<(usize, usize, usize)>> = Vec::new();
         for &(gap, p, sp, i, a) in &pairs {
             if out.len() == n {
                 break;
+            }
+            let block = super::degenerate_pairs(eps, &self.nocc, (sp, i, a));
+            if block.len() > 1 {
+                if blocks.contains(&block) {
+                    continue;
+                }
+                blocks.push(block.clone());
             }
             for b in 0..n {
                 if out.iter().any(|s| s.irrep == b) {
                     continue;
                 }
                 let w = self.weight(b, sp, i, a);
-                if w < START_WEIGHT {
+                if self.block_weight(b, &block, w) < START_WEIGHT {
                     continue;
                 }
-                let v = self.pair_start(c, b, w, (p, sp, i, a), off);
+                let vectors = self.block_start(c, eps, b, w, (p, sp, i, a), off);
                 out.push(IrrepStart {
                     irrep: b,
                     gap,
-                    vector: v,
+                    vectors,
                     wide: Vec::new(),
                 });
             }
         }
-        // the wide starts: each irrep's lowest pairs, signed as its start is, summed
+        // the wide starts: each irrep's units by gap, as its start is found (a degenerate block
+        // whole), until they span WIDE_PAIRS dimensions
         for st in out.iter_mut() {
             let b = st.irrep;
-            let mut wide = vec![0.0; off];
+            let mut sum = vec![0.0; off];
+            let mut wide: Vec<Vec<f64>> = Vec::new();
+            let mut seen: Vec<Vec<(usize, usize, usize)>> = Vec::new();
             let mut taken = 0;
             for &(_, p, sp, i, a) in &pairs {
-                if taken == super::WIDE_PAIRS {
+                if taken >= super::WIDE_PAIRS {
                     break;
                 }
+                let block = super::degenerate_pairs(eps, &self.nocc, (sp, i, a));
+                if block.len() > 1 {
+                    if seen.contains(&block) {
+                        continue;
+                    }
+                    seen.push(block.clone());
+                }
                 let w = self.weight(b, sp, i, a);
-                if w < START_WEIGHT {
+                if self.block_weight(b, &block, w) < START_WEIGHT {
                     continue;
                 }
-                let v = self.pair_start(c, b, w, (p, sp, i, a), off);
-                wide.iter_mut().zip(&v).for_each(|(x, y)| *x += y);
-                taken += 1;
+                // the first unit is the irrep's start (the same block from the same pair)
+                let unit = (taken > 0).then(|| self.block_start(c, eps, b, w, (p, sp, i, a), off));
+                let vs = unit.as_ref().unwrap_or(&st.vectors);
+                taken += vs.len();
+                if vs.len() == 1 {
+                    sum.iter_mut().zip(&vs[0]).for_each(|(x, y)| *x += y);
+                } else if let Some(vs) = unit {
+                    wide.extend(vs);
+                }
             }
-            let nrm = wide.iter().map(|x| x * x).sum::<f64>().sqrt();
-            wide.iter_mut().for_each(|x| *x /= nrm);
+            let nrm = sum.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if nrm > 0.0 {
+                sum.iter_mut().for_each(|x| *x /= nrm);
+                wide.push(sum);
+            }
             st.wide = wide;
         }
         out
+    }
+
+    /// The weight in irrep `b` of a pair's degenerate block `block` ([`super::degenerate_pairs`];
+    /// `w`: the pair's own): a block of more than one pair weighs its share's dimension, whatever
+    /// the basis of its degenerate sets.
+    fn block_weight(&self, b: usize, block: &[(usize, usize, usize)], w: f64) -> f64 {
+        if block.len() > 1 {
+            block
+                .iter()
+                .map(|&(sp, i, a)| self.weight(b, sp, i, a))
+                .sum()
+        } else {
+            w
+        }
+    }
+
+    /// The start of irrep `b` from its lowest pair (index `p`, spin `sp`, occupied `i`, virtual `a`
+    /// counted from the first virtual; weight `w` in the irrep) over `n` rotations: the pair's
+    /// start ([`Self::pair_start`]) when the irrep's share of the pairs between the degenerate
+    /// sets of its orbitals ([`super::degenerate_pairs`]) is one-dimensional (always for
+    /// non-degenerate orbitals), else an orthonormal basis of that share, each vector signed by its
+    /// AO form. The share is a subspace that no rotation within a degenerate set changes (its basis
+    /// here does); a single pair's projection is not one when the share has more dimensions (Te2's
+    /// pi pairs in A_u).
+    fn block_start(
+        &self,
+        c: &[MatRef<'_, f64>],
+        eps: &[&[f64]],
+        b: usize,
+        w: f64,
+        (p, sp, i, a): (usize, usize, usize, usize),
+        n: usize,
+    ) -> Vec<Vec<f64>> {
+        let pairs = super::degenerate_pairs(eps, &self.nocc, (sp, i, a));
+        let mut basis: Vec<Vec<f64>> = Vec::new();
+        if pairs.len() > 1 {
+            let nv = self.nmo - self.nocc[sp];
+            let off = p - (i * nv + a);
+            for &(_, i2, a2) in &pairs {
+                let mut v = vec![0.0; n];
+                v[off + i2 * nv + a2] = 1.0;
+                self.project(b, &mut v);
+                for _ in 0..2 {
+                    for u in &basis {
+                        let d: f64 = u.iter().zip(&v).map(|(x, y)| x * y).sum();
+                        v.iter_mut().zip(u).for_each(|(y, x)| *y -= d * x);
+                    }
+                }
+                let nrm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if nrm > BLOCK_DROP {
+                    v.iter_mut().for_each(|x| *x /= nrm);
+                    let sign = self.ao_sign(c, &v);
+                    v.iter_mut().for_each(|x| *x *= sign);
+                    basis.push(v);
+                }
+            }
+        }
+        // a one-dimensional share: the pair's own start where the pair has its weight there (as
+        // without degeneracy), else the share's vector
+        if basis.len() > 1 || (basis.len() == 1 && w < START_WEIGHT) {
+            basis
+        } else {
+            vec![self.pair_start(c, b, w, (p, sp, i, a), n)]
+        }
     }
 
     /// The start vector over `n` rotations of the pair (index `p`, spin `sp`, occupied `i`,
@@ -493,7 +624,7 @@ mod tests {
         let e: [&[f64]; 2] = [&eps, &eps];
         let with = Starts::new(&mut model, &e, Some(&ao), s.as_ref());
         let b0 = with.irreps[0].irrep;
-        let start = with.irreps[0].wide.clone();
+        let start = with.irreps[0].wide_start();
         let search = |irrep: Option<usize>| Search {
             products: 40,
             g0: None,
@@ -505,8 +636,7 @@ mod tests {
         let projected = lowest_hessian_mode(&mut model, &with, search(Some(b0)));
         let nmo = model.nmo();
         let mut grad = |v: &[f64], h: f64| model.gradient(v, h);
-        let plain =
-            crate::stability::davidson(&mut grad, nmo, &e, &nocc, None, 40, None, 1.0, Some(start));
+        let plain = crate::stability::davidson(&mut grad, nmo, &e, &nocc, None, 40, None, start);
         assert!(
             (projected.theta - plain.0).abs() < 1e-12,
             "{} vs {}",
@@ -533,5 +663,177 @@ mod tests {
             "{} vs dense {lowest_b0}",
             projected.theta
         );
+    }
+
+    /// Orbitals alone: what the starts read of a search's reference.
+    struct Orbitals {
+        c: Vec<Mat<f64>>,
+        nocc: [usize; 2],
+    }
+
+    impl RotatedGradient for Orbitals {
+        type Error = ();
+        fn nmo(&self) -> usize {
+            self.c[0].ncols()
+        }
+        fn nocc(&self) -> [usize; 2] {
+            self.nocc
+        }
+        fn orbital(&mut self, s: usize, p: usize) -> Vec<f64> {
+            (0..self.c[s].nrows()).map(|r| self.c[s][(r, p)]).collect()
+        }
+        fn gradient(&mut self, v: &[f64], _h: f64) -> Vec<f64> {
+            vec![0.0; v.len()]
+        }
+        fn failure(&mut self) -> Option<()> {
+            None
+        }
+        fn settle(&mut self) -> Result<bool, ()> {
+            Ok(false)
+        }
+    }
+
+    /// A start does not depend on how the eigensolver rotated a degenerate set (docs/internal/
+    /// scfprobe.md): N2's core-Hamiltonian orbitals, occupied up to a pi pair below a pi pair
+    /// (D2h; the pairs between them span two dimensions of each of their irreps). Rotating the
+    /// occupied pair by 0.37 rad and the virtual one by 1.1 rad within themselves leaves every
+    /// irrep's start the same subspace of rotations (as AO forms C_v kappa C_o^T): the irrep's
+    /// two-dimensional share. A single pair's projection, as the starts were, is a different
+    /// direction in that share for each rotation (A_u's moved by 0.91). The wide starts likewise
+    /// (with the irreps' further shares), and each contains its irrep's share: summing single
+    /// pairs of a block, as they did, moved them by up to 0.98.
+    #[test]
+    fn starts_do_not_depend_on_the_basis_of_degenerate_orbitals() {
+        let z = [7, 7];
+        let pos = [[0.0, 0.0, 0.0], [0.0, 0.0, 2.074]];
+        let def = BasisDef::load("def2-svp", None).unwrap();
+        let basis = BasisSet::new(&def, &z, &pos, true).unwrap();
+        let n = basis.nbf;
+        let pairs = PairSet::build(&basis, PairOptions::default());
+        let one = OneEPlan::new(&basis, DerivOrder::Zero);
+        let (mut s, mut t, mut v) = (vec![0.0; n * n], vec![0.0; n * n], vec![0.0; n * n]);
+        one.overlap_kinetic(
+            &mut AoMatrixMut::row_major(&mut s, n),
+            &mut AoMatrixMut::row_major(&mut t, n),
+        );
+        let charges: Vec<(f64, [f64; 3])> =
+            z.iter().zip(&pos).map(|(&q, &r)| (q as f64, r)).collect();
+        one.with_charges(&pairs, &charges)
+            .unwrap()
+            .potential(&mut AoMatrixMut::row_major(&mut v, n));
+        let s = mat_from_rowmajor(n, n, &s);
+        let h = mat_from_rowmajor(n, n, &t) + mat_from_rowmajor(n, n, &v);
+        let x = canonical_orthogonalizer(s.as_ref(), 1e-8, Par::Seq);
+        let (eps, c) = crate::diagonalize(h.as_ref(), x.as_ref(), Par::Seq);
+        let deg = |p: usize| (eps[p + 1] - eps[p]).abs() < 1e-10;
+        // occupied up to a degenerate pair directly below another
+        let no = (2..eps.len() - 2)
+            .find(|&k| deg(k - 2) && deg(k))
+            .expect("a pi pair below a pi pair");
+        let nocc = [no, no];
+        let ao = AoGroup::new(&z, &pos, &basis, DEFAULT_TOLERANCE);
+        assert_eq!(ao.group.name, "D2h");
+        // the same orbitals with each degenerate pair rotated within itself
+        let rotate = |c: &Mat<f64>, p: usize, t: f64| {
+            let mut r = c.clone();
+            for mu in 0..c.nrows() {
+                let (x, y) = (c[(mu, p)], c[(mu, p + 1)]);
+                r[(mu, p)] = t.cos() * x - t.sin() * y;
+                r[(mu, p + 1)] = t.sin() * x + t.cos() * y;
+            }
+            r
+        };
+        let c2 = rotate(&rotate(&c, no - 2, 0.37), no, 1.1);
+        let e: [&[f64]; 2] = [&eps, &eps];
+        // an orthonormal basis (Frobenius product) of the AO forms of the rotations `vs` of `c`,
+        // both spins' side by side
+        let span = |c: &Mat<f64>, vs: &[Vec<f64>]| -> Vec<Vec<f64>> {
+            let nv = c.ncols() - no;
+            let mut basis: Vec<Vec<f64>> = Vec::new();
+            for v in vs {
+                let mut f: Vec<f64> = Vec::new();
+                for sp in 0..2 {
+                    let k = MatRef::from_column_major_slice(
+                        &v[sp * nv * no..(sp + 1) * nv * no],
+                        nv,
+                        no,
+                    );
+                    let m = mm(
+                        mm(c.subcols(no, nv), k, Par::Seq).as_ref(),
+                        c.subcols(0, no).transpose(),
+                        Par::Seq,
+                    );
+                    f.extend(
+                        (0..n)
+                            .flat_map(|j| (0..n).map(move |i| (i, j)))
+                            .map(|(i, j)| m[(i, j)]),
+                    );
+                }
+                for b in &basis {
+                    let d: f64 = b.iter().zip(&f).map(|(x, y)| x * y).sum();
+                    f.iter_mut().zip(b).for_each(|(y, x)| *y -= d * x);
+                }
+                let nrm = f.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if nrm > 1e-8 {
+                    f.iter_mut().for_each(|x| *x /= nrm);
+                    basis.push(f);
+                }
+            }
+            basis
+        };
+        // the norm of what of `g` lies outside the orthonormal `fa`'s span
+        let outside = |fa: &[Vec<f64>], g: &[f64]| -> f64 {
+            let mut r = g.to_vec();
+            for f in fa {
+                let d: f64 = f.iter().zip(&r).map(|(x, y)| x * y).sum();
+                r.iter_mut().zip(f).for_each(|(y, x)| *y -= d * x);
+            }
+            r.iter().map(|x| x * x).sum::<f64>().sqrt()
+        };
+        // per irrep: the spans of the start and of the wide start
+        type Spans = Vec<(usize, Vec<Vec<f64>>, Vec<Vec<f64>>)>;
+        let forms = |c: &Mat<f64>| -> Spans {
+            let mut orb = Orbitals {
+                c: vec![c.clone(), c.clone()],
+                nocc,
+            };
+            let st = Starts::new(&mut orb, &e, Some(&ao), s.as_ref());
+            st.irreps
+                .iter()
+                .map(|irr| (irr.irrep, span(c, &irr.vectors), span(c, &irr.wide_start())))
+                .collect()
+        };
+        let (a, b) = (forms(&c), forms(&c2));
+        assert_eq!(a.len(), b.len());
+        let (mut shared, mut further) = (0, 0);
+        for ((ia, fa, wa), (ib, fb, wb)) in a.iter().zip(&b) {
+            assert_eq!(
+                (ia, fa.len(), wa.len()),
+                (ib, fb.len(), wb.len()),
+                "irrep {ia}"
+            );
+            shared += usize::from(fa.len() > 1);
+            further += usize::from(wa.len() > fa.len() + 1);
+            // each of b's forms lies in a's span: the start's, and the wide start's
+            for g in fb {
+                let r = outside(fa, g);
+                assert!(r < 1e-10, "irrep {ia}: start {r:e}");
+            }
+            for g in wb {
+                let r = outside(wa, g);
+                assert!(r < 1e-10, "irrep {ia}: wide start {r:e}");
+            }
+            // the wide start contains a start of more than one dimension (one vector of its own
+            // is in the wide start's sum)
+            for g in fa.iter().filter(|_| fa.len() > 1) {
+                let r = outside(wa, g);
+                assert!(
+                    r < 1e-10,
+                    "irrep {ia}: the start outside the wide start {r:e}"
+                );
+            }
+        }
+        assert!(shared > 0, "no irrep with a degenerate share");
+        assert!(further > 0, "no irrep's wide start with a further share");
     }
 }

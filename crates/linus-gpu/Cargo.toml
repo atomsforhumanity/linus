@@ -42,6 +42,8 @@ libc = { version = "0.2", optional = true }
 linus-ints = { path = "../linus-ints", features = ["reference"] }
 # the tests and examples use the test kit
 linus-gpu = { path = ".", features = ["testkit"] }
+# the benchmarks' JSON lines
+serde_json.workspace = true
 
 [[example]]
 name = "spike_bench"
@@ -106,4 +108,13 @@ required-features = ["gpu"]
 # the DF J/K engines per call (SCF J/K, the two-electron gradient, the response J/K), phase times
 [[example]]
 name = "jk_bench"
+required-features = ["gpu"]
+
+# the integral-direct J/K per build (setup, J, K, the exchange per class pair)
+[[example]]
+name = "direct_bench"
+required-features = ["gpu"]
+
+[[example]]
+name = "direct_grad_bench"
 required-features = ["gpu"]

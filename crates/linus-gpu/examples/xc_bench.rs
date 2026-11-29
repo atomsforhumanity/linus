@@ -6,11 +6,15 @@
 //!
 //!   xc_bench [--molecule u1an39] [--basis def2-tzvp] [--grid pyscf:3] [--method b3lyp]
 //!            [--open] [--reps 2] [--no-grad] [--grouped] [--host-functional] [--compare]
-//!            [--becke-warp] [--json <file>]
+//!            [--becke-group 8] [--becke-bound-atoms 0] [--becke-compare] [--device-grid]
+//!            [--json <file>]
 //!
 //! `--grouped` runs the FP64 products as cuBLAS grouped GEMMs (the FP64-rich cards' choice);
-//! `--becke-warp` the gradient's weight derivatives on the warp kernel at any size (the pair
-//! kernel otherwise, where it fits);
+//! `--becke-group` and `--becke-bound-atoms` set the weight derivatives' group of points and
+//! bound (`GpuXcGradOptions`); `--becke-compare` also runs the gradient with every atom at every
+//! point (no screen) and prints the largest difference relative to the largest element and its
+//! grid-response time;
+//! `--device-grid` builds the grid with the device partition (linus's GPU backend's);
 //! `--host-functional` evaluates the functional with libxc on the host; `--compare` also runs a
 //! V_xc call and a gradient with the other placement and prints the largest differences.
 
@@ -57,7 +61,18 @@ fn main() -> Result<(), GpuError> {
     let mol = harness::structure(&name)?;
     let basis = harness::basis(&mol, &basis_name)?;
     let t = Instant::now();
-    let grid = harness::grid(&mol, &spec)?;
+    // --device-grid: the partition on the device (as linus's GPU backend builds its grids)
+    let grid = if args.iter().any(|a| a == "--device-grid") {
+        let part = linus_gpu::xc::partition::GpuPartition {
+            gpu: &gpu,
+            allowance: None,
+        };
+        linus_gpu::cpu::MolecularGrid::build_timed(&mol.z, &mol.positions, &spec, Some(&part))
+            .map_err(|e| GpuError::Contract(e.to_string()))?
+            .0
+    } else {
+        harness::grid(&mol, &spec)?
+    };
     let t_grid = t.elapsed().as_secs_f64();
     let nbf = basis.nbf;
     let nel = mol.nelectron() as usize;
@@ -224,18 +239,21 @@ fn main() -> Result<(), GpuError> {
         let gopts = GpuXcGradOptions {
             products,
             functional: place,
-            becke_pair_shared: if args.iter().any(|a| a == "--becke-warp") {
-                0
-            } else {
-                GpuXcGradOptions::default().becke_pair_shared
-            },
+            becke_bound_atoms: arg(&args, "--becke-bound-atoms")
+                .map_or(GpuXcGradOptions::default().becke_bound_atoms, |s| {
+                    s.parse().unwrap()
+                }),
+            becke_group: arg(&args, "--becke-group")
+                .map_or(GpuXcGradOptions::default().becke_group, |s| {
+                    s.parse().unwrap()
+                }),
             ..GpuXcGradOptions::default()
         };
         let mut setups = vec![];
         let mut g = None;
         for _ in 0..2 {
             let t = Instant::now();
-            let e = GpuXcGrad::new(&gpu, &basis, &grid, &spec, &method, &gopts)?;
+            let e = GpuXcGrad::new(&gpu, &basis, &grid, &method, &gopts)?;
             gpu.synchronize()?;
             setups.push(t.elapsed().as_secs_f64());
             g = Some(e);
@@ -283,6 +301,23 @@ fn main() -> Result<(), GpuError> {
             ct.push(l.contract * 1e3);
             gr.push(l.grid_response * 1e3);
         }
+        if let Some(b) = g.last_becke {
+            println!(
+                "weight derivatives: {} groups, kept atoms per group mean {:.1} max {} \
+                 (per point {:.1}; each point's own {:.1}) of {}",
+                b.groups,
+                b.list_mean,
+                b.list_max,
+                b.list_per_point,
+                b.kept_per_point,
+                mol.z.len()
+            );
+            json.n("becke_kept_per_point", b.kept_per_point);
+            json.n("becke_groups", b.groups as f64);
+            json.n("becke_list_mean", b.list_mean);
+            json.n("becke_list_max", b.list_max as f64);
+            json.n("becke_list_per_point", b.list_per_point);
+        }
         println!(
             "gradient call: {:8.2} ms wall = colloc {:7.2} + density {:7.2} + functional {:7.2} + \
              gemm {:7.2} + contract {:7.2} + grid response {:7.2}; first call {:.2} ms",
@@ -295,12 +330,51 @@ fn main() -> Result<(), GpuError> {
             m(&gr),
             tot[0]
         );
+        if args.iter().any(|a| a == "--becke-compare") {
+            let mut g2 = GpuXcGrad::new(
+                &gpu,
+                &basis,
+                &grid,
+                &method,
+                &GpuXcGradOptions {
+                    becke_screen: false,
+                    ..gopts.clone()
+                },
+            )?;
+            g2.grant_workspace(&gpu, nsp, true)?;
+            let mut r = vec![];
+            let mut gr2 = vec![];
+            for _ in 0..2 {
+                r = g2.compute(&gpu, &refs, !open, true)?;
+                gr2.push(g2.last.grid_response * 1e3);
+            }
+            let r2 = g2.compute(&gpu, &refs, !open, true)?;
+            let gmax = gref.iter().flatten().fold(0.0f64, |m, a| m.max(a.abs()));
+            let dg = gref
+                .iter()
+                .flatten()
+                .zip(r.iter().flatten())
+                .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+            let rep = r
+                .iter()
+                .flatten()
+                .zip(r2.iter().flatten())
+                .all(|(a, b)| a.to_bits() == b.to_bits());
+            println!(
+                "becke compare unscreened: max |dG| {dg:.3e} = {:.2e} of max |G| {gmax:.3e}; its grid \
+                 response {:.2} ms; bitwise on repeat {rep}",
+                dg / gmax,
+                gr2[1]
+            );
+            json.n("becke_compare_dgrad", dg);
+            json.n("becke_compare_rel", dg / gmax);
+            json.n("becke_compare_grid_response_ms", gr2[1]);
+        }
         if compare {
             let mut g2 = GpuXcGrad::new(
                 &gpu,
                 &basis,
                 &grid,
-                &spec,
                 &method,
                 &GpuXcGradOptions {
                     functional: other,

@@ -8,15 +8,15 @@ Hessians, validated against PySCF, Psi4 and ORCA 6.0.0. Built at Atoms for Human
 
 Methods by derivative and by Coulomb/exchange scheme (`jk`: `df` = RI-JK, the default; `exact`
 integral-direct, `incore` (exact, held in memory), `rij_snk` = RI-J + seminumerical (COSX)
-exchange):
+exchange, `rij_cgk` = RI-J + compensated grid-based exchange):
 
 | Method | Energy | Gradient | Hessian, frequencies, IR intensities, polarizability |
 |---|---|---|---|
-| HF (RHF, UHF) | exact, incore, df, rij_snk | exact, incore, df, rij_snk | exact, incore, df |
-| LDA, GGA, meta-GGA (SVWN, PBE, BLYP, TPSS, r2SCAN, any libxc functional) | all four | all four | exact, incore, df |
-| Global hybrids (B3LYP, B3LYP5, PBE0, TPSSh, mixtures) | all four | all four | exact, incore, df |
-| Range-separated hybrids (ωB97X, ωB97X-D3BJ, ωB97M-D3BJ, CAM-B3LYP, ωPBE) | all four (RI: Psi4's wK scheme) | all four | exact, incore, df |
-| VV10 functionals (ωB97M-V, ωB97X-V, B97M-V) | all four | all four | exact, incore, df (VV10's kernel and explicit terms on the NLC grid) |
+| HF (RHF, UHF) | exact, incore, df, rij_snk, rij_cgk | exact, incore, df, rij_snk, rij_cgk | exact, incore, df |
+| LDA, GGA, meta-GGA (SVWN, PBE, BLYP, TPSS, r2SCAN, any libxc functional) | all five | all five | exact, incore, df |
+| Global hybrids (B3LYP, B3LYP5, PBE0, TPSSh, mixtures) | all five | all five | exact, incore, df |
+| Range-separated hybrids (ωB97X, ωB97X-D3BJ, ωB97M-D3BJ, CAM-B3LYP, ωPBE) | all five (RI: Psi4's wK scheme) | all five | exact, incore, df |
+| VV10 functionals (ωB97M-V, ωB97X-V, B97M-V) | all five | all five | exact, incore, df (VV10's kernel and explicit terms on the NLC grid) |
 
 Across all of them:
 
@@ -28,7 +28,7 @@ Across all of them:
 | SMD (IEF-PCM + CDS) | yes | yes | yes |
 | Dispersion: D3(BJ), D3(BJ)+ATM, D4 (crates/linus-disp) | yes | yes | yes |
 | Cartesian basis functions | yes | yes | yes |
-| NVIDIA GPU (`backend: "gpu"`, a build with the `gpu` feature, `jk: "df"`; [docs/gpu.md](docs/gpu.md)) | J/K, XC, VV10, the PCM's surface terms and the SCF loop | two-electron, XC, VV10 and PCM terms | explicit two-electron and XC terms, CPHF/CPKS J/K and XC kernel (VV10's pair sums too); VV10's NLC-grid passes and the PCM's terms on the CPU |
+| NVIDIA GPU (`backend: "gpu"`, a build with the `gpu` feature, `jk: "df"`; `jk: "exact"`'s SCF and gradient J/K too; [docs/gpu.md](docs/gpu.md)) | J/K, XC, VV10, the PCM's surface terms and the SCF loop | two-electron, XC, VV10 and PCM terms | explicit two-electron and XC terms, CPHF/CPKS J/K and XC kernel (VV10's pair sums too); VV10's NLC-grid passes and the PCM's terms on the CPU |
 
 Also: DFT grids that reproduce PySCF (`pyscf:N`), Psi4 (`psi4`) and ORCA 6.0.0's DefGrids
 (`orca:N`) point for point, plus linus's own (`linus:N`); harmonic analysis, point groups and RRHO/quasi-RRHO
@@ -48,9 +48,10 @@ community asks for.
   shell is refused as `unsupported`).
 - **Effective core potentials:** def2-type scalar ECPs only; LANL2-type ECPs (r^-2 local terms)
   and spin-orbit potentials are refused as `unsupported`.
-- **RIJ + COSX (`jk: "rij_snk"`)** gives energies and gradients only: no seminumerical exchange
-  in the CPHF/CPKS response and no COSX Hessians. Hessians, frequencies, IR intensities and
-  polarizabilities need `jk` exact or df.
+- **RIJ + COSX (`jk: "rij_snk"`) and RI-J + compensated grid-based exchange (`jk: "rij_cgk"`)**
+  give energies and gradients only: no grid-based exchange in the CPHF/CPKS response and no
+  Hessians with it. Hessians, frequencies, IR intensities and polarizabilities need `jk` exact or
+  df.
 - **VV10 Hessians** spend most of their response time in VV10's kernel. With `backend: "gpu"`
   its pair sums run on the device; the NLC grid's passes (first-order densities, contractions)
   and the potential's own terms stay on the CPU.
@@ -66,10 +67,13 @@ community asks for.
   vector, so an SCF that converges straight onto a symmetric saddle point, without a negative
   probe, can stay there. Compare with `scf.stability: "always"`, or with `reference: "unrestricted"` and a
   symmetry-broken start, when a symmetric open shell's state matters.
-- **The GPU backend** runs on NVIDIA GPUs with CUDA 13, one device per calculation, and has
-  J/K kernels for density fitting only (`jk: "df"`): exact and seminumerical J/K, one-electron
-  and ECP integrals, dispersion, the cavity and SMD's CDS term, the PCM's Hessian terms and the
-  density-fitted PCM run on the CPU ([docs/gpu.md](docs/gpu.md)).
+- **The GPU backend** runs on NVIDIA GPUs with CUDA 13, one device per calculation. Its J/K
+  kernels are density fitting (`jk: "df"`), integral-direct exact J/K (`jk: "exact"`; the
+  Hessians and responses of `jk: "exact"`, g shells and Cartesian d and f stay on the CPU) and
+  `rij_cgk`'s SCF; `rij_snk`'s seminumerical K, one-electron integrals other than a large molecule's
+  nuclear attraction, ECP integrals, dispersion, the cavity and SMD's CDS term, the PCM's Hessian
+  terms and the density-fitted PCM run on the CPU. Every part without device kernels falls back
+  to the CPU with the reason in the result ([docs/gpu.md](docs/gpu.md) lists what runs where).
 - **Non-x86-64 builds** (macOS arm64) run the portable kernels and a libxc compiled with the
   platform compiler's floating-point contraction: their results agree with x86-64 to round-off,
   not bit for bit, and two tests (a meta-GGA functional reference at density-threshold points,
@@ -113,7 +117,7 @@ Requirements:
 
 No BLAS or LAPACK: linear algebra is faer. Builds are portable across x86-64 CPUs (the AVX2 and
 AVX-512 kernels are chosen at run time; `LINUS_ISA=generic|avx2|avx512` overrides); other
-architectures use the portable kernels (a weekly CI job builds and tests on macOS arm64). Release artifacts: `cargo build --profile dist`
+architectures use the portable kernels (macOS arm64: [Limitations](#limitations)). Release artifacts: `cargo build --profile dist`
 and `maturin build --profile dist` (no debug info, stripped). `--no-default-features` builds a
 CLI or wheel without D3/D4 dispersion (an MIT-only build; see License).
 
@@ -219,7 +223,8 @@ crates/linus-disp   DFT-D3(BJ) and D4 dispersion with analytic Hessians (LGPL-3.
 crates/linus-gpu    the GPU engines (CUDA loaded at run time; feature gpu)
 crates/linus-base   errors, deterministic dense linear algebra, memory limits, and the method
                     families' terms (the traits the SCF and the responses call them through)
-crates/linus-jk     J and K: exact, density fitting (RI-JK, RI-J), COSX; their derivatives
+crates/linus-jk     J and K: exact, density fitting (RI-JK, RI-J), COSX, compensated grid-based
+                    exchange; their derivatives
 crates/linus-dft    the XC quadrature (energies, potentials, gradients, Hessians, CPKS kernels,
                     VV10)
 crates/linus-scf    the SCF, linear response (CPHF/CPKS) and the reference determinant

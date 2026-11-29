@@ -771,6 +771,15 @@ impl DfShared {
         self.staged_lock().metric.clone()
     }
 
+    /// Bytes of the page-locked copies staged so far ([`DfShared::stage`]: the record arrays
+    /// and the metric), beside [`DfShared::host_bytes`].
+    #[cfg(feature = "gpu")]
+    pub fn staged_bytes(&self) -> usize {
+        let s = self.staged_lock();
+        s.records.iter().map(|(_, _, r)| r.bytes()).sum::<usize>()
+            + s.metric.as_ref().map_or(0, |m| m.bytes())
+    }
+
     /// The metric on the device: from its page-locked copy (DMA) when staged.
     #[cfg(feature = "gpu")]
     pub fn upload_metric(&self, gpu: &crate::Gpu) -> Result<crate::DeviceBuf<f64>, GpuError> {

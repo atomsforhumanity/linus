@@ -12,6 +12,7 @@ use crate::backend::{Backend, CpuBackend, Setup};
 use crate::derivatives::terms::{GradientInputs, GradientTerm, Lane};
 use crate::driver::backend::Family;
 use crate::driver::ground::GroundState;
+use crate::driver::record::Decision;
 use crate::driver::{CalcContext, Purpose, Session};
 use faer::Par;
 use linus_base::error::LinusError;
@@ -137,6 +138,11 @@ impl CalcContext {
             .collect();
         let dtf = mat_to_rowmajor(reference.total_density.as_ref());
         let g_nuc = self.mol.nuclear_repulsion_gradient();
+        // the nuclear attraction's term on the device where V's rule puts it (a short pass before
+        // the overlap), else in the host's one-electron pass
+        let pairs = timers.time("grad_pairs", || self.gradient_pairs(gs));
+        let g_v = self.device_v_gradient(&pairs, &dtf, timers)?;
+        drop(pairs);
         // the one-electron terms (pairs, S, T, V, ECPs; CPU); the pairs are the geometry's
         // (crate::context), at the order the ground state's purpose needs (a Hessian's second
         // derivatives: one set for its gradient and its explicit terms)
@@ -151,11 +157,16 @@ impl CalcContext {
             timers.time("grad_1e", || {
                 plan.overlap_kinetic_grad(Some(&ws), Some(&dtf), &mut g_1e, &mut wk)
             });
-            let mut gv = vec![[0.0; 3]; basis.natom()];
-            timers.time("grad_1e", || {
-                plan.nuclear_attraction_grad(&dtf, &mut gv, &mut wk)
-            });
-            add(&mut g_1e, &gv);
+            match &g_v {
+                Some(gv) => add(&mut g_1e, gv),
+                None => {
+                    let mut gv = vec![[0.0; 3]; basis.natom()];
+                    timers.time("grad_1e", || {
+                        plan.nuclear_attraction_grad(&dtf, &mut gv, &mut wk)
+                    });
+                    add(&mut g_1e, &gv);
+                }
+            }
             add(
                 &mut g_1e,
                 &timers.time("grad_ecp", || self.ecp_gradient(&pairs, &dtf)),
@@ -190,6 +201,49 @@ impl CalcContext {
         let ((_pairs, g_1e), parts) = self.schedule(&mut terms, &inputs, one_e, timers)?;
         let [g_xc, g_2e] = parts;
         Ok([g_nuc, g_1e, g_2e, g_xc])
+    }
+
+    /// The gradient's nuclear-attraction term sum_ab D_ab dV_ab/dX on the device over the
+    /// gradient's derivative pairs `pairs` for the total density `dtf` (row-major), where V's
+    /// rule puts it
+    /// ([`CalcContext::nuclear_attraction_gradient_place`]), recorded with the reason; None: the
+    /// host's one-electron pass computes it (no device, the rule, or the device declined).
+    fn device_v_gradient(
+        &self,
+        pairs: &PairSet,
+        dtf: &[f64],
+        timers: &mut Timers,
+    ) -> Result<Option<Vec<[f64; 3]>>, LinusError> {
+        let charges = self.mol.point_charges();
+        let Some((on, reason)) = self.nuclear_attraction_gradient_place(pairs, charges.len())
+        else {
+            return Ok(None);
+        };
+        let decide = |place, reason| {
+            self.record
+                .decide(Decision::NuclearAttractionGradient { place, reason })
+        };
+        if !on {
+            decide("cpu", reason);
+            return Ok(None);
+        }
+        let job = timers.time("grad_1e_v_pack", || {
+            self.nuclear_attraction_gradient(pairs, &charges)
+        })?;
+        let g = match job {
+            Setup::Ready(j) => timers.time("grad_1e_v_device", || j.compute(dtf))?,
+            Setup::Declined(why) => Setup::Declined(why),
+        };
+        Ok(match g {
+            Setup::Ready(g) => {
+                decide("gpu", reason);
+                Some(g)
+            }
+            Setup::Declined(why) => {
+                decide("cpu", format!("the device declined ({why}): the host's"));
+                None
+            }
+        })
     }
 
     /// The shell pairs of a gradient at the ground state `gs`: the geometry's (crate::context),

@@ -267,6 +267,16 @@ impl<'a, T> MatMut<'a, T> {
         self.buf.at(self.off)
     }
 
+    /// The first element's offset in the buffer.
+    pub fn offset(&self) -> usize {
+        self.off
+    }
+
+    /// The buffer and the first element's offset (for the crate's own fills of the operand).
+    pub(crate) fn parts(&mut self) -> (&mut DeviceBuf<T>, usize) {
+        (self.buf, self.off)
+    }
+
     pub fn ld(&self) -> usize {
         self.ld
     }

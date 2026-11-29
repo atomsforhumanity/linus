@@ -4,6 +4,7 @@ and emitters for Rust (linus-ints) and CUDA C (linus-gpu).
 
     python3 tools/intgen/intgen.py            # writes crates/linus-ints/src/generated/*.rs
     python3 tools/intgen/intgen.py --check    # regenerates in memory, fails if a file differs
+                                              # or one in its directory is no longer generated
 
 Three layers (the algorithm/schedule split):
 - (a) math, mdmath.py: Hermite and Cartesian index sets, solid harmonics and E-matrix patterns in
@@ -29,9 +30,13 @@ Three layers (the algorithm/schedule split):
   - CUDA C (cuda_pcm.py, `pcm` subcommand): integrals of polarizable-continuum surface charges
     (Gaussian or point charges at the cavity's points) and their first derivatives for
     linus-gpu's PCM engine (see that module).
-  - CUDA C (cuda_jengine.py, `jengine` subcommand): the Hermite J-engine of linus-gpu's
-    integral-direct Coulomb matrix and its gradient (see that module).
-  The three CUDA emitters share cuda_common.py: exact C literals, the C printer of IR nodes and
+  - CUDA C (cuda_jengine.py, `jengine` subcommand): the Hermite J-engine contractions of
+    linus-gpu's integral-direct Coulomb matrix and density-fitted Coulomb terms (see that module).
+  - CUDA C (cuda_directk.py, `directk` subcommand): the exchange kernels of linus-gpu's
+    integral-direct J/K, screened shell quartets with fixed-point digestion (see that module).
+  - CUDA C (cuda_directk_grad.py, `directk_grad` subcommand): the exchange part of that J/K's
+    gradient, the bra derivatives of the screened quartets (see that module).
+  The CUDA emitters share cuda_common.py: exact C literals, the C printer of IR nodes and
   the Boys stage (linus-ints' eri3c scheme, with the emitters' differences as its parameters).
   The default run also writes crates/linus-gpu/src/kernels/gridk_boys.txt, that Boys stage at
   the grid-K engine's orders, which pins the grid-K engine's own (Rust) emitter to it.
@@ -69,11 +74,19 @@ def write(path, text):
     print(f"wrote {path} ({text.count(chr(10))} lines)", file=sys.stderr)
 
 
-def check(files):
+def orphans(files, dirs):
+    """The files in `dirs` (the directories a generator owns) that it no longer produces."""
+    return sorted(p for d in dirs if d.is_dir() for p in d.rglob("*") if p.is_file() and p not in files)
+
+
+def check(files, dirs):
     bad = [str(p) for p, text in files.items() if not p.exists() or p.read_text() != text]
     for p in bad:
         print(f"differs: {p}", file=sys.stderr)
-    if bad:
+    stale = orphans(files, dirs)
+    for p in stale:
+        print(f"not generated (remove it): {p}", file=sys.stderr)
+    if bad or stale:
         print("generated files are out of date: run python3 tools/intgen/intgen.py", file=sys.stderr)
         return 1
     print(f"{len(files)} generated files up to date", file=sys.stderr)
@@ -94,7 +107,15 @@ def main(argv=None):
     cuda_pcm.add_cli(sub)
     import cuda_jengine
     cuda_jengine.add_cli(sub)
+    import cuda_directk
+    cuda_directk.add_cli(sub)
+    import cuda_directk_grad
+    cuda_directk_grad.add_cli(sub)
     args = ap.parse_args(argv)
+    # the directories each subcommand's generator owns: every file in them is one it writes
+    gen_dir = {"pcm": cuda_pcm, "jengine": cuda_jengine, "directk": cuda_directk,
+               "directk_grad": cuda_directk_grad, "cuda": cuda_eri3c}
+    dirs = [OUT] if args.cmd in (None, "rust") else [ROOT / gen_dir[args.cmd].GEN_DIR]
     if args.cmd in (None, "rust"):
         files = {OUT / name: text for name, text in rust_outputs().items()}
         # the grid-K engine's Boys stage pin (its emitter is linus-gpu's Rust)
@@ -104,14 +125,20 @@ def main(argv=None):
         files = cuda_pcm.run_cli(args, ROOT)
     elif args.cmd == "jengine":
         files = cuda_jengine.run_cli(args, ROOT)
+    elif args.cmd == "directk":
+        files = cuda_directk.run_cli(args, ROOT)
+    elif args.cmd == "directk_grad":
+        files = cuda_directk_grad.run_cli(args, ROOT)
     else:
         files = cuda_eri3c.run_cli(args, ROOT)
         if files is None:
             return 0
     if args.check:
-        return check(files)
+        return check(files, dirs)
     for p, text in files.items():
         write(p, text)
+    for p in orphans(files, dirs):
+        print(f"not generated (remove it): {p}", file=sys.stderr)
     return 0
 
 

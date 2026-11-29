@@ -99,6 +99,7 @@ def test_report_fields_resolved_and_resources(water):
     np.testing.assert_allclose(np.sum([np.asarray(g) for g in r.extras["gradient_components"].values()], axis=0),
                                r.gradient, atol=1e-12)
     assert rec["scf"]["fock_builds"] >= r.scf_iterations and len(rec["scf"]["history"]) == r.scf_iterations
+    assert rec["scf"]["outcome"] == "converged"
     assert rec["scf"]["convergence"]["g_tol"] == 1e-7  # the gradient's default
     assert r.wavefunction.orbitals.core_electrons is None  # no ECP
     st = out.resolved.settings

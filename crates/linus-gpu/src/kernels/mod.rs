@@ -14,10 +14,16 @@
 //! - [`pcm_gen`]: the PCM surface-charge kernels generated offline by tools/intgen (cuda_pcm.py),
 //!   two per Hermite degree (potentials and charge accumulators; first derivatives). Used by
 //!   [`crate::pcm`].
-//! - [`jengine_gen`]: the J-engine contractions of the density-fitted Coulomb terms in Hermite
-//!   space, generated offline by tools/intgen (cuda_jengine.py): three families (orbital-pair or
-//!   auxiliary bras and kets), one kernel per (bra accumulator degree, ket degree). Used by the
+//! - [`jengine_gen`]: the J-engine contractions in Hermite space, generated offline by
+//!   tools/intgen (cuda_jengine.py), one kernel per (bra accumulator degree, ket degree): the
+//!   integral-direct J (`jeng`, orbital pairs on both sides; [`crate::direct`]) and three families
+//!   of the density-fitted Coulomb terms (orbital-pair or auxiliary bras and kets), used by the
 //!   J-only DF gradient (`grad::df_j`) and the memory-lean DF-J (`jdirect`).
+//! - [`directk_gen`]: the exchange kernels of the integral-direct J/K, generated offline by
+//!   tools/intgen (cuda_directk.py), one per shell class pair. Used by [`crate::direct`].
+//! - [`directk_grad_gen`]: the exchange-gradient kernels of the integral-direct J/K, generated
+//!   offline by tools/intgen (cuda_directk_grad.py), one per ordered shell class pair. Used by
+//!   [`crate::direct::exchange_grad`].
 //! - `registry` (feature `gpu`): every hand-written module (name, source, entry points), for
 //!   the compile test and the kernel manifest.
 //! - [`vgemm`]: variable-size batched FP64 GEMMs (many small products of different shapes in
@@ -37,6 +43,10 @@ pub mod eri3c_gen;
 pub mod eri3c_gen_arch;
 #[rustfmt::skip]
 pub mod jengine_gen;
+#[rustfmt::skip]
+pub mod directk_gen;
+#[rustfmt::skip]
+pub mod directk_grad_gen;
 #[rustfmt::skip]
 pub mod pcm_gen;
 #[cfg(feature = "gpu")]

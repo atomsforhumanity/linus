@@ -869,14 +869,13 @@ fn check_xc(mol: &Structure, basis_name: &str, spec: GridSpec, name: &str, restr
         let g_ref = xc_reference(&basis, &grid, name, &dens, restricted, gr);
         let opts = GpuXcGradOptions {
             block_points,
-            becke_chunk: 37,
             screen,
             math,
             workspace,
             x_store: if keep { 8 << 30 } else { 0 },
             ..Default::default()
         };
-        let mut eng = GpuXcGrad::new(&gpu, &basis, &grid, &spec, name, &opts).unwrap();
+        let mut eng = GpuXcGrad::new(&gpu, &basis, &grid, name, &opts).unwrap();
         let dr: Vec<&[f64]> = dens.iter().map(|d| d.as_slice()).collect();
         let g = eng.compute(&gpu, &dr, restricted, gr).unwrap();
         let g2 = eng.compute(&gpu, &dr, restricted, gr).unwrap();
@@ -922,11 +921,11 @@ fn xc_fragment_becke_and_ssf() {
     check_xc(&fragment(5), "def2-svp", GridSpec::linus(1), "pbe", true);
 }
 
-/// The weight-derivative kernels agree to round-off: the pair kernel (the default at 39 atoms)
-/// and the warp kernel (forced: no shared memory for the pair kernel), with and without the
-/// screening of negligible atoms.
+/// The weight derivatives' screen and grouping change the gradient at round-off only (39
+/// atoms): screened (the default groups of 8, groups of 32) against every atom at every point;
+/// bitwise on repeat; the screen leaves atoms out.
 #[test]
-fn xc_becke_kernels_agree() {
+fn xc_becke_screen_and_groups_agree() {
     let Some(gpu) = common::gpu() else { return };
     let mol = fragment(39);
     let basis = harness::basis(&mol, "def2-svp").unwrap();
@@ -934,33 +933,146 @@ fn xc_becke_kernels_agree() {
     let grid = harness::grid(&mol, &spec).unwrap();
     let nbf = basis.nbf;
     let d = density(nbf, 12, 5, 2.0);
-    let run = |becke_screen: bool, warp: bool| {
+    let run = |becke_screen: bool, becke_group: usize| {
         let opts = GpuXcGradOptions {
             becke_screen,
-            becke_pair_shared: if warp {
-                0
-            } else {
-                GpuXcGradOptions::default().becke_pair_shared
-            },
+            becke_group,
             ..Default::default()
         };
-        let mut eng = GpuXcGrad::new(&gpu, &basis, &grid, &spec, "pbe", &opts).unwrap();
-        eng.compute(&gpu, &[&d], true, true).unwrap()
+        let mut eng = GpuXcGrad::new(&gpu, &basis, &grid, "pbe", &opts).unwrap();
+        let g = eng.compute(&gpu, &[&d], true, true).unwrap();
+        let g2 = eng.compute(&gpu, &[&d], true, true).unwrap();
+        assert!(bitwise_equal(&g, &g2), "not reproducible");
+        (g, eng.last_becke.unwrap())
     };
-    // the pair kernel, screened (1e-18 relative) and not; the warp kernel, screened and not
-    let (a, e) = (run(true, false), run(false, false));
-    let (w, w0) = (run(true, true), run(false, true));
+    let ((a, st), (e, st0)) = (run(true, 8), run(false, 8));
+    let (b, st32) = run(true, 32);
     let scale = a
         .iter()
         .flat_map(|x| x.iter())
         .fold(0.0f64, |m, v| m.max(v.abs()));
-    let dscreen = max_abs_diff(&a, &e);
-    let (dwarp, dwarp0) = (max_abs_diff(&a, &w), max_abs_diff(&e, &w0));
+    let (dscreen, dgroup) = (max_abs_diff(&a, &e), max_abs_diff(&a, &b));
     eprintln!(
-        "39 atoms Becke: max |g| {scale:.3e}, screened vs all pairs {dscreen:.2e}, warp vs pairs {dwarp:.2e} (unscreened {dwarp0:.2e})"
+        "39 atoms Becke: max |g| {scale:.3e}, screened vs every atom {dscreen:.2e}, groups of 32 vs 8 \
+         {dgroup:.2e}; kept atoms per group of 8 mean {:.1} (of 32: {:.1}; unscreened {:.1})",
+        st.list_mean, st32.list_mean, st0.list_mean
     );
-    for x in [dscreen, dwarp, dwarp0] {
-        assert!(x < 1e-12 * scale.max(1.0));
+    for x in [dscreen, dgroup] {
+        assert!(x < 1e-13 * scale.max(1.0));
+    }
+    assert!(st.list_mean < 0.5 * 39.0 && st0.list_max == 39);
+}
+
+/// The weight derivatives alone (`GpuXcGrad::weight_gradient`) against linus-grid's
+/// `weight_gradient_contract` on the CPU at 113 atoms, for values f of mixed sign at every point:
+/// round-off; the same for every group size and bound, screened or not; bitwise on repeat; the
+/// screen leaves atoms out (a group keeps far fewer than all) and the sums over the atoms vanish
+/// (each point moves with its owner: translational invariance).
+#[test]
+fn xc_becke_weight_gradient_matches_cpu() {
+    let Some(gpu) = common::gpu() else { return };
+    let mol = harness::structure("ts113").unwrap();
+    let basis = harness::basis(&mol, "def2-svp").unwrap();
+    let spec = GridSpec::pyscf(1);
+    let grid = harness::grid(&mol, &spec).unwrap();
+    let np = grid.x.len();
+    let f: Vec<f64> = (0..np)
+        .map(|k| -1.0 + 0.37 * ((k % 29) as f64 / 29.0) - 0.05 * ((k % 7) as f64))
+        .collect();
+    let cpu = grid.weight_gradient_contract(&f);
+    let scale = cpu
+        .iter()
+        .flat_map(|x| x.iter())
+        .fold(0.0f64, |m, v| m.max(v.abs()));
+    let run = |becke_group: usize, becke_bound_atoms: usize, becke_screen: bool| {
+        let opts = GpuXcGradOptions {
+            becke_group,
+            becke_bound_atoms,
+            becke_screen,
+            ..Default::default()
+        };
+        let mut eng = GpuXcGrad::new(&gpu, &basis, &grid, "b3lyp", &opts).unwrap();
+        let g = eng.weight_gradient(&gpu, &f).unwrap();
+        let g2 = eng.weight_gradient(&gpu, &f).unwrap();
+        assert!(bitwise_equal(&g, &g2), "not reproducible");
+        (g, eng.last_becke.unwrap())
+    };
+    let (g, st) = run(8, 0, true);
+    let d = max_abs_diff(&g, &cpu);
+    let mut sum = [0.0f64; 3];
+    for x in &g {
+        for k in 0..3 {
+            sum[k] += x[k];
+        }
+    }
+    eprintln!(
+        "ts113 weight derivatives: max |g| {scale:.3e}, device vs CPU {d:.2e}, sum {sum:?}; kept \
+         atoms per group of 8 mean {:.1} max {}, per point {:.1}",
+        st.list_mean, st.list_max, st.kept_per_point
+    );
+    assert!(d < 1e-13 * scale, "device vs CPU: {d:e}");
+    assert!(sum.iter().all(|x| x.abs() < 1e-12 * scale), "{sum:?}");
+    assert!(st.list_mean < 0.5 * 113.0, "few atoms left out");
+    for (group, bound, screen) in [
+        (32, 0, true),
+        (4, 0, true),
+        (8, 16, true),
+        (8, 4, true),
+        (8, 0, false),
+    ] {
+        let (h, st) = run(group, bound, screen);
+        let dh = max_abs_diff(&g, &h);
+        eprintln!(
+            "  group {group}, bound atoms {bound}, screened {screen}: {dh:.2e} from the default; \
+             kept per group mean {:.1} max {}",
+            st.list_mean, st.list_max
+        );
+        assert!(dh < 1e-13 * scale, "{dh:e}");
+        if !screen {
+            assert_eq!(st.list_max, 113);
+        }
+    }
+}
+
+/// The device's pair values (`xg_pair`: 1/R_ij and the size adjustment a_ij from the atoms) are
+/// linus-grid's for every size adjustment: the weight derivatives of a molecule with hydrogen,
+/// second-row and heavier atoms (trans-PdCl2(PMe2Ph)2, 43 atoms) against the CPU's with
+/// Treutler's adjustment (PySCF's grids), Becke's (ORCA-like), none, and Treutler's for the pairs
+/// of hydrogen with an atom beyond neon only (with Becke's partition here; linus:3 has it with
+/// SSF's): round-off, bitwise on repeat.
+#[test]
+fn xc_becke_size_adjustments_match_cpu() {
+    use linus_gpu::cpu::{RadiiTable, SizeAdjust};
+    let Some(gpu) = common::gpu() else { return };
+    let mol = harness::structure("pdcl2pme2ph2").unwrap();
+    let basis = harness::basis(&mol, "def2-svp").unwrap();
+    for adjust in [
+        SizeAdjust::Treutler(RadiiTable::BraggPyscf),
+        SizeAdjust::Becke(RadiiTable::BraggPyscf),
+        SizeAdjust::None,
+        SizeAdjust::TreutlerBeyondRow2(RadiiTable::BraggPyscf),
+    ] {
+        let spec = GridSpec {
+            size_adjust: adjust,
+            ..GridSpec::pyscf(0)
+        };
+        let grid = harness::grid(&mol, &spec).unwrap();
+        let np = grid.x.len();
+        let f: Vec<f64> = (0..np)
+            .map(|k| -1.0 + 0.37 * ((k % 29) as f64 / 29.0) - 0.05 * ((k % 7) as f64))
+            .collect();
+        let cpu = grid.weight_gradient_contract(&f);
+        let scale = cpu
+            .iter()
+            .flat_map(|x| x.iter())
+            .fold(0.0f64, |m, v| m.max(v.abs()));
+        let mut eng = GpuXcGrad::new(&gpu, &basis, &grid, "b3lyp", &Default::default()).unwrap();
+        let g = eng.weight_gradient(&gpu, &f).unwrap();
+        let g2 = eng.weight_gradient(&gpu, &f).unwrap();
+        assert!(bitwise_equal(&g, &g2), "not reproducible");
+        let d = max_abs_diff(&g, &cpu);
+        eprintln!("PdCl2(PMe2Ph)2 {adjust:?}: max |g| {scale:.3e}, device vs CPU {d:.2e}");
+        assert!(d < 1e-13 * scale, "{adjust:?}: {d:e}");
     }
 }
 

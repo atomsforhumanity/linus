@@ -8,10 +8,10 @@
 //!
 //! | family | on the device when | otherwise on the CPU |
 //! |---|---|---|
-//! | `jk` (SCF J/K) | `jk` df, rij_cgk (the J on the DF engine, or without a stored tensor: `backend.df_j`) | exact, rij_snk; `solvent.scf: "df"` (the density-fitted PCM rides on the CPU's J build) |
+//! | `jk` (SCF J/K) | `jk` df, rij_cgk (the J on the DF engine, or without a stored tensor: `backend.df_j`); exact (integral-direct: the J-engine and the CPU's screened quartets; s, p, d, f shells) | rij_snk; exact with `jk.exact_storage: "incore"` or a basis its kernels do not cover (`linus_gpu::direct::covers`); `solvent.scf: "df"` (the density-fitted PCM rides on the CPU's J build) |
 //! | `xc` (SCF XC) | DFT | - |
 //! | `vv10` (VV10's energy, SCF potential and gradient, on the NLC grid) | DFT with VV10 | - |
-//! | `gradient_jk` (the two-electron gradient) | `jk` df | exact, rij_snk, rij_cgk |
+//! | `gradient_jk` (the two-electron gradient) | `jk` df; exact where the SCF's J/K is on the device (global and range-separated hybrids, with or without a solvent), on a basis its kernels cover (`linus_gpu::direct::covers_gradient`: s, p, d, f shells) | exact otherwise, rij_snk, rij_cgk |
 //! | `gradient_xc` (the XC gradient) | DFT | - |
 //! | `hessian_jk` (the Hessian's explicit two-electron terms and their F^x) | `jk` df | exact |
 //! | `hessian_xc` (the Hessian's explicit XC terms, the grid response included) | DFT | - |
@@ -121,6 +121,17 @@ pub enum Placement {
     Cpu(Option<String>),
 }
 
+/// Why a device's `jk: exact` kernels do not cover a basis (each None: they do, or no device;
+/// `crate::backend::Backend::exact_uncovered`), which the plan's placement of `jk: exact` takes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ExactUncovered {
+    /// The SCF's J/K (`linus_gpu::direct::covers`): `jk: exact` and its gradient on the CPU.
+    pub scf: Option<String>,
+    /// The gradient's two-electron term (`linus_gpu::direct::covers_gradient`): the gradient on
+    /// the CPU, the SCF's J/K on the device.
+    pub gradient: Option<String>,
+}
+
 /// The device of a session, as `resolved.record.backend.device` reports it.
 #[derive(Clone, Debug, Serialize)]
 pub struct DeviceInfo {
@@ -146,8 +157,39 @@ pub(crate) struct Device {
     pub(crate) card: crate::driver::policy::CardProps,
     /// The device memory limit the engines plan against (bytes; the memory plan's input).
     pub(crate) limit: usize,
+    /// The limit an idle card gives (bytes): 95 % of its memory, at most `device_memory_gib`.
+    /// The plan decides a method from it (the automatic switch to `jk: exact`), never from
+    /// `limit`, which depends on what other processes hold when the device opens.
+    pub(crate) card_limit: usize,
     /// The response J/K engine's defaults (the memory plan's input).
     pub(crate) response_defaults: crate::driver::memory::ResponseDefaults,
+}
+
+#[cfg(test)]
+impl Device {
+    /// An FP64-rich card of 140 GiB with the limit `limit` (bytes) for the session and the card,
+    /// for the plan's tests.
+    pub(crate) fn for_test(limit: usize) -> Device {
+        use crate::driver::policy::{CardClass, CardProps};
+        Device {
+            info: DeviceInfo {
+                id: 0,
+                name: "a card".into(),
+                memory_gib: 140.0,
+                compute_capability: "9.0".into(),
+                memory_limit_gib: limit as f64 / 1073741824.0,
+                memory_cap_gib: None,
+            },
+            card: CardProps::of_class(CardClass::new(true, Some(30.0)), (9, 0)),
+            limit,
+            card_limit: limit,
+            response_defaults: crate::driver::memory::ResponseDefaults {
+                workspace: 8 << 30,
+                k_operator_reserve: 6 << 30,
+                w_planes_reserve: 2 << 30,
+            },
+        }
+    }
 }
 
 /// The backend of a session: its device (the setups' outcomes are the run record's,
@@ -328,6 +370,11 @@ impl BackendState {
     pub(crate) fn device_peak(&self) -> Option<usize> {
         self.provider()?.device_peak()
     }
+
+    /// The images of the device kernels the process has loaded (bytes; None without a device).
+    pub(crate) fn kernel_images(&self) -> Option<usize> {
+        self.provider()?.kernel_images()
+    }
 }
 
 impl CalcContext {
@@ -382,6 +429,28 @@ impl CalcContext {
         self.plan.placement(k)
     }
 
+    /// Whether an FP64 emulation ran on the device: the setups' records of the families that can
+    /// emulate (the density-fitted SCF J/K and its fit, the response J/K, a Hessian's terms)
+    /// where they ran on the device, not the card's policy alone, which an engine without an
+    /// emulated path (`jk: exact`'s J/K, the direct DF-J) or whose tiers all declined to native
+    /// does not take. `resolved.record.backend.precision` and `resolved.settings`'s
+    /// `precision.fp64: auto` both follow it.
+    pub(crate) fn emulation_ran(&self) -> bool {
+        self.emulation_used()
+            .iter()
+            .any(|e| e.scheme != "fp64" || e.fit.as_ref().is_some_and(|f| f.scheme != "fp64"))
+    }
+
+    /// The emulation records of the families that can emulate, where they ran on the device
+    /// (`resolved.record.backend.emulation`).
+    fn emulation_used(&self) -> Vec<EmulationUsed> {
+        [Family::Jk, Family::ResponseJk, Family::HessianJk]
+            .into_iter()
+            .filter(|&k| self.ran(k) == Some(Placement::Device))
+            .filter_map(|k| self.backend.emulation(k))
+            .collect()
+    }
+
     /// What ran each family of kernels (`resolved.record.backend`): the placements, overridden
     /// by the fallbacks of the last setups.
     pub fn backend_used(&self) -> ResolvedBackend {
@@ -418,20 +487,9 @@ impl CalcContext {
         // the arithmetic of the device's exchange GEMMs or XC products (the CPU computes in
         // FP64)
         let policy = self.device_policy();
-        let precision = policy.map(|p| p.precision);
-        let emulated = precision == Some(DevicePrecision::Emulated)
-            && (jk == "gpu" || response_jk == Some("gpu") || hessian_jk == "gpu");
         let mixed = policy.is_some_and(|p| p.fp32 == Fp32Mode::On)
             && [gradient_xc, response_xc, hessian_xc, vv10].contains(&Some("gpu"));
-        let emulation: Vec<EmulationUsed> = [
-            (Family::Jk, jk == "gpu"),
-            (Family::ResponseJk, response_jk == Some("gpu")),
-            (Family::HessianJk, hessian_jk == "gpu"),
-        ]
-        .into_iter()
-        .filter(|&(_, on)| on && emulated)
-        .filter_map(|(k, _)| self.backend.emulation(k))
-        .collect();
+        let emulated = self.emulation_ran();
         let cpu = |on: bool| on.then_some("cpu");
         ResolvedBackend {
             device,
@@ -456,6 +514,12 @@ impl CalcContext {
                     reason: Some(reason),
                 }
             }),
+            nuclear_attraction_gradient: self.record.nuclear_attraction_gradient().map(
+                |(place, reason)| PlaceRecord {
+                    place,
+                    reason: Some(reason),
+                },
+            ),
             grid_partition: self.backend.grid_partition_place().map(|(place, reason)| {
                 PlaceRecord {
                     place,
@@ -469,6 +533,14 @@ impl CalcContext {
             gradient_jk_kernels: self
                 .record
                 .gradient_jk_kernels()
+                .map(|(kernels, reason)| crate::driver::report::KernelsRecord { kernels, reason }),
+            // the device exact exchange's kernels where the SCF's jk exact ran on the device
+            jk_kernels: self
+                .record
+                .exact_k_kernels()
+                .filter(|_| {
+                    jk == "gpu" && *self.plan.jk() == crate::driver::options::JkMethod::Exact
+                })
                 .map(|(kernels, reason)| crate::driver::report::KernelsRecord { kernels, reason }),
             gradient_xc,
             hessian_jk,
@@ -503,7 +575,7 @@ impl CalcContext {
                     },
                 )
                 .collect(),
-            emulation,
+            emulation: self.emulation_used(),
             response: self.backend.response.device_records(),
             vv10_arithmetic: policy.filter(|_| vv10 == Some("gpu")).map(|p| {
                 crate::driver::report::Vv10Arithmetic {

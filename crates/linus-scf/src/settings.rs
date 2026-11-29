@@ -46,8 +46,10 @@ impl DiisDrop {
 pub struct ScfConfig {
     /// None: restricted for closed shells, unrestricted otherwise.
     pub restricted: Option<bool>,
-    /// The SCF's whole budget of iterations (Fock builds of the loop), the escalation's included
-    /// ([`ScfAlgorithm::escalate`]).
+    /// The SCF's whole budget of iterations, the escalation's included
+    /// ([`ScfAlgorithm::escalate`]): one Fock build each, and each of the escalation's Newton steps
+    /// ([`ScfAlgorithm::newton_window`]) also its trial builds, at most
+    /// [`NEWTON_MAX_PRODUCTS`](crate::NEWTON_MAX_PRODUCTS) per step.
     pub max_iter: usize,
     pub e_tol: f64,
     /// Bound on the orbital gradient in the norm `g_norm`.
@@ -233,6 +235,20 @@ pub struct ScfAlgorithm {
     /// cobalt complex's triplet; DIIS recovers after 60-280 iterations); the constants' evidence is
     /// in `control::blowup`.
     pub blowup_window: usize,
+    /// The escalation's second stage (0: off): once its lowest max |F_ai| has not improved for
+    /// `newton_window` iterations, its steps are trust-region Newton steps on the exact orbital
+    /// Hessian for the rest of the budget (Steihaug's truncated CG on Hessian-vector products from
+    /// trial Fock builds, a ratio test and trust radius; `accel::newton`). Each step is one
+    /// iteration of `max_iter` and takes at most
+    /// [`NEWTON_MAX_PRODUCTS`](crate::NEWTON_MAX_PRODUCTS) trial builds, counted in the
+    /// SCF's Fock builds. The quasi-Newton steps' diagonal model gets the curvature of a soft mode
+    /// (a hole turning among degenerate orbitals that an XC grid or a PCM surface tells apart)
+    /// wrong by 3e3 to 7e4 fold, and its sign where the mode is negative: they creep, or overshoot
+    /// with nothing to shorten the steps. Default 60 (docs/internal/scfreg.md, part B): of the
+    /// SCF-set escalations that converge without the stage (248), 204 never reach it, and of the
+    /// 125 degenerate open shells of the 2026-11-25 rerun that failed after escalating, it fires
+    /// in 91 of 94 that stall.
+    pub newton_window: usize,
     /// Linear-dependence threshold of the canonical orthogonalization, absolute: eigenvectors of
     /// the overlap matrix with eigenvalues at or below `lindep` are dropped
     /// ([`ScfResult::dropped_functions`](crate::ScfResult::dropped_functions)); fewer
@@ -245,6 +261,8 @@ impl ScfAlgorithm {
     pub const STAGNATION_WINDOW: usize = 64;
     /// The default of [`ScfAlgorithm::blowup_window`].
     pub const BLOWUP_WINDOW: usize = 4;
+    /// The default of [`ScfAlgorithm::newton_window`].
+    pub const NEWTON_WINDOW: usize = 60;
 }
 
 impl Default for ScfAlgorithm {
@@ -277,6 +295,7 @@ impl Default for ScfAlgorithm {
             escalate: true,
             stagnation_window: ScfAlgorithm::STAGNATION_WINDOW,
             blowup_window: ScfAlgorithm::BLOWUP_WINDOW,
+            newton_window: ScfAlgorithm::NEWTON_WINDOW,
             lindep: 1e-8,
         }
     }

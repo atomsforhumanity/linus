@@ -225,7 +225,7 @@ Hessian's response time; with `backend: "gpu"` its pair sums run on the device. 
 | `jk` | What | When | Measured (linus, 8 cores) |
 |---|---|---|---|
 | `df` (default) | RI-JK, one auxiliary basis (`aux`, default `auto`: def2-universal-jkfit; cc-pVTZ-jkfit for Hessians) | production up to ~1100 basis functions; Hessians | ωB97X-D3BJ energy / gradient (s): L-lactide SVP 0.9 / 1.6, 39-atom anion SVP 11.8 / 21.4, 61-atom TS SVP 37.6 / 62.5, L-lactide TZVP 3.3 / 5.5 |
-| `exact` | integral-direct four-center J and K | small molecules, references, validation (RI-JK's error: energies 1e-5 to 1e-4 Eh, gradients ~1e-5 Eh/bohr, frequencies below 1 cm⁻¹) | 61-atom TS, B3LYP/def2-TZVP gradient: 777 s (an untimed reference run on another CCD), against 103-153 s with RI-JK |
+| `exact` | integral-direct four-center J and K (on a GPU: the device's J-engine and screened quartets, [gpu.md](gpu.md)) | small molecules, references, validation (RI-JK's error: energies 1e-5 to 1e-4 Eh, gradients ~1e-5 Eh/bohr, frequencies below 1 cm⁻¹); on a GPU, large molecules whose DF tensor does not fit | 61-atom TS, B3LYP/def2-TZVP gradient: 777 s (an untimed reference run on another CCD), against 103-153 s with RI-JK |
 | `rij_snk` (`--jk rij-snk`) | RI-J (def2-universal-jfit) + seminumerical (COSX) exchange on ORCA-like grids (`jk.k_grid` `cosx:2`) | large molecules (faster than RI-JK from about 1100-1200 basis functions), tight memory | same cases: 3.0 / 4.6, 19.2 / 26.4, 50.4 / 80.3, 10.4 / 14.9; 113-atom TS ωB97X-D3BJ/def2-TZVP energy 619 s against 1511 s for RI-JK |
 | `incore` | exact four-center integrals held in memory (`jk: "exact"` with `jk.exact_storage: "incore"`) | tests, tiny molecules | |
 
@@ -281,8 +281,9 @@ and no storage or number follows it.
 
 The SCF's 3-index tensors (B, and B^ω for range-separated hybrids; the raw integrals of RI-J;
 the in-core exact integrals) may take 75% of the memory limit, less the memory reserved for the
-large allocations held with them: the PCM's dense surface matrices while they are built (2n²
-doubles for C-PCM and COSMO, 6n² for IEF-PCM, SS(V)PE and SMD, for n surface points). The limit
+large allocations held with them: the PCM's dense surface matrices while they are built on the
+CPU (n² doubles for C-PCM and COSMO, 5n² for IEF-PCM, SS(V)PE and SMD, for n surface points; a
+PCM on the GPU builds them in device memory). The limit
 is `memory_gib`, else the machine's total RAM or the cgroup limit of a memory-capped container or
 systemd scope, whichever is lower, with no fixed ceiling. With `memory_gib` unset a guard also
 keeps the tensors within the memory free when the SCF starts (MemAvailable, within a capped
@@ -365,11 +366,16 @@ when the SCF looks like it stopped on a saddle point; `stability_probe`: a cheap
 every converged one, two Hessian-vector products by default at a lineage's first SCF
 (single points, the first SCF of Hessians and optimizations), none at later geometries, `0`
 turns it off; on a minimum the result is unchanged, on a saddle it runs the full analysis and
-steps down. Every search runs once per irreducible representation of the converged state's
+steps down, or, when no step lowers the energy, warns `stability_unresolved`. Every search runs once per irreducible representation of the converged state's
 abelian point group (D2h and its subgroups) whose lowest orbital pair lies near the lowest one,
 so a negative mode of another symmetry than the lowest pair's is found however the arithmetic
-rounds; each record says which group, irrep and how many irreps (`symmetry`, `irrep`,
-`irrep_index`, `irreps_searched`);
+rounds; where that pair's orbitals are degenerate (molecules whose point group has degenerate
+irreducible representations: atoms, linear molecules, symmetric tops and complexes), a search
+starts from all of the irrep's pairs between the two degenerate sets, and so does a search that
+starts from the lowest few pairs (the full analysis, the Hessian's zero-mode check) for each such
+set among them, so that no choice of basis within a degenerate set decides what it finds; each
+vector of such a start beyond the first costs one more product (a Fock build); each record says
+which group, irrep and how many irreps (`symmetry`, `irrep`, `irrep_index`, `irreps_searched`);
 `resolved.record.scf.stability_probe`; the GPU's device SCF loop, `backend.scf_loop: "device"`, runs
 it on the device), `stability_closed_probe` and `stability_closed_gap` (a closed-shell RKS solution can
 lie above a broken-symmetry UKS one: stretched bonds, singlet diradicals, some transition-metal
@@ -395,9 +401,16 @@ max|F_ai| more than 10 times the smallest for `blowup_window` iterations, or tha
 of `max_iter`, restarts once from the
 orbitals of its lowest-energy iteration with quasi-Newton steps and no level shift, for the rest
 of `max_iter`, unless the plateau rule takes it there; `resolved.record.scf.escalation`
-says why it started, or why it did not run in an SCF that used its budget), and `jk.incremental`.
-`max_iter` is the SCF's whole budget, the escalation's iterations included, and its last
-iteration is always a full Fock build. Also: `reference: "unrestricted"`
+says why it started, or why it did not run in an SCF that used its budget), `newton_window` (once
+the escalation's lowest max|F_ai| has not improved for this many iterations, 60, its steps are
+trust-region Newton steps on the exact orbital Hessian, whose Hessian-vector products are extra
+Fock builds of rotated orbitals: the degenerate open shells, such as open-shell atoms and linear
+radicals, whose quasi-Newton steps creep or overshoot along the soft rotation of their hole;
+`resolved.record.scf.escalation.newton`), and `jk.incremental`.
+`max_iter` is the SCF's whole budget, the escalation's iterations included (a Newton step is one
+iteration, with up to 20 more Fock builds, counted in `scf.fock_builds`), and its last
+iteration is always a full Fock build. `scf.outcome` says how the SCF ended: `converged`,
+`plateau` (accepted by the plateau rule), `max_iter`, `stopped` or `non_finite`. Also: `reference: "unrestricted"`
 (UHF/UKS for a closed shell, e.g. to break symmetry). The result's `scf.history`
 has every iteration (energy and its change, max and RMS |F_ai|, density change, the kind of
 step, timings) and `scf.stability` the stability analyses, for diagnosis. An SCF that does not
@@ -408,9 +421,9 @@ with code 1 and, with `--json`, prints `{"success": false, ..., "scf": ...}` wit
 
 ## 9. On a GPU
 
-A build with the `gpu` feature ([gpu.md](gpu.md)) runs the density-fitted SCF (an implicit
-solvent's surface terms included), the gradient's two-electron, XC and PCM terms and the
-response equations of Hessians on an NVIDIA GPU; the rest stays on the CPU, each part with its
+A build with the `gpu` feature ([gpu.md](gpu.md)) runs the SCF's J/K (density-fitted, an implicit
+solvent's surface terms included, or integral-direct `jk: "exact"`), the gradient's two-electron,
+XC and PCM terms and the response equations of Hessians on an NVIDIA GPU; the rest stays on the CPU, each part with its
 reason in `resolved.record.backend`:
 
 ```bash
@@ -425,8 +438,11 @@ out.results.gradient, out.record["backend"]["fallbacks"]     # where each part r
 ```
 
 For many geometries on a GPU, keep one session (the device context, its memory pool and kernel
-modules are set up once: 0.3-0.8 s per new process), in a worker process for isolation
-([python.md](python.md#the-worker-linus-in-its-own-process)).
+modules are set up once: 0.3-0.8 s per new process with the kernel cache warm), in a worker
+process for isolation ([python.md](python.md#the-worker-linus-in-its-own-process)). A first run
+of a kind (basis sets, method, derivative order) compiles its device kernels into the cache
+(`backend.kernel_cache`), seconds to minutes, faster with more `threads`: warm it with a small
+calculation of the same kind ([gpu.md](gpu.md#building)).
 
 `backend: "auto"` takes the GPU when there is one. Results agree with `backend: "cpu"` to
 round-off and are reproducible bit for bit on one device; a failed device stops the calculation
@@ -487,7 +503,11 @@ Four things can change the last bits, never more than round-off:
   coefficients, which agree to f64 round-off (9e-13 Eh); set `memory_gib` (or `jk.df_long_range`)
   for the same storage everywhere. Memory never selects a compressed (F48, F40) tensor: those run
   only when `jk.df_storage` sets them, and a budget too small for f64 is a `host_memory` error
-  ([Memory and storage modes](#memory-and-storage-modes)).
+  ([Memory and storage modes](#memory-and-storage-modes)). On a GPU with `jk` unset, the memory
+  limits also select the J/K method: a hybrid or Hartree-Fock whose density-fitting tensors fit
+  neither the card (`device_memory_gib`, else 95 % of its memory) nor host memory (`memory_gib`,
+  else the machine's) runs the integral-direct `jk: "exact"` (decided from these limits, not
+  from the memory free at the start; [gpu.md](gpu.md)); set `jk` for the same method everywhere.
 
 GPU results are reproducible bit for bit on one device and agree with the CPU to round-off
 (section 9, [gpu.md](gpu.md)).

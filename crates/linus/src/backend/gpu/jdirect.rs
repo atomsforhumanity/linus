@@ -5,7 +5,9 @@
 //! ([`crate::backend::gpu::device_jk`]).
 
 use crate::backend::gpu::device_jk::{mismatch, DeviceJk, DeviceScfJk};
-use crate::backend::gpu::df::{device_policy, df_shared, scf_df_budget, scf_df_plan};
+use crate::backend::gpu::df::{
+    device_memory, device_policy, df_shared, scf_df_budget, scf_df_plan,
+};
 use crate::backend::gpu::{device_error, setup};
 use crate::backend::scf::ScfJk;
 use crate::backend::Setup;
@@ -231,7 +233,7 @@ fn choose(calc: &CalcContext, shared: &DfShared) -> Result<(&'static str, String
                 rows: shared.layout.rows(&calc.basis),
             };
             // the device alone: a streamed tensor is the case the memory-lean J replaces
-            match scf_df_plan(calc, sizes, calc.method.omega(), 0)? {
+            match scf_df_plan(calc, sizes, calc.method.omega(), 0, device_memory(calc)?)? {
                 Ok(p) => (
                     "stored",
                     format!(
@@ -367,7 +369,7 @@ pub(crate) fn df_j_for(
                 max_pair_rows: dmax * dmax,
             },
         };
-        if let Ok(p) = scf_df_plan(calc, upper, calc.method.omega(), 0)? {
+        if let Ok(p) = scf_df_plan(calc, upper, calc.method.omega(), 0, device_memory(calc)?)? {
             return stored(&format!(
                 "the DF engine's plan keeps even the tensor's upper bound on the device ({:.1} \
                  GiB with a build's workspace, within its {:.1} GiB)",

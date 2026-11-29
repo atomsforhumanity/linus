@@ -124,6 +124,9 @@ impl Applies {
 /// What a calculation's settings are evaluated against.
 pub(crate) struct Scope<'a> {
     pub opts: &'a CalcOptions,
+    /// The plan's J/K method: the request's, or `jk: exact` where the default J/K switched to it
+    /// (`Plan::switch_to_exact`), so a setting is judged against the J/K that runs.
+    pub jk: &'a JkMethod,
     pub method: &'a MethodInfo,
     pub calctypes: CalcTypes,
     /// The determinant is unrestricted (UHF/UKS).
@@ -171,14 +174,18 @@ pub(crate) fn applies(path: &str, s: &Scope<'_>) -> Applies {
     let o = s.opts;
     let no = |why: &str| No(why.to_string());
     let dft = s.method.is_dft();
-    let jk = o.jk_method();
+    let jk = s.jk;
     let jk_df = matches!(jk, JkMethod::Df { .. });
     let jk_snk = matches!(jk, JkMethod::RijSnk { .. });
     let jk_cgk = matches!(jk, JkMethod::RijCgk { .. });
-    let jk_exact = jk == JkMethod::Exact;
+    let jk_exact = *jk == JkMethod::Exact;
     let exact_direct = jk_exact && o.jk.exact_storage().resolved() == ExactStorage::Direct;
     let scf_jk_cpu = !(s.on_device)(Family::Jk);
     let stability_off = o.scf.stability() == Stability::Off;
+    // the device's families that can emulate FP64 (`precision.fp64: emulated`) and that have
+    // FP32 paths (`precision.fp32: on`) in these calctypes
+    let emulable = fp64_emulable(s);
+    let fp32_paths = fp32_paths(s);
     let thermo = o.freq.thermo();
     match path {
         // the model
@@ -235,9 +242,19 @@ pub(crate) fn applies(path: &str, s: &Scope<'_>) -> Applies {
         }
         // the hardware
         "backend.kind" => Used,
-        // the arithmetic
-        "precision.fp64" if s.device => Used,
-        "precision.fp64" => no("nothing runs on a GPU"),
+        // the arithmetic: native FP64 (and FP32 off) is honoured by every device family; an
+        // emulated FP64 or FP32 only where a family has the path
+        "precision.fp64" if !s.device => no("nothing runs on a GPU"),
+        "precision.fp64" if o.precision.fp64() == Fp64Mode::Emulated && !emulable => no(
+            "precision.fp64 emulated: no family on the device has an FP64-emulated path here (the \
+             density-fitted J/K's exchange and fit; jk exact's J/K is native FP64, its Hessian's \
+             and responses' J/K run on the CPU)",
+        ),
+        "precision.fp64" => Used,
+        "precision.fp32" if s.device && o.precision.fp32() == Fp32Mode::On && !fp32_paths => no(
+            "precision.fp32 on: no family on the device has an FP32 path here (the XC gradient's \
+             and the Hessian's XC terms, VV10, a Hessian's response)",
+        ),
         "precision.fp32" if s.device => Used,
         // the CPU's FP32: the response exchange, where precision.response leaves it to auto's rule
         "precision.fp32" if jk_df && s.calctypes.hessian => match o.precision.response() {
@@ -256,6 +273,9 @@ pub(crate) fn applies(path: &str, s: &Scope<'_>) -> Applies {
         "backend.df_j" if !(s.on_device)(Family::Jk) => no(
             "the SCF's J/K runs on the CPU (df_j is the engine of a GPU's density-fitted J)",
         ),
+        "backend.df_j" if jk_exact => no(
+            "jk exact has no density fitting (df_j is the engine of a GPU's density-fitted J)",
+        ),
         "backend.df_j" if o.backend.df_j() == DfJEngine::Direct && jk_df && s.method.exchange.is_some() => {
             no("df_j direct builds J alone, and jk df's exchange needs the stored tensor (use stored or auto, or jk rij_cgk)")
         }
@@ -263,10 +283,14 @@ pub(crate) fn applies(path: &str, s: &Scope<'_>) -> Applies {
             "df_j direct does not hand its fit to the implicit solvent's Coulomb term (use stored or auto)",
         ),
         "backend.df_j" => Used,
-        "backend.nuclear_attraction" if !(s.on_device)(Family::Jk) => no(
-            "the SCF's J/K runs on the CPU (V goes to the device beside a device J/K's setup)",
+        // V's rule places the SCF's V beside a device J/K's setup, and a gradient's V gradient on
+        // any open device (`CalcContext::nuclear_attraction_gradient_place`)
+        "backend.nuclear_attraction" if !s.device => no("nothing runs on a GPU"),
+        "backend.nuclear_attraction" if (s.on_device)(Family::Jk) || s.calctypes.gradient => Used,
+        "backend.nuclear_attraction" => no(
+            "the SCF's J/K runs on the CPU (V goes to the device beside a device J/K's setup; a \
+             gradient's V gradient on any device)",
         ),
-        "backend.nuclear_attraction" => Used,
         // grids
         "grid.xc" | "grid.kernel" if dft => Used,
         "grid.xc" | "grid.kernel" => no("Hartree-Fock has no XC quadrature"),
@@ -320,7 +344,12 @@ pub(crate) fn applies(path: &str, s: &Scope<'_>) -> Applies {
         "scf.escalate" => Contingent("DIIS stagnates or blows up, or the SCF spends 2/3 of scf.max_iter"),
         "scf.stagnation_window" if o.scf.escalate() => Contingent("DIIS stagnates"),
         "scf.blowup_window" if o.scf.escalate() => Contingent("DIIS blows up"),
-        "scf.stagnation_window" | "scf.blowup_window" => no("scf.escalate is off"),
+        "scf.newton_window" if o.scf.escalate() => {
+            Contingent("the escalation's quasi-Newton steps stall")
+        }
+        "scf.stagnation_window" | "scf.blowup_window" | "scf.newton_window" => {
+            no("scf.escalate is off")
+        }
         // the response equations (Hessians: the table's calctype half)
         "response.tol" | "response.field_tol" => Used,
         "response.iteration_aux" if jk_df && !(s.on_device)(Family::ResponseJk) => Used,
@@ -359,6 +388,45 @@ pub(crate) fn applies(path: &str, s: &Scope<'_>) -> Applies {
     }
 }
 
+/// Whether a family that can emulate FP64 (`precision.fp64: emulated`) runs on the device in `s`:
+/// the density-fitted J/K's exchange and fit (the SCF's J/K but `jk: exact`'s, the Hessian's
+/// terms, the response J/K).
+pub(crate) fn fp64_emulable(s: &Scope<'_>) -> bool {
+    s.device
+        && (((s.on_device)(Family::Jk) && *s.jk != JkMethod::Exact)
+            || (s.calctypes.hessian
+                && ((s.on_device)(Family::HessianJk) || (s.on_device)(Family::ResponseJk))))
+}
+
+/// Whether a family with an FP32 path (`precision.fp32: on`) runs on the device in `s`: the XC
+/// gradient, VV10, a Hessian's XC terms and response.
+fn fp32_paths(s: &Scope<'_>) -> bool {
+    let on = |k| (s.on_device)(k);
+    s.device
+        && ((s.calctypes.gradient && on(Family::GradientXc))
+            || on(Family::Vv10)
+            || (s.calctypes.hessian
+                && (on(Family::HessianXc) || on(Family::ResponseJk) || on(Family::ResponseXc))))
+}
+
+/// `precision.fp64: auto` as the run took it: the card's policy (`emulated` on FP64-poor cards),
+/// but `native` where no FP64 emulation ran on the device (`emulated` false: `jk: exact`, the
+/// direct DF-J, tiers that all declined to native; before a run, no family that can emulate on
+/// the device), with why.
+pub(crate) fn auto_fp64(
+    policy: &'static str,
+    emulated: bool,
+) -> (&'static str, Option<&'static str>) {
+    if policy == "emulated" && !emulated {
+        (
+            "native",
+            Some("auto: native (no FP64 emulation on the device here)"),
+        )
+    } else {
+        (policy, None)
+    }
+}
+
 /// What a run resolved that `resolved.settings` shows.
 pub(crate) struct RunFacts<'a> {
     pub calctypes: CalcTypes,
@@ -379,6 +447,9 @@ pub(crate) struct RunFacts<'a> {
     /// The engine of the SCF's density-fitted J on the device (`stored` or `direct`) and why;
     /// None when no device J/K's setup decided it.
     pub df_j: Option<(&'static str, String)>,
+    /// Whether an FP64 emulation ran on the device (`CalcContext::emulation_ran`); None before a
+    /// run (a plan: from where the families that can emulate are placed).
+    pub emulated: Option<bool>,
     /// Where the SCF's nuclear attraction ran, or is planned to (`gpu` or `cpu`), and why; None
     /// when no device J/K's setup decided it.
     pub nuclear_attraction: Option<(&'static str, String)>,
@@ -478,6 +549,7 @@ impl CalcContext {
         let on_device = |k: Family| self.placement(k) == Some(Placement::Device);
         let scope = Scope {
             opts: &opts,
+            jk: self.plan.jk(),
             method: &self.method,
             calctypes: CalcTypes::ALL,
             open_shell,
@@ -504,12 +576,25 @@ impl CalcContext {
         calctypes: CalcTypes,
         open_shell: bool,
     ) -> impl Fn(&str) -> Applies + '_ {
+        self.applies_under(&self.plan, calctypes, open_shell)
+    }
+
+    /// [`Self::settings_applies`] under `plan`: this session's, or the one the automatic switch
+    /// to `jk: exact` would make (`CalcContext::exact_blocked` asks whether every given
+    /// setting still takes effect under it).
+    pub(crate) fn applies_under<'a>(
+        &'a self,
+        plan: &'a super::Plan,
+        calctypes: CalcTypes,
+        open_shell: bool,
+    ) -> impl Fn(&str) -> Applies + 'a {
         move |path| {
-            let on_device = |k: Family| self.placement(k) == Some(Placement::Device);
+            let on_device = |k: Family| plan.placement(k) == Some(Placement::Device);
             applies(
                 path,
                 &Scope {
-                    opts: &self.plan.request,
+                    opts: &plan.request,
+                    jk: plan.jk(),
                     method: &self.method,
                     calctypes,
                     open_shell,
@@ -534,6 +619,11 @@ impl CalcContext {
         };
         let purpose = run.purpose.name();
         let jk = self.plan.jk();
+        // the default J/K switched to the device's exact one (`CalcContext::plan_jk`)
+        if let Some(r) = self.plan.jk_switch() {
+            set(&mut v, "jk.kind", Value::String("exact".into()));
+            why("jk.kind", r.to_string());
+        }
         // the J/K method
         if let Some(aux) = jk.aux() {
             set(
@@ -619,12 +709,26 @@ impl CalcContext {
             }
             if let (Fp64Mode::Auto, Some(dp)) = (o.precision.fp64(), self.plan.device()) {
                 let p = &dp.policy;
-                set(
-                    &mut v,
+                // what ran (the record's `precision` alike); a plan: where the families that
+                // can emulate are placed
+                let emulated = run.emulated.unwrap_or_else(|| {
+                    let placed = |k: Family| self.placement(k) == Some(Placement::Device);
+                    fp64_emulable(&Scope {
+                        opts: o,
+                        jk: self.plan.jk(),
+                        method: &self.method,
+                        calctypes: run.calctypes,
+                        open_shell: !run.restricted,
+                        device: true,
+                        on_device: &placed,
+                    })
+                });
+                let (value, note) = auto_fp64(p.precision.setting(), emulated);
+                set(&mut v, "precision.fp64", Value::String(value.into()));
+                why(
                     "precision.fp64",
-                    Value::String(p.precision.setting().into()),
+                    note.map_or_else(|| p.auto_note.clone().unwrap_or_default(), String::from),
                 );
-                why("precision.fp64", p.auto_note.clone().unwrap_or_default());
             }
             // (not where the J/K's device setup gave the SCF to the CPU after deciding)
             let jk_on_cpu = matches!(self.record.setup(Family::Jk), Some(Some(_)));

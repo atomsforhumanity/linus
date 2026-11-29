@@ -29,7 +29,9 @@
 //! Native K's panel GEMM runs on the FP64 tensor-core kernel compiled for sm_90a
 //! (`k_tensor_cores`) on FP64-rich cards of compute capability 9.0 (H100/H200), else on cuBLAS;
 //! the DF gradient stores its derivative planes (`df_grad_planes`) on FP64-rich cards, else
-//! contracts Gamma inside the derivative kernels.
+//! contracts Gamma inside the derivative kernels; the integral-direct exchange's block form takes
+//! its rich geometry (`k_block_rich`) on FP64-rich cards, else its lean one (the same K bit for
+//! bit).
 //!
 //! A response's arithmetic (its exchange, the CPKS kernel, VV10's kernel) depends on its sizes
 //! and tolerance as well, and is decided per response: [`DevicePolicy::response`] (what the
@@ -210,6 +212,12 @@ pub(crate) struct DevicePolicy {
     /// on the recomputed integrals (RTX PRO 6000: the
     /// Hermite kernels 0.27 against 0.21 s per build at ts61/def2-SVP).
     pub j_direct_hermite: bool,
+    /// The integral-direct exchange's (`jk: exact`, `linus_gpu::direct`) block-form class pairs
+    /// (f shells) in the rich geometry on FP64-rich cards: 256 threads with register tiles (H200,
+    /// u1an39/def2-TZVP: those class pairs 445 against 788 ms per build); else the lean one,
+    /// 128 threads without tiles (RTX PRO 6000: the rich geometry 13-65 % slower on most of
+    /// them). The same K bit for bit either way. `resolved.record.backend.jk_kernels` reports it.
+    pub k_block_rich: bool,
     /// The card's rates of D37's exchange costing.
     pub rates: ExchangeRates,
 }
@@ -274,6 +282,7 @@ impl DevicePolicy {
             k_tensor_cores: card.fp64_rich() && props.cc == (9, 0),
             df_grad_planes: card.fp64_rich(),
             j_direct_hermite: card.fp64_rich(),
+            k_block_rich: card.fp64_rich(),
             rates,
         }
     }
@@ -601,6 +610,29 @@ mod tests {
         let d = pol((Fp64Mode::Native, Fp32Mode::Auto), poor);
         assert!(d.vv10_cpks_fp32(true) && !d.vv10_cpks_fp32(false));
         assert!(pol(mixed, rich).vv10_cpks_fp32(false));
+    }
+
+    /// The integral-direct exchange's block form by the card's class whatever the precision
+    /// settings: rich on FP64-rich cards (H200 9.0, A100 8.0), lean on the others (RTX PRO 6000
+    /// 12.0, and B200 10.0 by its class).
+    #[test]
+    fn the_exact_exchange_block_form_per_card() {
+        let card = |rich, r, cc| CardProps::of_class(CardClass::new(rich, Some(r)), cc);
+        for (props, rich) in [
+            (card(true, 30.0, (9, 0)), true),
+            (card(true, 32.0, (8, 0)), true),
+            (card(false, 500.0, (12, 0)), false),
+            (card(false, 112.0, (10, 0)), false),
+        ] {
+            for (fp64, fp32) in [
+                (Fp64Mode::Auto, Fp32Mode::Auto),
+                (Fp64Mode::Native, Fp32Mode::Off),
+                (Fp64Mode::Emulated, Fp32Mode::On),
+            ] {
+                let p = DevicePolicy::new(fp64, fp32, &props);
+                assert_eq!(p.k_block_rich, rich, "compute capability {:?}", props.cc);
+            }
+        }
     }
 
     /// The device response: auto stays FP64 on FP64-rich cards and weighs the costing on the

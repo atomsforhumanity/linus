@@ -458,16 +458,26 @@ impl<'t, 'm> FockEvaluator<'t, 'm> {
         Ok(Some(dk))
     }
 
-    /// A trial evaluation: the UHF/UKS Fock matrices [F_a, F_b] and the energy of the orbitals `c`
-    /// (per spin, nbf x nmo, the first `nocc[s]` occupied). A full build of both spin densities, the
-    /// polarized XC term and the environment term at them, untimed; the accepted state is
-    /// untouched (see the module docs).
+    /// A trial evaluation: the Fock matrices and the energy of the orbitals `c` (per channel, nbf x
+    /// nmo, the first `nocc[s]` occupied): with two channels the UHF/UKS ones [F_a, F_b] (the
+    /// stability analyses' and the probes' builds, also at a restricted point), with one the
+    /// restricted one, as an accepted restricted evaluation builds it (the escalation's Newton
+    /// steps of an RHF/RKS SCF). A full build of the densities alone, the XC term and the
+    /// environment term at them, untimed; the accepted state is untouched (see the module docs).
+    ///
+    /// Of the density alone: an environment term that builds from its own history is reset first.
+    /// The PCM's `predicted` mode otherwise took charges predicted from the last state it saw,
+    /// whose error is the RI error of the change, and the Hessian-vector products that difference
+    /// these builds against a build of the density alone carried it: the escalation's Newton steps
+    /// in a cavity lost their way (G21EA EA_23n HF/C-PCM: 123 steps without converging, against 11
+    /// to convergence; docs/internal/scfreg.md), and the probes' eigenvalues moved by it.
     pub fn trial(
         &mut self,
         c: &[Mat<f64>],
         nocc: &[usize],
     ) -> Result<(Vec<Mat<f64>>, f64), LinusError> {
         self.trials = true;
+        let restricted = c.len() == 1;
         let (par, h) = (self.par, self.h);
         let o: Vec<Mat<f64>> = c
             .iter()
@@ -483,31 +493,42 @@ impl<'t, 'm> FockEvaluator<'t, 'm> {
             ..JkRequest::new(&d, true, self.want_k())
         };
         let out = self.terms.jk.compute(&req, par)?;
-        let j = &out.j[0] + &out.j[1];
-        let (ka, kb) = self.exchange(&out.k, false);
-        let ex_energy = self.exchange_energy(out.k_energy.as_ref(), false);
+        let j = if restricted {
+            &out.j[0] * 2.0
+        } else {
+            &out.j[0] + &out.j[1]
+        };
+        let (ka, kb) = self.exchange(&out.k, restricted);
+        let ex_energy = self.exchange_energy(out.k_energy.as_ref(), restricted);
         let occ_n: Vec<Vec<f64>> = nocc.iter().map(|&n| vec![1.0; n]).collect();
+        let (da, db) = (&d[0], &d[d.len() - 1]);
         let xd = XcDensity {
-            da: &d[0],
-            db: &d[1],
-            restricted: false,
+            da,
+            db,
+            restricted,
             orbitals: Some(OccupiedOrbitals { c: &o, n: &occ_n }),
         };
+        if let Some(env) = self.terms.env.as_deref_mut() {
+            env.reset_incremental();
+        }
         let (exc, e_env, va, vb, _) = self.terms.xc_and_environment(&xd, par, None)?;
-        let dt = &d[0] + &d[1];
+        let dt = da + db;
         let ex = match ex_energy {
             Some(e) => e,
-            None => -0.5 * (dot(d[0].as_ref(), ka.as_ref()) + dot(d[1].as_ref(), kb.as_ref())),
+            None => -0.5 * (dot(da.as_ref(), ka.as_ref()) + dot(db.as_ref(), kb.as_ref())),
         };
         let e = dot(dt.as_ref(), h)
             + 0.5 * dot(dt.as_ref(), j.as_ref())
             + ex
             + (exc + e_env)
             + self.e_nuc;
-        Ok((
-            vec![h.to_owned() + &j - &ka + &va, h.to_owned() + &j - &kb + &vb],
-            e,
-        ))
+        let fa = h.to_owned() + &j - &ka + &va;
+        let f = if restricted {
+            vec![fa]
+        } else {
+            vec![fa, h.to_owned() + &j - &kb + &vb]
+        };
+        Ok((f, e))
     }
 
     /// After trial evaluations, when the SCF reads its terms' state next (the result, not another
@@ -702,6 +723,51 @@ mod tests {
             assert_eq!(a.energy.to_bits(), b.energy.to_bits());
         }
         assert_eq!((env.resets, env.full_builds, jk.resets), (1, 1, 1));
+    }
+
+    /// A trial build is of the density alone, restricted (one channel) or not: a term that builds
+    /// from its history (the PCM's predicted charges) is reset before it, and the restricted
+    /// trial's Fock matrix and energy are an accepted restricted build's, bit for bit.
+    #[test]
+    fn a_trial_build_is_of_the_density_alone() {
+        let n = 3;
+        let h = Mat::from_fn(n, n, |i, j| if i == j { i as f64 - 1.0 } else { -0.1 });
+        let s = Mat::<f64>::identity(n, n);
+        let x = Mat::<f64>::identity(n, n);
+        let inp = ScfInput {
+            h: h.as_ref(),
+            s: s.as_ref(),
+            e_nuc: 0.0,
+            nalpha: 1,
+            nbeta: 1,
+            exchange: Some(linus_ints::operator::Operator::Coulomb),
+            guess_density: None,
+            geometry: None,
+        };
+        let algo = ScfAlgorithm::default();
+        let c = orbitals(n, 0.3);
+        let mut st = OrbitalState::new(true, [1, 1], n, Mat::zeros(n, n), Mat::zeros(n, n));
+        st.set_orbitals(c.clone(), c.clone(), Par::Seq);
+        let (mut jk, mut env) = (EchoJk::default(), Predicts::default());
+        let mut timers = Timers::default();
+        {
+            let terms = FockTerms::new(&mut jk, None, Some(&mut env));
+            let mut fock = FockEvaluator::new(terms, &inp, x.as_ref(), true, &algo, Par::Seq);
+            let a = fock.evaluate(&st, false, &mut timers).unwrap();
+            assert!(a.incremental, "predicted");
+            let (f1, e1) = fock.trial(std::slice::from_ref(&c), &[1]).unwrap();
+            let b = fock.evaluate(&st, true, &mut timers).unwrap();
+            assert!(!b.incremental);
+            assert_eq!(f1.len(), 1);
+            assert_eq!((f1[0].clone() - &b.fa).norm_max(), 0.0);
+            assert_eq!(e1.to_bits(), b.energy.to_bits());
+            let (f2, _) = fock
+                .trial(&[c.clone(), orbitals(n, -0.2)], &[1, 1])
+                .unwrap();
+            assert_eq!(f2.len(), 2);
+        }
+        // the full builds: the two trials' and the confirmation's, each after a reset
+        assert_eq!((env.resets, env.full_builds), (3, 3));
     }
 
     /// An SCF whose term builds from its history ends on a confirming build of the density

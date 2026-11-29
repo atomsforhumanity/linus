@@ -280,339 +280,441 @@ extern "C" __global__ void xg_energy_density(long long npts, int nsp,
 }
 
 // Becke weight derivatives sum_k f_k dw_k/dR (points moving with their owners) plus, with tp,
-// the point-motion term tp_k for the owner: per point the cell functions P_b = prod_c s(nu_bc),
-// Z, the coefficients c_b P_b, per atom pair the derivative terms, the u terms and the owner's
-// minus their sum; per atom, sums over the points in shared memory, then fixed point. With
-// `screen`, the pair terms of two atoms that are both negligible at the point are left out
-// (linus-grid's criterion, per point: atom b is active when |c_b P_b / min_c s_bc| >
-// 1e-18 |f vol| / nat). Two kernels: xg_becke_pairs (each pair once per point, its values in
-// shared memory) where a point's pair values fit, xg_becke_warp (one warp per point, each pair
-// evaluated from both of its atoms) beyond.
+// the point-motion term tp_k for the owner (linus-grid's weight_gradient_block on the device):
+// with P_b = prod_c s(nu_bc), Z = sum_b P_b and w = vol P_A / Z for the owner A,
+// dw/dR_X = vol sum_b (delta_bA / Z - P_A / Z^2) dP_b/dR_X; xg_becke_tiled below.
 
-// The switching value s of the pair (i, j), i > j, at a point with distances di, dj: Becke's s of
-// the size-adjusted nu = mu + a (1 - mu^2), mu = (di - dj) / R_ij; i's cell factor is 0.5 - s,
-// j's 0.5 + s.
-__device__ __forceinline__ double xg_becke_t(double di, double dj, double inv_rij, double aij)
+// 1/R_ij and the size adjustment a_ij of the atoms i > j as linus-grid's Partitioner computes them
+// (inv_r_direct, a_ij; from its pair_params), the same operations explicitly rounded as the host
+// rounds them, whatever the compiler's contraction: the host's bits, without natom^2 tables.
+// light: per atom 0 hydrogen, 1 up to neon, 2 beyond; with pair_rule only the pairs of 0 and 2 are
+// adjusted (TreutlerBeyondRow2).
+__device__ __forceinline__ void xg_pair(int i, int j, const double *__restrict__ axyz,
+    const double *__restrict__ rad, const double *__restrict__ irad, const int *__restrict__ light,
+    int adjust, int pair_rule, double &inv, double &a)
 {
-    double g = (di - dj) * inv_rij;
-    g += aij * (1.0 - g * g);
-    return linus_becke_s(g);
+    const double dx = __dsub_rn(axyz[3 * i], axyz[3 * j]);
+    const double dy = __dsub_rn(axyz[3 * i + 1], axyz[3 * j + 1]);
+    const double dz = __dsub_rn(axyz[3 * i + 2], axyz[3 * j + 2]);
+    const double d = __dsqrt_rn(
+        __dadd_rn(__dadd_rn(__dmul_rn(dx, dx), __dmul_rn(dy, dy)), __dmul_rn(dz, dz)));
+    inv = __ddiv_rn(1.0, d);
+    a = 0.0;
+    if (adjust) {
+        const int li = light[i], lj = light[j];
+        if (!pair_rule || (li + lj == 2 && li != 1)) {
+            const double t = __dmul_rn(
+                0.25, __dsub_rn(__dmul_rn(rad[j], irad[i]), __dmul_rn(rad[i], irad[j])));
+            a = t < -0.5 ? -0.5 : (t > 0.5 ? 0.5 : t);
+        }
+    }
 }
 
-// The derivative coefficient q of the pair (i, j), i > j, whose atoms have the coefficients
-// ci = c_i P_i and cj = c_j P_j: q = (ci / s_ij - cj / s_ji) ds/dmu (a zero coefficient adds
-// nothing); the pair's terms are q / R_ij along u and -q (di - dj) / R_ij^3 along R_i - R_j.
-__device__ __forceinline__ double xg_becke_q(double di, double dj, double fac, double aa,
-    double ci, double cj)
+// The cell factor s of atom u against atom c at a point (distances du, dc) and ds = ds/dmu_uc,
+// mu_uc = (du - dc) / R_uc, for the pair (i, j) = (max, min) of the two (hi: u is i) with
+// 1/R_ij = inv and a_ij = a: Becke's s3 = p(p(p(nu))) / 2 of the size-adjusted
+// nu = mu + a (1 - mu^2), mu = (d_i - d_j) / R_ij, with p(x) = (3 - x^2) x / 2 (linus-grid's
+// becke_s, the same formula and order); u's factor is 0.5 - s3 when it is i, 0.5 + s3 when it is
+// j, and ds/dmu_uc = -ds3/dmu_ij either way.
+__device__ __forceinline__ void xg_becke_sd(double du, double dc, double inv, double a, bool hi,
+    double &s, double &ds)
 {
-    const double mu = (di - dj) * fac;
-    const double nu = mu + aa * (1.0 - mu * mu);
-    const double dnu = 1.0 - 2.0 * aa * mu;
-    const double s0 = nu;
-    const double s1 = (3.0 - s0 * s0) * s0 * 0.5;
+    const double mu = ((hi ? du : dc) - (hi ? dc : du)) * inv;
+    const double nu = mu + a * (1.0 - mu * mu);
+    const double dnu = 1.0 - 2.0 * a * mu;
+    const double s1 = (3.0 - nu * nu) * nu * 0.5;
     const double s2 = (3.0 - s1 * s1) * s1 * 0.5;
     const double s3 = ((3.0 - s2 * s2) * s2 * 0.5) * 0.5;
-    const double ds = -0.5 * (1.5 * (1.0 - s2 * s2)) * (1.5 * (1.0 - s1 * s1))
-        * (1.5 * (1.0 - s0 * s0)) * dnu;
-    const double sij = 0.5 - s3, sji = 0.5 + s3;
-    const double qi = ci != 0.0 ? ci * ds / sij : 0.0;
-    const double qj = cj != 0.0 ? cj * ds / sji : 0.0;
-    return qi - qj;
+    ds = -0.5 * (1.5 * (1.0 - s2 * s2)) * (1.5 * (1.0 - s1 * s1)) * (1.5 * (1.0 - nu * nu)) * dnu;
+    s = hi ? 0.5 - s3 : 0.5 + s3;
 }
 
-// The weight derivatives with every atom pair evaluated once per point: per slot (a point),
-// tps = blockDim / nslot threads; the pairs' switching values t_ij (i > j, pair index i (i - 1) / 2 + j) into shared memory, the
-// cell functions as products of them, then per pair the derivative terms q_ij fac_ij and
-// te_ij fac_ij (both atoms negligible: none), and per atom their sums in the order of the
-// partner atoms. Shared per slot: 12 nat + 2 + 2 npair doubles. pidx: the pairs (i, j) in
-// order.
-extern "C" __global__ void xg_becke_pairs(long long npts, int nat, int nslot, int chunk,
-    const double *__restrict__ px, const double *__restrict__ py, const double *__restrict__ pz,
-    const int *__restrict__ owner, const double *__restrict__ vol, const double *__restrict__ f,
-    int with_tp, const double *__restrict__ tp, const double *__restrict__ rxyz,
-    const double *__restrict__ inv_r, const double *__restrict__ aij, unsigned long long *acc,
-    long long nacc, int screen, const int *__restrict__ pidx)
+// The warp's sum of v (lane 0 holds it; a fixed tree).
+__device__ __forceinline__ double xg_warp_sum(double v)
 {
-    extern __shared__ double sh[];
-    const int tps = blockDim.x / nslot;
-    const int slot = threadIdx.x / tps, r = threadIdx.x - slot * tps;
-    const int npair = nat * (nat - 1) / 2;
-    const int per = 12 * nat + 2 + 2 * npair;
-    const int live = slot < nslot;
-    double *d = sh + (live ? slot : 0) * per;
-    double *u = d + nat;
-    double *pb = u + 3 * nat;
-    double *v = pb + nat;
-    double *ga = v + 3 * nat;
-    double *sm = ga + 3 * nat;
-    double *cf = sm + nat;
-    double *tq = cf + 2;
-    double *te = tq + npair;
-    if (live)
-        for (int b = r; b < nat; b += tps) ga[3 * b] = ga[3 * b + 1] = ga[3 * b + 2] = 0.0;
-    const long long k0 = (long long)blockIdx.x * chunk;
-    const long long k1 = k0 + chunk < npts ? k0 + chunk : npts;
-    __syncthreads();
-    for (long long kb = k0; kb < k1; kb += nslot) {
-        const long long k = kb + (live ? slot : 0);
-        const int act = live && k < k1;
-        double fk = 0.0;
-        int own = 0;
-        if (act) {
-            fk = f[k];
-            own = owner[k];
-        }
-        const int w = act && fk != 0.0;
-        if (w) {
-            const double qx = px[k], qy = py[k], qz = pz[k];
-            for (int b = r; b < nat; b += tps) {
-                const double dx = rxyz[3 * b] - qx, dy = rxyz[3 * b + 1] - qy,
-                             dz = rxyz[3 * b + 2] - qz;
-                const double dd = sqrt(dx * dx + dy * dy + dz * dz);
-                const double inv = dd > 0.0 ? 1.0 / dd : 0.0;
-                d[b] = dd;
-                u[3 * b] = dx * inv;
-                u[3 * b + 1] = dy * inv;
-                u[3 * b + 2] = dz * inv;
-            }
-        }
-        __syncthreads();
-        // the pairs' switching values
-        if (w) {
-            for (int p = r; p < npair; p += tps) {
-                const int i = pidx[2 * p], j = pidx[2 * p + 1];
-                tq[p] = xg_becke_t(d[i], d[j], inv_r[i * nat + j], aij[i * nat + j]);
-            }
-        }
-        __syncthreads();
-        // cell functions and their smallest factors
-        if (w) {
-            for (int b = r; b < nat; b += tps) {
-                double pr = 1.0, smin = 1.0;
-                for (int c = 0; c < nat; ++c) {
-                    if (c == b) continue;
-                    const int i = b > c ? b : c, j = b > c ? c : b;
-                    const double t = tq[i * (i - 1) / 2 + j];
-                    const double fac = b > c ? 0.5 - t : 0.5 + t;
-                    pr *= fac;
-                    smin = fmin(smin, fac);
-                }
-                pb[b] = pr;
-                sm[b] = smin;
-            }
-        }
-        __syncthreads();
-        if (w && r == 0) {
-            double z = 0.0;
-            for (int b = 0; b < nat; ++b) z += pb[b];
-            const double pa = pb[own];
-            if (pa == 0.0 || z == 0.0) {
-                cf[0] = 0.0;
-                cf[1] = 0.0;
-            } else {
-                const double iz = 1.0 / z;
-                cf[0] = -fk * vol[k] * pa * iz * iz;
-                cf[1] = fk * vol[k] * iz;
-            }
-        }
-        __syncthreads();
-        if (w)
-            for (int b = r; b < nat; b += tps) {
-                pb[b] *= cf[0] + (b == own ? cf[1] : 0.0);
-                sm[b] = !screen || (pb[b] != 0.0 && sm[b] > 0.0
-                    && fabs(pb[b] / sm[b]) > 1e-18 * fabs(fk * vol[k]) / nat) ? 1.0 : 0.0;
-            }
-        __syncthreads();
-        // per pair: q fac and te fac (over the switching values just used)
-        if (w) {
-            for (int p = r; p < npair; p += tps) {
-                {
-                    const int i = pidx[2 * p], j = pidx[2 * p + 1];
-                    if (sm[i] == 0.0 && sm[j] == 0.0) {
-                        tq[p] = 0.0;
-                        te[p] = 0.0;
-                        continue;
-                    }
-                    const double fac = inv_r[i * nat + j];
-                    const double q = xg_becke_q(d[i], d[j], fac, aij[i * nat + j], pb[i], pb[j]);
-                    tq[p] = q * fac;
-                    te[p] = -q * (d[i] - d[j]) * fac * fac * fac;
-                }
-            }
-        }
-        __syncthreads();
-        if (w) {
-            for (int b = r; b < nat; b += tps) {
-                double a = 0.0, e0 = 0.0, e1 = 0.0, e2 = 0.0;
-                for (int c = 0; c < nat; ++c) {
-                    if (c == b) continue;
-                    const int i = b > c ? b : c, j = b > c ? c : b;
-                    const int p = i * (i - 1) / 2 + j;
-                    const double sg = b == i ? 1.0 : -1.0;
-                    a += sg * tq[p];
-                    const double tt = sg * te[p];
-                    e0 += tt * (rxyz[3 * i] - rxyz[3 * j]);
-                    e1 += tt * (rxyz[3 * i + 1] - rxyz[3 * j + 1]);
-                    e2 += tt * (rxyz[3 * i + 2] - rxyz[3 * j + 2]);
-                }
-                v[3 * b] = a * u[3 * b];
-                v[3 * b + 1] = a * u[3 * b + 1];
-                v[3 * b + 2] = a * u[3 * b + 2];
-                ga[3 * b] += v[3 * b] + e0;
-                ga[3 * b + 1] += v[3 * b + 1] + e1;
-                ga[3 * b + 2] += v[3 * b + 2] + e2;
-            }
-        }
-        __syncthreads();
-        // the owner's thread: minus the u terms of all atoms, and the point motion
-        if (act && own % tps == r) {
-            if (w) {
-                double s0 = 0.0, s1 = 0.0, s2 = 0.0;
-                for (int b = 0; b < nat; ++b) {
-                    s0 += v[3 * b];
-                    s1 += v[3 * b + 1];
-                    s2 += v[3 * b + 2];
-                }
-                ga[3 * own] -= s0;
-                ga[3 * own + 1] -= s1;
-                ga[3 * own + 2] -= s2;
-            }
-            if (with_tp) {
-                ga[3 * own] += tp[3 * k];
-                ga[3 * own + 1] += tp[3 * k + 1];
-                ga[3 * own + 2] += tp[3 * k + 2];
-            }
-        }
-        __syncthreads();
-    }
-    if (live)
-        for (int b = r; b < nat; b += tps)
-            for (int x = 0; x < 3; ++x) det_add(acc, nacc, 3 * b + x, ga[3 * b + x]);
+    for (int o = LINUS_WARP_SIZE / 2; o > 0; o >>= 1) v += linus_shfl_down(v, o);
+    return v;
 }
 
-// The weight derivatives of xg_becke_pairs with one warp per point and no block barriers: the
-// lanes own the atoms b = lane, lane + W, ...; per point, the distances d_b and unit vectors u_b
-// (d in the warp's shared memory), each owned atom's cell function P_b = prod_c s(nu_bc) (each
-// pair's switching value evaluated from both of its atoms), Z and the owner's P_A by warp sums,
-// the coefficients C_b = P_b (cf0 + [b = A] cf1) and their screening flags (shared), then per
-// owned atom the derivative terms of its pairs (again from both atoms), v_b = a_b u_b and the
-// pairs' e_b into the warp's per-atom sums (shared, written by the owning lane only); the owner's
-// -sum_b v_b and the point motion tp by its lane. Each warp takes the points w, w + nwarps, ...
-// in that order, and adds its sums to the fixed-point accumulator once: deterministic.
-// Shared per warp: 6 nat doubles (d, C, flags, 3 sums).
-extern "C" __global__ void xg_becke_warp(long long npts, int nat, const double *__restrict__ px,
+// The weight derivatives with the atoms screened per group of points: O(natom) work per atom
+// kept at a point. Tiles of W points (one block per tile, W = LINUS_WARP_SIZE, lane p = point p
+// throughout; the points in the order perm, spatially compact tiles), each split into G = W / T
+// groups of T consecutive points (lanes). Per tile: the
+// distances of every atom (dt[c W + p], the block's scratch); per point its nearest atom m and
+// l = P_m (the warps' partial products); per atom b and point an upper bound of P_b, the product
+// of b's factors against the kn atoms nearest m (nbr; the factors are in [0, 1]); b is kept for a
+// point with f != 0 when the bound reaches (eps l)^(8/7) (always the point's owner and nearest
+// atom), and each group's list U_g holds the atoms kept for one of its points (index order). A
+// part of a pair term, C_b L_bc with C_b = P_b (cf0 + [b = A] cf1) and L_bc = d ln s_bc / dmu_bc,
+// is at most |cf0| K P_b^(7/8) (|ds/dmu| <= K s^(7/8), docs/internal/h2/xc.md) for b other than
+// the owner, and |cf0| <= |f vol| / Z <= |f vol| / P_m: a dropped atom's parts are below
+// K eps |f vol| (with `screen` off every atom is kept). With
+// L_uc (each pair's terms split into its two atoms' parts), per group and atom u of its list (the
+// warps sharing out the lists' positions j, each group of a warp taking its own list's j-th
+// atom):
+// - pass P, over every other atom c in index order: P_u = prod_c s_uc (the partition's product:
+//   the same factors in the same order), alpha_u = sum_c L_uc / R_uc and beta_u = -sum_c L_uc (d_u - d_c) / R_uc^3
+//   (R_u - R_c);
+// - per point Z = sum_{U_g} P_u, then C_u, u's own terms v_u = C_u alpha_u u_u (to u and minus to
+//   the owner) and C_u beta_u (to u): per group and j the group's sums (gu, the block's scratch),
+//   added to the atoms by one warp in (group, j) order (a list's atoms are distinct, but one
+//   atom is in several groups' lists);
+// - pass B, per atom c (every atom; the warps sharing them out), over the groups' lists in
+//   step: the partner's terms G = C_u L_uc, -G / R_uc u_c (to c and minus to the owner) and
+//   G (d_u - d_c) / R_uc^3 (R_u - R_c) (to c).
+// The pair data (1/R and a) come from xg_pair, a chunk per group at a time (W pairs of its atom in
+// pass P, G per lane; T pairs in pass B, one per lane) staged in shared memory and read
+// group-uniformly. Per block the atoms' sums (ga = gsc's block part, 3 natom doubles; each atom's
+// written by one thread at a time: c by its warp in pass B, u and the owners by warp 0) over its
+// tiles in a fixed order, added to the fixed-point accumulator at the end: bitwise run to run.
+// Scratch per block: dsc n W doubles, usc 5 n W doubles (P then C, alpha, beta) and 3 G n (gu),
+// msc n masks (64 bits: the points keeping each atom), isc G n ints (the lists). The steps shared
+// with the partition's tiled kernel are tile.cuh's. stats (when not null): [0] +=
+// |U_g| per group, [1] max |U_g|, [2] += groups, [3] += |U_g| x points, [4] += the atoms kept for
+// each point itself (with f != 0).
+// Shared memory: (4 nw + 4) W + 2 G (W + 1) nw doubles, (2 nw + 2) W + G ints (nw warps per
+// block). 256 threads per block, two blocks resident per multiprocessor (the launcher's count).
+extern "C" __global__ void __launch_bounds__(256, 2) xg_becke_tiled(long long np, int n, int kn,
+    double eps, int screen,
+    int T, const unsigned int *__restrict__ perm, const double *__restrict__ px,
     const double *__restrict__ py, const double *__restrict__ pz, const int *__restrict__ owner,
     const double *__restrict__ vol, const double *__restrict__ f, int with_tp,
-    const double *__restrict__ tp, const double *__restrict__ rxyz,
-    const double *__restrict__ inv_r, const double *__restrict__ aij, unsigned long long *acc,
-    long long nacc, int screen)
+    const double *__restrict__ tp, const double *__restrict__ axyz,
+    const double *__restrict__ rad, const double *__restrict__ irad,
+    const int *__restrict__ light, int adjust, int pair_rule, const int *__restrict__ nbr,
+    double *__restrict__ dsc, double *__restrict__ usc, unsigned long long *__restrict__ msc,
+    int *__restrict__ isc, double *__restrict__ gsc, unsigned long long *acc, long long nacc,
+    unsigned long long *stats)
 {
-    extern __shared__ double sh[];
+    extern __shared__ double xbt_smem[];
     const int W = LINUS_WARP_SIZE;
-    const int lane = threadIdx.x % W, wib = threadIdx.x / W;
-    double *d = sh + (long long)wib * 6 * nat;
-    double *cb = d + nat;
-    double *fl = cb + nat;
-    double *ga = fl + nat;
-    for (int b = lane; b < nat; b += W) ga[3 * b] = ga[3 * b + 1] = ga[3 * b + 2] = 0.0;
-    const long long nwarps = (long long)gridDim.x * (blockDim.x / W);
-    const long long w0 = (long long)blockIdx.x * (blockDim.x / W) + wib;
-    for (long long k = w0; k < npts; k += nwarps) {
-        const double fk = f[k];
-        if (fk == 0.0) continue;
-        const int own = owner[k];
+    const int lane = threadIdx.x % W;
+    const int w = threadIdx.x / W;
+    const int nw = blockDim.x / W;
+    const int G = W / T;
+    const int grp = lane / T, gi = lane % T;
+    const int SW = W + 1;  // a staging row's stride (the groups' rows in distinct banks)
+    const unsigned long long gmask = T == 64 ? ~0ull : ((1ull << T) - 1ull);
+    double *wd = xbt_smem;
+    double *os = wd + nw * W;
+    double *pl = os + 3 * nw * W;
+    double *cf = pl + W;
+    double *pown = cf + 2 * W;
+    double *st = pown + W + (long long)w * 2 * G * SW;
+    int *wi = (int *)(pown + W + (long long)nw * 2 * G * SW);
+    int *pm = wi + nw * W;
+    int *pow_ = pm + W;
+    int *ucnt = pow_ + W;
+    int *su = ucnt + G + w * G * T;
+    // the group's staging rows: 1/R and a
+    double *sti = st + grp * SW, *sta = st + (G + grp) * SW;
+    int *sug = su + grp * T;
+    const long long nW = (long long)n * W;
+    double *dt = dsc + (long long)blockIdx.x * nW;
+    double *ut = usc + (long long)blockIdx.x * (5 * nW + 3LL * G * n);
+    double *gu = ut + 5 * nW;
+    unsigned long long *msk = msc + (long long)blockIdx.x * n;
+    int *ul = isc + (long long)blockIdx.x * G * n;  // the groups' lists, n each
+    double *ga = gsc + (long long)blockIdx.x * 3 * n;
+    for (int i = threadIdx.x; i < 3 * n; i += blockDim.x) ga[i] = 0.0;
+    unsigned long long ssum = 0, smax = 0, sgrp = 0, spts = 0, sown = 0;
+    for (long long t0 = (long long)blockIdx.x * W; t0 < np; t0 += (long long)gridDim.x * W) {
+        const int npt = np - t0 < W ? (int)(np - t0) : W;
+        const bool live = lane < npt;
+        // the point of this lane (the last one repeated past the tile's end)
+        const long long k = perm[t0 + (live ? lane : npt - 1)];
         const double qx = px[k], qy = py[k], qz = pz[k];
-        linus_syncwarp();
-        for (int b = lane; b < nat; b += W) {
-            const double dx = rxyz[3 * b] - qx, dy = rxyz[3 * b + 1] - qy,
-                         dz = rxyz[3 * b + 2] - qz;
-            d[b] = sqrt(dx * dx + dy * dy + dz * dz);
+        const double fk = live ? f[k] : 0.0;
+        const int own = owner[k];
+        const bool act = live && fk != 0.0;
+        // distances and the warps' nearest atoms
+        tile_distances(n, w, nw, lane, qx, qy, qz, axyz, dt, wd, wi);
+        __syncthreads();
+        if (w == 0) {
+            pm[lane] = tile_nearest(nw, lane, wd, wi);
+            pow_[lane] = own;
         }
-        linus_syncwarp();
-        // cell functions of the owned atoms, their smallest factors, and Z
-        double zpart = 0.0, pa = 0.0;
-        for (int b = lane; b < nat; b += W) {
-            double pr = 1.0, smin = 1.0;
-            for (int c = 0; c < nat; ++c) {
-                if (c == b) continue;
-                const int i = b > c ? b : c, j = b > c ? c : b;
-                const double t = xg_becke_t(d[i], d[j], inv_r[i * nat + j], aij[i * nat + j]);
-                const double fac = b > c ? 0.5 - t : 0.5 + t;
-                pr *= fac;
-                smin = fmin(smin, fac);
+        __syncthreads();
+        const int m = pm[lane];
+        // the warps' partial products of m's factors
+        {
+            const double dm = dt[(long long)m * W + lane];
+            double l = 1.0;
+            for (int c = w; c < n; c += nw)
+                if (c != m) {
+                    double inv, a, s, ds;
+                    xg_pair(m > c ? m : c, m > c ? c : m, axyz, rad, irad, light, adjust, pair_rule,
+                        inv, a);
+                    xg_becke_sd(dm, dt[(long long)c * W + lane], inv, a, m > c, s, ds);
+                    l *= s;
+                }
+            wd[w * W + lane] = l;
+        }
+        __syncthreads();
+        if (w == 0) {
+            double l = wd[lane];
+            for (int v = 1; v < nw; ++v) l *= wd[v * W + lane];
+            pl[lane] = l;
+        }
+        __syncthreads();
+        const double thr = pow(eps * pl[lane], 8.0 / 7.0);
+        // the bounds, the warps sharing out the atoms: each atom's mask of the points keeping it
+        for (int b = w; b < n; b += nw) {
+            bool keep = act && (b == own || b == m || !screen);
+            if (act && !keep) {
+                const double db = dt[(long long)b * W + lane];
+                double pr = 1.0;
+                keep = true;
+                for (int q = 0; q < kn; ++q) {
+                    const int c = nbr[m * kn + q];
+                    if (c == b) continue;
+                    double inv, a, s, ds;
+                    xg_pair(b > c ? b : c, b > c ? c : b, axyz, rad, irad, light, adjust, pair_rule,
+                        inv, a);
+                    xg_becke_sd(db, dt[(long long)c * W + lane], inv, a, b > c, s, ds);
+                    pr *= s;
+                    if (pr < thr) {
+                        keep = false;
+                        break;
+                    }
+                }
             }
-            cb[b] = pr;
-            fl[b] = smin;
-            zpart += pr;
-            if (b == own) pa = pr;
+            const unsigned long long bal = linus_ballot(keep);
+            if (lane == 0) msk[b] = bal;
+            sown += keep;
         }
-        for (int o = W / 2; o > 0; o >>= 1) {
-            zpart += linus_shfl_down(zpart, o);
-            pa += linus_shfl_down(pa, o);
-        }
-        const double z = linus_shfl(zpart, 0), pown = linus_shfl(pa, 0);
-        double cf0 = 0.0, cf1 = 0.0;
-        if (pown != 0.0 && z != 0.0) {
-            const double iz = 1.0 / z;
-            cf0 = -fk * vol[k] * pown * iz * iz;
-            cf1 = fk * vol[k] * iz;
-        }
-        for (int b = lane; b < nat; b += W) {
-            const double c = cb[b] * (cf0 + (b == own ? cf1 : 0.0));
-            const double smin = fl[b];
-            cb[b] = c;
-            fl[b] = !screen || (c != 0.0 && smin > 0.0
-                && fabs(c / smin) > 1e-18 * fabs(fk * vol[k]) / nat) ? 1.0 : 0.0;
-        }
-        linus_syncwarp();
-        // per owned atom: its pairs' derivative terms
-        double vs0 = 0.0, vs1 = 0.0, vs2 = 0.0;
-        for (int b = lane; b < nat; b += W) {
-            const double dxb = rxyz[3 * b] - qx, dyb = rxyz[3 * b + 1] - qy,
-                         dzb = rxyz[3 * b + 2] - qz;
-            const double inv = d[b] > 0.0 ? 1.0 / d[b] : 0.0;
-            double a = 0.0, e0 = 0.0, e1 = 0.0, e2 = 0.0;
-            for (int c = 0; c < nat; ++c) {
-                if (c == b) continue;
-                const int i = b > c ? b : c, j = b > c ? c : b;
-                if (fl[i] == 0.0 && fl[j] == 0.0) continue;
-                const double fac = inv_r[i * nat + j];
-                const double q = xg_becke_q(d[i], d[j], fac, aij[i * nat + j], cb[i], cb[j]);
-                const double sg = b == i ? 1.0 : -1.0;
-                a += sg * (q * fac);
-                const double tt = sg * (-q * (d[i] - d[j]) * fac * fac * fac);
-                e0 += tt * (rxyz[3 * i] - rxyz[3 * j]);
-                e1 += tt * (rxyz[3 * i + 1] - rxyz[3 * j + 1]);
-                e2 += tt * (rxyz[3 * i + 2] - rxyz[3 * j + 2]);
+        __syncthreads();
+        // the groups' lists in index order (warp 0)
+        if (w == 0)
+            for (int g = 0; g < G; ++g) {
+                const int cnt = tile_list(n, lane, msk, g * T, gmask, ul + (long long)g * n);
+                if (lane == 0) ucnt[g] = cnt;
             }
-            const double v0 = a * dxb * inv, v1 = a * dyb * inv, v2 = a * dzb * inv;
-            ga[3 * b] += v0 + e0;
-            ga[3 * b + 1] += v1 + e1;
-            ga[3 * b + 2] += v2 + e2;
-            vs0 += v0;
-            vs1 += v1;
-            vs2 += v2;
-        }
-        for (int o = W / 2; o > 0; o >>= 1) {
-            vs0 += linus_shfl_down(vs0, o);
-            vs1 += linus_shfl_down(vs1, o);
-            vs2 += linus_shfl_down(vs2, o);
-        }
-        vs0 = linus_shfl(vs0, 0);
-        vs1 = linus_shfl(vs1, 0);
-        vs2 = linus_shfl(vs2, 0);
-        if (lane == own % W) {
-            ga[3 * own] -= vs0;
-            ga[3 * own + 1] -= vs1;
-            ga[3 * own + 2] -= vs2;
-            if (with_tp) {
-                ga[3 * own] += tp[3 * k];
-                ga[3 * own + 1] += tp[3 * k + 1];
-                ga[3 * own + 2] += tp[3 * k + 2];
+        __syncthreads();
+        int cmax = 0;
+        for (int g = 0; g < G; ++g) cmax = ucnt[g] > cmax ? ucnt[g] : cmax;
+        const int cnt = ucnt[grp];
+        const int *ulg = ul + (long long)grp * n;
+        // pass P: per position j of the lists, each group's atom: its product and the sums of its
+        // own terms over every atom
+        for (int j = w; j < cmax; j += nw) {
+            const bool has = j < cnt;
+            const int u = has ? ulg[j] : -1;
+            const double du = has ? dt[(long long)u * W + lane] : 0.0;
+            const double rx = has ? axyz[3 * u] : 0.0, ry = has ? axyz[3 * u + 1] : 0.0,
+                         rz = has ? axyz[3 * u + 2] : 0.0;
+            double pu = 1.0, al = 0.0, b0 = 0.0, b1 = 0.0, b2 = 0.0;
+            for (int c0 = 0; c0 < n; c0 += W) {
+                if (has)
+                    for (int r = gi; r < W; r += T) {
+                        const int c = c0 + r;
+                        if (c < n && c != u) {
+                            double inv, a;
+                            xg_pair(u > c ? u : c, u > c ? c : u, axyz, rad, irad, light, adjust,
+                                pair_rule, inv, a);
+                            sti[r] = inv;
+                            sta[r] = a;
+                        }
+                    }
+                linus_syncwarp();
+                const int kk = n - c0 < W ? n - c0 : W;
+                if (has)
+                    for (int q = 0; q < kk; ++q) {
+                        const int c = c0 + q;
+                        if (c == u) continue;
+                        const double inv = sti[q];
+                        const double dc = dt[(long long)c * W + lane];
+                        double s, ds;
+                        xg_becke_sd(du, dc, inv, sta[q], u > c, s, ds);
+                        pu *= s;
+                        const double lq = s > 0.0 ? ds / s : 0.0;
+                        al += lq * inv;
+                        const double tt = lq * (du - dc) * (inv * inv * inv);
+                        b0 -= tt * (rx - axyz[3 * c]);
+                        b1 -= tt * (ry - axyz[3 * c + 1]);
+                        b2 -= tt * (rz - axyz[3 * c + 2]);
+                    }
+                linus_syncwarp();
             }
+            if (has) {
+                ut[(long long)j * W + lane] = pu;
+                ut[nW + (long long)j * W + lane] = al;
+                ut[2 * nW + (long long)j * W + lane] = b0;
+                ut[3 * nW + (long long)j * W + lane] = b1;
+                ut[4 * nW + (long long)j * W + lane] = b2;
+                if (u == own) pown[lane] = pu;
+            }
+        }
+        __syncthreads();
+        // per point Z and the coefficients
+        if (w == 0) {
+            double z = 0.0;
+            for (int j = 0; j < cnt; ++j) z += ut[(long long)j * W + lane];
+            const double pa = pown[lane];
+            double c0 = 0.0, c1 = 0.0;
+            if (act && pa != 0.0 && z != 0.0) {
+                const double iz = 1.0 / z;
+                c0 = -fk * vol[k] * pa * iz * iz;
+                c1 = fk * vol[k] * iz;
+            }
+            cf[lane] = c0;
+            cf[W + lane] = c1;
+        }
+        __syncthreads();
+        double o0 = 0.0, o1 = 0.0, o2 = 0.0;
+        // u's own terms: the groups' sums into gu
+        {
+            const double c0 = cf[lane], c1 = cf[W + lane];
+            for (int j = w; j < cmax; j += nw) {
+                const bool has = j < cnt;
+                double v0 = 0.0, v1 = 0.0, v2 = 0.0, g0 = 0.0, g1 = 0.0, g2 = 0.0;
+                if (has) {
+                    const int u = ulg[j];
+                    const double cu = ut[(long long)j * W + lane] * (c0 + (u == own ? c1 : 0.0));
+                    ut[(long long)j * W + lane] = cu;
+                    const double du = dt[(long long)u * W + lane];
+                    const double iv = du > 0.0 ? 1.0 / du : 0.0;
+                    const double a = cu * ut[nW + (long long)j * W + lane];
+                    v0 = a * ((axyz[3 * u] - qx) * iv);
+                    v1 = a * ((axyz[3 * u + 1] - qy) * iv);
+                    v2 = a * ((axyz[3 * u + 2] - qz) * iv);
+                    g0 = v0 + cu * ut[2 * nW + (long long)j * W + lane];
+                    g1 = v1 + cu * ut[3 * nW + (long long)j * W + lane];
+                    g2 = v2 + cu * ut[4 * nW + (long long)j * W + lane];
+                }
+                o0 -= v0;
+                o1 -= v1;
+                o2 -= v2;
+                for (int o = T / 2; o > 0; o >>= 1) {
+                    g0 += linus_shfl_xor(g0, o);
+                    g1 += linus_shfl_xor(g1, o);
+                    g2 += linus_shfl_xor(g2, o);
+                }
+                if (has && gi == 0) {
+                    double *e = gu + 3 * ((long long)grp * n + j);
+                    e[0] = g0;
+                    e[1] = g1;
+                    e[2] = g2;
+                }
+            }
+        }
+        __syncthreads();
+        // the groups' sums to their atoms in (group, position) order (a list's atoms distinct)
+        if (w == 0)
+            for (int g = 0; g < G; ++g) {
+                const int cg = ucnt[g];
+                for (int j = lane; j < cg; j += W) {
+                    const int u = ul[(long long)g * n + j];
+                    const double *e = gu + 3 * ((long long)g * n + j);
+                    ga[3 * u] += e[0];
+                    ga[3 * u + 1] += e[1];
+                    ga[3 * u + 2] += e[2];
+                }
+                linus_syncwarp();
+            }
+        __syncthreads();
+        // pass B: per atom, the terms of its partners' parts over the groups' lists
+        if (cmax > 0)
+            for (int c = w; c < n; c += nw) {
+                const double dc = dt[(long long)c * W + lane];
+                const double rx = axyz[3 * c], ry = axyz[3 * c + 1], rz = axyz[3 * c + 2];
+                double ws = 0.0, e0 = 0.0, e1 = 0.0, e2 = 0.0;
+                for (int j0 = 0; j0 < cmax; j0 += T) {
+                    {
+                        const int j = j0 + gi;
+                        const int u = j < cnt ? ulg[j] : -1;
+                        sug[gi] = u;
+                        if (u >= 0 && u != c) {
+                            double inv, a;
+                            xg_pair(u > c ? u : c, u > c ? c : u, axyz, rad, irad, light, adjust,
+                                pair_rule, inv, a);
+                            sti[gi] = inv;
+                            sta[gi] = a;
+                        }
+                    }
+                    linus_syncwarp();
+                    for (int q = 0; q < T; ++q) {
+                        const int u = sug[q];
+                        if (u < 0 || u == c) continue;
+                        const double inv = sti[q];
+                        const double du = dt[(long long)u * W + lane];
+                        double s, ds;
+                        xg_becke_sd(du, dc, inv, sta[q], u > c, s, ds);
+                        const double g =
+                            ut[(long long)(j0 + q) * W + lane] * (s > 0.0 ? ds / s : 0.0);
+                        ws += g * inv;
+                        const double tt = g * (du - dc) * (inv * inv * inv);
+                        e0 += tt * (axyz[3 * u] - rx);
+                        e1 += tt * (axyz[3 * u + 1] - ry);
+                        e2 += tt * (axyz[3 * u + 2] - rz);
+                    }
+                    linus_syncwarp();
+                }
+                const double iv = dc > 0.0 ? 1.0 / dc : 0.0;
+                const double v0 = -ws * ((rx - qx) * iv);
+                const double v1 = -ws * ((ry - qy) * iv);
+                const double v2 = -ws * ((rz - qz) * iv);
+                o0 -= v0;
+                o1 -= v1;
+                o2 -= v2;
+                const double g0 = xg_warp_sum(v0 + e0);
+                const double g1 = xg_warp_sum(v1 + e1);
+                const double g2 = xg_warp_sum(v2 + e2);
+                if (lane == 0) {
+                    ga[3 * c] += g0;
+                    ga[3 * c + 1] += g1;
+                    ga[3 * c + 2] += g2;
+                }
+            }
+        // the owners: minus the u terms of every atom, and the point motion
+        os[(0 * nw + w) * W + lane] = o0;
+        os[(1 * nw + w) * W + lane] = o1;
+        os[(2 * nw + w) * W + lane] = o2;
+        __syncthreads();
+        if (w == 0) {
+            double s0 = 0.0, s1 = 0.0, s2 = 0.0;
+            for (int v = 0; v < nw; ++v) {
+                s0 += os[(0 * nw + v) * W + lane];
+                s1 += os[(1 * nw + v) * W + lane];
+                s2 += os[(2 * nw + v) * W + lane];
+            }
+            if (live && with_tp) {
+                s0 += tp[3 * k];
+                s1 += tp[3 * k + 1];
+                s2 += tp[3 * k + 2];
+            }
+            os[lane] = s0;
+            os[W + lane] = s1;
+            os[2 * W + lane] = s2;
+            linus_syncwarp();
+            if (lane == 0) {
+                for (int p = 0; p < npt; ++p) {
+                    const int a = pow_[p];
+                    ga[3 * a] += os[p];
+                    ga[3 * a + 1] += os[W + p];
+                    ga[3 * a + 2] += os[2 * W + p];
+                }
+                for (int g = 0; g < G; ++g) {
+                    const int cg = ucnt[g];
+                    const int pg = npt - g * T < 0 ? 0 : (npt - g * T < T ? npt - g * T : T);
+                    ssum += cg;
+                    smax = smax > (unsigned long long)cg ? smax : (unsigned long long)cg;
+                    sgrp += pg > 0;
+                    spts += (unsigned long long)cg * pg;
+                }
+            }
+        }
+        __syncthreads();
+    }
+    for (int i = threadIdx.x; i < 3 * n; i += blockDim.x)
+        if (ga[i] != 0.0) det_add(acc, nacc, i, ga[i]);
+    if (stats) {
+        if (sown) atomicAdd(stats + 4, sown);
+        if (threadIdx.x == 0 && sgrp) {
+            atomicAdd(stats, ssum);
+            atomicMax(stats + 1, smax);
+            atomicAdd(stats + 2, sgrp);
+            atomicAdd(stats + 3, spts);
         }
     }
-    linus_syncwarp();
-    for (int b = lane; b < nat; b += W)
-        for (int x = 0; x < 3; ++x) det_add(acc, nacc, 3 * b + x, ga[3 * b + x]);
 }

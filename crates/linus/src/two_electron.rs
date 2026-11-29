@@ -190,10 +190,13 @@ impl CalcContext {
 
     /// The memory to reserve before the SCF's tensors are sized: the large allocations alive
     /// with them whose sizes are known up front. rij_cgk's grid-K arrays on the CPU
-    /// ([`CalcContext::gridk_memory`]), and the PCM's dense surface matrices at their peak while
-    /// they are built (after the DF setup; `linus_solvent::pcm::dense_peak_bytes`:
-    /// 2 n^2 f64 for C-PCM and COSMO, 6 n^2 for IEF-PCM, SS(V)PE and SMD, for the n points of
-    /// the surface, built here to count them, cheap next to the matrices).
+    /// ([`CalcContext::gridk_memory`]), and, where the PCM runs on the CPU, its dense surface
+    /// matrices at their peak while they are built (after the DF setup;
+    /// `linus_solvent::pcm::dense_peak_bytes`: n^2 f64 for C-PCM and COSMO, 5 n^2 for IEF-PCM,
+    /// SS(V)PE and SMD, for the n points of the surface, built here to count them, cheap next
+    /// to the matrices). A PCM on the device builds them in device memory (the device estimate
+    /// counts them); one whose device setup declines checks them on the CPU then
+    /// (`crate::solvent::scf::cpu_environment`).
     pub(crate) fn scf_memory_reservations(
         &self,
     ) -> Result<Vec<linus_base::memory::Reservation>, LinusError> {
@@ -209,7 +212,9 @@ impl CalcContext {
                 bytes: m.scf_host,
             });
         }
-        if let Some(so) = self.plan.solvent() {
+        let pcm_on_device = self.placement(crate::driver::backend::Family::Pcm)
+            == Some(crate::driver::backend::Placement::Device);
+        if let (Some(so), false) = (self.plan.solvent(), pcm_on_device) {
             let r = so.resolve(&self.mol.z).map_err(LinusError::Input)?;
             // matrices beyond the whole limit: the solvent's own resource error (it names the
             // ways out), before the DF setup fails on a budget the reservation emptied
@@ -508,6 +513,12 @@ impl CalcContext {
         }
     }
 
+    /// The quartet threshold of the exact four-center gradient (the CPU's and the device's):
+    /// `jk.screening`, at most 1e-12.
+    pub(crate) fn exact_gradient_thresh(&self) -> f64 {
+        self.plan.int_thresh().min(1e-12)
+    }
+
     /// The CPU's two-electron gradient of the J/K method (family `gradient_jk` on the CPU,
     /// `crate::backend`) at the ground state of `inputs` (its spin densities, the total density
     /// row-major and the occupied orbitals) with the exact exchange `xop`, on the derivative pairs
@@ -523,7 +534,7 @@ impl CalcContext {
         let (da, db, ca, cb) = (inputs.da, inputs.db, inputs.ca, inputs.cb);
         let basis = &self.basis;
         let r = &gs.scf;
-        let thresh = self.plan.int_thresh().min(1e-12);
+        let thresh = self.exact_gradient_thresh();
         match self.plan.jk() {
             JkMethod::Exact => Ok(timers.time("grad_2e", || {
                 linus_jk::exact::gradient::gradient_2e(
@@ -985,7 +996,7 @@ mod tests {
     }
 
     /// The PCM's dense matrices are reserved before the DF setup sizes its tensors: the budget
-    /// is 75% of memory_gb less the reservation (2 n^2 f64 for C-PCM, 6 n^2 for IEF-PCM), the
+    /// is 75% of memory_gb less the reservation (n^2 f64 for C-PCM, 5 n^2 for IEF-PCM), the
     /// free memory is not read with memory_gb set, and without a solvent nothing is reserved.
     #[test]
     fn pcm_reserves_memory_before_the_df_setup() {
@@ -996,8 +1007,8 @@ mod tests {
         let budget75 = (gb * 1073741824.0) as usize / 4 * 3;
         for (model, mats) in [
             (None, 0),
-            (Some(PcmModel::Cpcm), 2),
-            (Some(PcmModel::Iefpcm), 6),
+            (Some(PcmModel::Cpcm), 1),
+            (Some(PcmModel::Iefpcm), 5),
         ] {
             let o = CalcOptions {
                 method: Some("hf".into()),

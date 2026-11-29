@@ -7,9 +7,12 @@
 //! Every search runs per irreducible representation of the converged state's point group
 //! ([`symmetry`]): one Davidson per irrep from its lowest-gap pair, its products projected onto
 //! the irrep ([`Starts`]), so a negative mode of any irrep with a low pair is found whatever the
-//! rounding does. Without symmetry it is the single search from the lowest pair. A search of
-//! [`WIDE_START_PRODUCTS`] or more products starts from the sum of the [`WIDE_PAIRS`] lowest pairs
-//! instead (per irrep, or overall without symmetry).
+//! rounding does. Without symmetry it is the single search from the lowest pair. Where a start's
+//! pair is between degenerate orbitals ([`DEGENERATE`]) it is the subspace of the pairs between
+//! their degenerate sets (per irrep: its share), which does not depend on the basis the eigensolver
+//! chose within them. A search of [`WIDE_START_PRODUCTS`] or more products starts wide instead:
+//! from the [`WIDE_PAIRS`] lowest pairs, a degenerate block whole (per irrep, or overall without
+//! symmetry).
 
 pub mod symmetry;
 
@@ -45,6 +48,12 @@ pub struct StabilityCheck {
     /// the eigenvalue is an upper bound of the lowest one.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub probe: bool,
+    /// A negative mode that no rotation along it descends (0.25, 0.5 and 1, then 0.125 halved
+    /// down to 1/64 of the unit mode all leave the energy above the converged one): the point
+    /// stands as a stationary point not verified a minimum, with the warning
+    /// `stability_unresolved` (docs/internal/scfstab.md).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_descent: bool,
     /// The searches' symmetry: the converged state's abelian point group (C1 without symmetry),
     /// the irrep of the eigenvalue's search (its Mulliken symbol and its index: the bits of the
     /// generators under which it is antisymmetric) and the irreps searched.
@@ -139,9 +148,50 @@ const OUTSIDE_IRREP: f64 = 1.0;
 /// value misses all of those.
 pub const IRREP_WINDOW: f64 = 0.1;
 
+/// Orbitals whose energies lie within this of each other (Eh; consecutive ones, chained into one
+/// set) are degenerate for the searches' starts. An eigensolver returns a degenerate set
+/// in an arbitrary basis (the device's and the host's differ), so a start built from one pair of
+/// such orbitals depended on it: Te2 triplet HF, whose pi pairs' share of the A_u irrep is
+/// two-dimensional, gave the device loop's probe -2.3e-5 where the host's found the -2.1e-2 saddle
+/// (docs/internal/scfprobe.md). Two backends' eigenvectors of orbitals split by delta differ by a
+/// rotation of about their Fock matrices' disagreement over delta: any rotation at an exact
+/// degeneracy, a large one at a grid's split of a set (a few 1e-9 Eh for an atom's d and p sets on
+/// a DFT grid), which this counts as degenerate, and a small one beyond it.
+pub const DEGENERATE: f64 = 1e-6;
+
+/// The orbitals degenerate with orbital `p` among those with the ascending energies `eps`: the
+/// run of orbitals around `p` whose consecutive energies lie within [`DEGENERATE`] of each other
+/// (a range containing `p`; every orbital of it has the same range).
+pub(super) fn degenerate(eps: &[f64], p: usize) -> std::ops::Range<usize> {
+    let close = |q: usize| (eps[q + 1] - eps[q]).abs() <= DEGENERATE;
+    let lo = (0..p).rev().take_while(|&q| close(q)).last().unwrap_or(p);
+    let hi = (p..eps.len() - 1)
+        .take_while(|&q| close(q))
+        .last()
+        .map_or(p, |q| q + 1)
+        + 1;
+    lo..hi
+}
+
+/// Every pair (spin, occupied, virtual counted from the first virtual) between the degenerate sets
+/// of the pair `(s, i, a)`'s orbitals ([`degenerate`]; occupied and virtual orbitals of spin `s`
+/// with energies `eps`, `nocc` occupied), the pair itself among them.
+pub(super) fn degenerate_pairs(
+    eps: &[&[f64]],
+    nocc: &[usize],
+    (s, i, a): (usize, usize, usize),
+) -> Vec<(usize, usize, usize)> {
+    let no = nocc[s];
+    let occ = degenerate(&eps[s][..no], i);
+    let vir = degenerate(&eps[s][no..], a);
+    occ.flat_map(|i2| vir.clone().map(move |a2| (s, i2, a2)))
+        .collect()
+}
+
 /// Where the searches at a converged point start ([`symmetry`]): one start per irrep of the
 /// state's abelian point group that has a pair, in the order of their gaps; without symmetry (no
-/// geometry, or a C1 state) none, and the searches start from the single lowest pair. With the
+/// geometry, or a C1 state) none, and the searches start from the single lowest pair (or its
+/// degenerate block). With the
 /// orbital energies (per spin), the searches' preconditioner.
 pub struct Starts {
     eps: Vec<Vec<f64>>,
@@ -276,24 +326,28 @@ fn search_irreps<R: RotatedGradient + ?Sized>(
     let eps: Vec<&[f64]> = starts.eps.iter().map(|e| e.as_slice()).collect();
     let eps = &eps[..];
     let Some(sym) = &starts.sym else {
-        // no symmetry: the single lowest pair, D29-signed for one-sided products
-        let start = match (search.g0, start_pair(eps, &nocc, nmo)) {
-            (Some(_), Some(pair)) if external => {
-                let (_, i, a) = pair;
-                Some(external_start(nmo, nocc[0], i, a, pair_sign(rot, pair)))
-            }
-            _ => None,
-        };
-        let sign = match (search.g0, start_pair(eps, &nocc, nmo)) {
-            (Some(_), Some(pair)) if !external => pair_sign(rot, pair),
-            _ => 1.0,
-        };
-        // a search of many products: the wide start, the lowest pairs D29-signed and summed
-        let start = match start {
-            None if !external && search.products >= WIDE_START_PRODUCTS => {
-                wide_start(rot, eps, &nocc, nmo, search.g0.is_some())
-            }
-            s => s,
+        // no symmetry: the lowest pair, D29-signed for one-sided products (the closed-shell
+        // probe's: its external rotation); when its orbitals are degenerate, every pair between
+        // their degenerate sets, a subspace no rotation within them changes. A search of many
+        // products starts wide.
+        let signed = search.g0.is_some();
+        let start = if !external && search.products >= WIDE_START_PRODUCTS {
+            wide_start(rot, eps, &nocc, nmo, signed)
+        } else {
+            let block = start_pair(eps, &nocc, nmo)
+                .map(|p| degenerate_pairs(eps, &nocc, p))
+                .unwrap_or_default();
+            block
+                .iter()
+                .map(|&q| {
+                    let sign = if signed { pair_sign(rot, q) } else { 1.0 };
+                    if external {
+                        external_start(nmo, nocc[0], q.1, q.2, sign)
+                    } else {
+                        unit_rotation(nmo, &nocc, q, sign)
+                    }
+                })
+                .collect()
         };
         let mut grad = |v: &[f64], h: f64| rot.gradient(v, h);
         let (theta, residual, vector, iterations, builds) = davidson(
@@ -304,7 +358,6 @@ fn search_irreps<R: RotatedGradient + ?Sized>(
             search.guess,
             search.products,
             search.g0,
-            sign,
             start,
         );
         return Mode {
@@ -362,14 +415,16 @@ fn search_irreps<R: RotatedGradient + ?Sized>(
             continue;
         };
         let mut start = if !external && search.products >= WIDE_START_PRODUCTS {
-            st.wide.clone()
+            st.wide_start()
         } else {
-            st.vector.clone()
+            st.vectors.clone()
         };
         if external {
-            let half = start.len() / 2;
-            for k in 0..half {
-                start[half + k] = -start[k];
+            for v in start.iter_mut() {
+                let half = v.len() / 2;
+                for k in 0..half {
+                    v[half + k] = -v[k];
+                }
             }
         }
         let g0 = search.g0.map(|g| {
@@ -398,8 +453,7 @@ fn search_irreps<R: RotatedGradient + ?Sized>(
             guess,
             search.products,
             g0.as_deref(),
-            1.0,
-            Some(start),
+            start,
         );
         iterations += it;
         builds += nfb;
@@ -799,7 +853,9 @@ pub(super) fn closed_shell_mode<R: RotatedGradient + ?Sized>(
 
 /// The pair of the Davidson iterations' first unit vector: the occupied-virtual rotation
 /// (spin, occupied i, virtual a counted from the first virtual) with the lowest
-/// eps_a - eps_i (the first of equal ones, in the vectors' order); None without one.
+/// eps_a - eps_i (the first of equal ones, in the vectors' order); None without one. Where its
+/// orbitals are degenerate, the search starts from every pair between their degenerate sets
+/// ([`degenerate_pairs`]) instead.
 pub(super) fn start_pair(
     eps: &[&[f64]],
     nocc: &[usize],
@@ -819,16 +875,33 @@ pub(super) fn start_pair(
     best.map(|(_, p)| p)
 }
 
-/// The wide start of a search without symmetry: the [`WIDE_PAIRS`] lowest pairs of
-/// [`start_pair`]'s order, each a unit vector signed by D29 (`signed`: one-sided products; central
-/// ones do not depend on the sign), summed and normalized; None without a pair.
+/// The unit vector of the pair `(s, i, a)` (virtual `a` counted from the first virtual) times
+/// `sign`, flattened as [`lowest_hessian_mode`]'s vectors (per spin, (a, i) blocks).
+fn unit_rotation(
+    nmo: usize,
+    nocc: &[usize],
+    (s, i, a): (usize, usize, usize),
+    sign: f64,
+) -> Vec<f64> {
+    let off: usize = nocc[..s].iter().map(|&no| (nmo - no) * no).sum();
+    let len: usize = nocc.iter().map(|&no| (nmo - no) * no).sum();
+    let mut v = vec![0.0; len];
+    v[off + i * (nmo - nocc[s]) + a] = sign;
+    v
+}
+
+/// The wide start of a search without symmetry: the lowest pairs in [`start_pair`]'s order until
+/// [`WIDE_PAIRS`] of them, a degenerate block ([`degenerate_pairs`]) whole and counted by its
+/// pairs; each block's pairs as unit vectors (a subspace no rotation within its sets changes),
+/// then the other pairs' unit vectors summed and normalized. Each unit vector is signed by D29
+/// (`signed`: one-sided products; central ones do not depend on the sign). Empty without a pair.
 fn wide_start<R: RotatedGradient + ?Sized>(
     rot: &mut R,
     eps: &[&[f64]],
     nocc: &[usize],
     nmo: usize,
     signed: bool,
-) -> Option<Vec<f64>> {
+) -> Vec<Vec<f64>> {
     let mut pairs: Vec<(f64, usize, (usize, usize, usize))> = Vec::new();
     let mut off = 0;
     for (s, &no) in nocc.iter().enumerate() {
@@ -840,17 +913,32 @@ fn wide_start<R: RotatedGradient + ?Sized>(
         }
         off += nv * no;
     }
-    if pairs.is_empty() {
-        return None;
-    }
     pairs.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
-    let mut v = vec![0.0; off];
-    for &(_, p, pair) in pairs.iter().take(WIDE_PAIRS) {
-        v[p] = if signed { pair_sign(rot, pair) } else { 1.0 };
+    let mut out: Vec<Vec<f64>> = Vec::new();
+    let mut sum = vec![0.0; off];
+    let mut seen: Vec<Vec<(usize, usize, usize)>> = Vec::new();
+    let mut taken = 0;
+    for &(_, p, pair) in &pairs {
+        if taken >= WIDE_PAIRS {
+            break;
+        }
+        let mut sign = |q| if signed { pair_sign(rot, q) } else { 1.0 };
+        let block = degenerate_pairs(eps, nocc, pair);
+        if block.len() == 1 {
+            sum[p] = sign(pair);
+            taken += 1;
+        } else if !seen.contains(&block) {
+            out.extend(block.iter().map(|&q| unit_rotation(nmo, nocc, q, sign(q))));
+            taken += block.len();
+            seen.push(block);
+        }
     }
-    let nrm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-    v.iter_mut().for_each(|x| *x /= nrm);
-    Some(v)
+    let nrm = sum.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if nrm > 0.0 {
+        sum.iter_mut().for_each(|x| *x /= nrm);
+        out.push(sum);
+    }
+    out
 }
 
 /// The phase of an orbital's coefficients (decision D29): the sign of its largest-magnitude
@@ -870,15 +958,18 @@ pub(super) fn phase(v: impl Iterator<Item = f64> + Clone) -> f64 {
 /// occupied per spin, `eps` their energies): the response's Davidson eigensolver
 /// ([`crate::response::solver::lowest_eigenpair`], preconditioned by eps_a - eps_i) with the
 /// Hessian-vector products as finite differences of the gradient (h = 1e-3), one-sided from
-/// `g0` when given (one Fock build each), else central (two). The first unit vector (on
-/// [`start_pair`]) is `start_sign` times the unit vector: with one-sided products each
-/// product's O(h) error changes sign with the direction of the rotation, so the start's
-/// direction is fixed by the phases of its two orbitals ([`phase`], decision D29), not by the
-/// eigensolver's signs (the probe and the mode check; the full analysis' central differences do
-/// not depend on it). `start` (an irrep's, [`Starts`]) replaces that unit vector. A clearly
-/// negative mode (theta < -1e-3 with a residual below |theta| / 2, or |theta| / 10 in a search of
+/// `g0` when given (one Fock build each), else central (two), from the vectors `start` (after the
+/// guess): an irrep's ([`Starts`]), or without symmetry the lowest pair's unit vector, a degenerate
+/// block's or the wide start. With one-sided products each product's O(h) error changes sign with
+/// the direction of the rotation, so a start vector's direction is fixed by the phases of its
+/// orbitals ([`phase`], decision D29) or by its AO form, not by the eigensolver's signs (the probe
+/// and the mode check; the full analysis' central differences do not depend on it). Every start
+/// vector gets its product, and the search keeps the corrections of a single vector's start: a
+/// start of d vectors has d - 1 products more than `max_products`. A clearly negative mode (theta
+/// < -1e-3 with a residual below |theta| / 2, or |theta| / 10 in a search of
 /// [`WIDE_START_PRODUCTS`] or more) is enough to leave the saddle; otherwise the residual norm is
-/// converged to 1e-3. Same returns.
+/// converged to 1e-3. Returns the Ritz value, its residual norm and vector, the iterations and the
+/// Fock builds.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn davidson(
     grad: &mut dyn FnMut(&[f64], f64) -> Vec<f64>,
@@ -888,8 +979,7 @@ pub(super) fn davidson(
     guess: Option<Vec<f64>>,
     max_products: usize,
     g0: Option<&[f64]>,
-    start_sign: f64,
-    start: Option<Vec<f64>>,
+    start: Vec<Vec<f64>>,
 ) -> (f64, f64, Vec<f64>, usize, usize) {
     let dims: Vec<(usize, usize)> = nocc.iter().map(|&no| (nmo - no, no)).collect();
     let diag: Vec<f64> = dims
@@ -912,11 +1002,14 @@ pub(super) fn davidson(
             }
         }
     };
+    // a start of several vectors (a degenerate block's, a wide start's) has each of them
+    // evaluated, and the search still the corrections of a single vector's
+    let budget = max_products + start.len().saturating_sub(1);
     let setup = DavidsonSetup {
         diag: &diag,
         guess,
-        start: start.map_or(Start::LowestDiagonal(start_sign), Start::Vector),
-        max_products,
+        start: Start::Vectors(start),
+        max_products: budget,
     };
     // a clearly negative Ritz value ends the search early: residual below half of it, or a tenth
     // in a search of many products, whose wide start's first negative Ritz value can be a blend of
@@ -1034,6 +1127,38 @@ mod tests {
         assert!(!p.is_unstable() && p.kind.is_none());
     }
 
+    /// The degenerate sets of a start's pair: orbitals within [`DEGENERATE`] of each other, as a
+    /// range, and every pair between the occupied and the virtual set, the pair itself among them;
+    /// a pair of non-degenerate orbitals is alone.
+    #[test]
+    fn degenerate_pairs_span_both_degenerate_sets() {
+        let e = [
+            -1.0,
+            -0.5 - 1e-9,
+            -0.5,
+            -0.5 + 2e-7,
+            0.1,
+            0.3,
+            0.3 + 1e-12,
+            0.9,
+        ];
+        assert_eq!(degenerate(&e, 2), 1..4);
+        assert_eq!(degenerate(&e, 0), 0..1);
+        assert_eq!(degenerate(&e[4..], 1), 1..3);
+        // consecutive energies within DEGENERATE chain: one set, from any of its orbitals
+        let chain = [0.0, 0.8e-6, 1.6e-6, 1.0];
+        assert!((0..3).all(|p| degenerate(&chain, p) == (0..3)));
+        let nocc = [4, 1];
+        let eps: [&[f64]; 2] = [&e, &e];
+        let block = degenerate_pairs(&eps, &nocc, (0, 2, 1));
+        assert_eq!(block.len(), 6);
+        assert!(
+            block.contains(&(0, 2, 1)) && block.contains(&(0, 1, 2)) && block.contains(&(0, 3, 1))
+        );
+        assert_eq!(degenerate_pairs(&eps, &nocc, (0, 0, 0)), [(0, 0, 0)]);
+        assert_eq!(degenerate_pairs(&eps, &nocc, (1, 0, 3)), [(1, 0, 3)]);
+    }
+
     /// A failed Fock build gives NaN products (the caller returns its error): the Davidson search
     /// ends without a mode instead of panicking in the eigensolver (an `internal` error in a GPU
     /// run whose probe builds ran out of device memory).
@@ -1042,9 +1167,128 @@ mod tests {
         let eps: &[f64] = &[-1.0, -0.5, 0.5, 1.0];
         let g0 = vec![0.0; 4];
         let mut nan = |v: &[f64], _h: f64| vec![f64::NAN; v.len()];
+        let start = vec![unit_rotation(4, &[2], (0, 1, 0), 1.0)];
         let (theta, rnorm, _, _, builds) =
-            davidson(&mut nan, 4, &[eps], &[2], None, 4, Some(&g0), 1.0, None);
+            davidson(&mut nan, 4, &[eps], &[2], None, 4, Some(&g0), start);
         assert!(theta.is_nan() && rnorm.is_nan());
         assert_eq!(builds, 1);
+    }
+
+    /// A linear model of an orbital Hessian (UHF, 4 orbitals, 1 occupied per spin): alpha's three
+    /// virtual orbitals degenerate, so its three pairs are one degenerate block, the lowest. The
+    /// block's first pair (the single-pair start) is an exact eigenvector at +0.3, a negative mode
+    /// (-0.05) lies on its second pair, coupled to a beta pair. The gradient of the rotation h v
+    /// is h A v, zero at the reference: one-sided products are exact.
+    struct Linear {
+        a: Vec<Vec<f64>>,
+    }
+
+    impl Linear {
+        const EPS_A: [f64; 4] = [-0.5, 0.1, 0.1, 0.1];
+        const EPS_B: [f64; 4] = [-0.5, 0.5, 0.6, 0.7];
+
+        fn new() -> Linear {
+            let mut a: Vec<Vec<f64>> = (0..6)
+                .map(|i| {
+                    let d = [0.3, -0.05, 0.6, 1.0, 1.1, 1.2][i];
+                    (0..6).map(|j| if i == j { d } else { 0.0 }).collect()
+                })
+                .collect();
+            for (i, j, x) in [(1, 3, 0.1), (2, 4, 0.05), (3, 5, 0.02)] {
+                a[i][j] = x;
+                a[j][i] = x;
+            }
+            Linear { a }
+        }
+
+        fn apply(&self, v: &[f64]) -> Vec<f64> {
+            self.a
+                .iter()
+                .map(|row| row.iter().zip(v).map(|(x, y)| x * y).sum())
+                .collect()
+        }
+    }
+
+    impl RotatedGradient for Linear {
+        type Error = ();
+        fn nmo(&self) -> usize {
+            4
+        }
+        fn nocc(&self) -> [usize; 2] {
+            [1, 1]
+        }
+        fn orbital(&mut self, _s: usize, p: usize) -> Vec<f64> {
+            (0..4).map(|q| if q == p { 1.0 } else { 0.0 }).collect()
+        }
+        fn gradient(&mut self, v: &[f64], h: f64) -> Vec<f64> {
+            self.apply(v).iter().map(|x| h * x).collect()
+        }
+        fn failure(&mut self) -> Option<()> {
+            None
+        }
+        fn settle(&mut self) -> Result<bool, ()> {
+            Ok(false)
+        }
+    }
+
+    /// A start of several vectors (the degenerate block of [`Linear`]) gets a product for each
+    /// and keeps the search's corrections: two products allowed, the block's three and one
+    /// correction (four builds), or with a guess its three and the guess's (four, no correction
+    /// left); the negative mode either way. From the block's first pair alone the search stays at
+    /// its +0.3.
+    #[test]
+    fn a_degenerate_start_is_evaluated_whole_and_keeps_its_corrections() {
+        let model = Linear::new();
+        let (ea, eb) = (Linear::EPS_A, Linear::EPS_B);
+        let eps: [&[f64]; 2] = [&ea, &eb];
+        let g0 = vec![0.0; 6];
+        let unit =
+            |k: usize| -> Vec<f64> { (0..6).map(|q| if q == k { 1.0 } else { 0.0 }).collect() };
+        let mut grad =
+            |v: &[f64], h: f64| -> Vec<f64> { model.apply(v).iter().map(|x| h * x).collect() };
+        let block = vec![unit(0), unit(1), unit(2)];
+        let run = |grad: &mut dyn FnMut(&[f64], f64) -> Vec<f64>, guess, start| {
+            davidson(grad, 4, &eps, &[1, 1], guess, 2, Some(&g0), start)
+        };
+        let (theta, _, _, _, builds) = run(&mut grad, None, block.clone());
+        assert!(theta < -0.04, "{theta}");
+        assert_eq!(builds, 4);
+        let guess = Some(vec![0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        let (theta, _, _, _, builds) = run(&mut grad, guess, block);
+        assert!(theta < -0.04, "{theta}");
+        assert_eq!(builds, 4);
+        let (theta, _, _, _, builds) = run(&mut grad, None, vec![unit(0)]);
+        assert!((theta - 0.3).abs() < 1e-12, "{theta}");
+        assert_eq!(builds, 1);
+    }
+
+    /// Without symmetry, a search whose lowest pair is in a degenerate block starts from the whole
+    /// block ([`Linear`]): the two-product probe finds the negative mode the block's first pair
+    /// alone misses, in four builds, and so does a search of many products (central, from the wide
+    /// start: the block, whose three pairs are the [`WIDE_PAIRS`]).
+    #[test]
+    fn without_symmetry_a_degenerate_lowest_pair_starts_from_its_block() {
+        let mut model = Linear::new();
+        let (ea, eb) = (Linear::EPS_A, Linear::EPS_B);
+        let eps: [&[f64]; 2] = [&ea, &eb];
+        let starts = Starts::without_symmetry(&eps);
+        let g0 = vec![0.0; 6];
+        let search = |products, g0| Search {
+            products,
+            g0,
+            guess: None,
+            guess_first: false,
+            irrep: None,
+            stop_below: PROBE_NEGATIVE,
+        };
+        let probe = lowest_hessian_mode(&mut model, &starts, search(2, Some(&g0)));
+        assert!(probe.theta < -0.04, "{}", probe.theta);
+        assert_eq!((probe.builds, probe.searched), (4, 1));
+        let wide = wide_start(&mut model, &eps, &[1, 1], 4, false);
+        let unit =
+            |k: usize| -> Vec<f64> { (0..6).map(|q| if q == k { 1.0 } else { 0.0 }).collect() };
+        assert_eq!(wide, vec![unit(0), unit(1), unit(2)]);
+        let full = lowest_hessian_mode(&mut model, &starts, search(WIDE_START_PRODUCTS, None));
+        assert!(full.theta < -0.05, "{}", full.theta);
     }
 }

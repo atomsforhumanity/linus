@@ -88,6 +88,7 @@ fn pi_hole_radical_converges_tightly() {
 /// L-lactide radical cation, UHF/def2-SVP: plain DIIS (no saddle check, no stability probe) ends on
 /// a spin-contaminated saddle point (<S^2> 0.93); the saddle check finds the negative mode
 /// (eigenvalue ~ -0.1) and the SCF ends 52 mEh lower (<S^2> 0.77), the same with 1 and 4 threads.
+/// The minimum's analysis is the probe, or the full analysis where the escalation ran first.
 #[test]
 fn saddle_point_is_left_for_the_minimum() {
     let saddle = run(LA18, 1, 2, "hf", 1e-7, 4, |o| {
@@ -97,10 +98,15 @@ fn saddle_point_is_left_for_the_minimum() {
     .unwrap();
     assert!(saddle.s2 > 0.9, "<S^2> {}", saddle.s2);
     let r = run(LA18, 1, 2, "hf", 1e-7, 4, |_| {}).unwrap();
-    // the saddle check's analysis and step; then (the default probe) a probe of the minimum
+    // the saddle check's analysis and step; then an analysis of the minimum: the default probe, or
+    // the full analysis where the escalation ran before it (a point the escalation converged)
+    let escalated = r.escalation.and_then(|e| e.ran().copied()).is_some();
     assert!(
-        !r.stability.is_empty() && r.stability[1..].iter().all(|c| c.probe && c.step == 0.0),
-        "{:?}",
+        !r.stability.is_empty()
+            && r.stability[1..]
+                .iter()
+                .all(|c| c.probe != escalated && c.step == 0.0 && c.eigenvalue > 0.0),
+        "escalated {escalated}: {:?}",
         r.stability
     );
     let chk = &r.stability[0];

@@ -235,6 +235,7 @@ impl DeviceScfJk for GpuCgkJk {
             }
             (DeviceJ::Direct(e), _) => ScfJ::Direct(Box::new(GpuJDirectJ::from_engine(gpu, *e))),
             (DeviceJ::Df(_), None) => return Err(mismatch("the DF engine without its basis")),
+            (DeviceJ::Exact(_), _) => return Err(mismatch("the integral-direct J/K")),
         });
         Ok(())
     }

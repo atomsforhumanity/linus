@@ -1,7 +1,8 @@
 //! linus-gpu's own engines as the loop's Fock terms: [`DeviceTerms`] runs J on [`DeviceJ`]
-//! (the DF engine [`GpuDfJk`], or the memory-lean [`GpuDfJDirect`] without a stored tensor),
-//! K on the DF engine or on compensated grid-K ([`GridKTerm`]), XC on [`GpuXc`] and the VV10
-//! term of -V functionals on [`GpuVv10`], with every matrix on the device.
+//! (the DF engine [`GpuDfJk`], the memory-lean [`GpuDfJDirect`] without a stored tensor, or the
+//! integral-direct J/K [`DirectJkTerm`]), K on the DF engine, on compensated grid-K
+//! ([`GridKTerm`]) or on the integral-direct J/K, XC on [`GpuXc`] and the VV10 term of -V
+//! functionals on [`GpuVv10`], with every matrix on the device.
 //!
 //! A density without orbitals (the guess) is factored on the device as linus's
 //! `factor_symmetric` does: D = U w U^T, P = U_+ w_+^1/2 and N = U_- (-w_-)^1/2 over the
@@ -11,6 +12,7 @@
 use super::kernels::Ops;
 use super::{FockState, FockTerms};
 use crate::df::{GpuDfJk, GpuJkDeviceRequest};
+use crate::direct::DirectJkTerm;
 use crate::error::GpuError;
 use crate::gridk::GridKTerm;
 use crate::jdirect::GpuDfJDirect;
@@ -35,6 +37,9 @@ pub enum DeviceJ {
     Df(Box<GpuDfJk>),
     /// The memory-lean DF-J (no stored tensor): J alone.
     Direct(Box<GpuDfJDirect>),
+    /// The integral-direct J/K (`jk: exact`): J and K, and those of difference densities for the
+    /// loop's incremental builds.
+    Exact(Box<DirectJkTerm>),
 }
 
 impl DeviceJ {
@@ -42,7 +47,7 @@ impl DeviceJ {
     pub fn df(&self) -> Option<&GpuDfJk> {
         match self {
             DeviceJ::Df(jk) => Some(jk.as_ref()),
-            DeviceJ::Direct(_) => None,
+            DeviceJ::Direct(_) | DeviceJ::Exact(_) => None,
         }
     }
 }
@@ -152,6 +157,21 @@ fn factors<'a>(
         .ok_or_else(|| GpuError::Contract("the guess density's factors".into()))
 }
 
+/// K of the densities of `st` on grid-K, when wanted (J ran on its own engine).
+fn grid_exchange(
+    gridk: Option<&mut GridKTerm>,
+    st: &FockState<'_>,
+    k: Option<&mut DeviceBuf<f64>>,
+) -> Result<(), GpuError> {
+    match (gridk, k) {
+        (Some(g), Some(k)) => g.exchange(st.densities, st.nspin(), k),
+        (None, Some(_)) => Err(GpuError::Contract(
+            "the memory-lean J has no exchange: K needs the DF engine or grid-K".into(),
+        )),
+        (_, None) => Ok(()),
+    }
+}
+
 impl FockTerms for DeviceTerms {
     fn coulomb_exchange(
         &mut self,
@@ -167,22 +187,25 @@ impl FockTerms for DeviceTerms {
             factors,
             ncols,
         };
-        let df_k = self.gridk.is_none() && k.is_some();
         let jk = match &mut self.j {
-            DeviceJ::Df(jk) if df_k => jk,
-            // J alone on its engine (of the densities, no factors); K on grid-K
-            j_eng => {
-                match j_eng {
-                    DeviceJ::Df(jk) => jk.compute_device(gpu, &req(None, &[]), Some(j), None)?,
-                    DeviceJ::Direct(e) => e.coulomb(st.densities, nsp, j)?,
+            DeviceJ::Exact(e) => {
+                if self.gridk.is_some() {
+                    return Err(GpuError::Contract(
+                        "the integral-direct J/K has its own exchange: no grid-K beside it".into(),
+                    ));
                 }
-                return match (self.gridk.as_mut(), k) {
-                    (Some(g), Some(k)) => g.exchange(st.densities, nsp, k),
-                    (None, Some(_)) => Err(GpuError::Contract(
-                        "the memory-lean J has no exchange: K needs the DF engine or grid-K".into(),
-                    )),
-                    (_, None) => Ok(()),
-                };
+                return e.coulomb_exchange(gpu, st, j, k);
+            }
+            // J and K on the DF engine
+            DeviceJ::Df(jk) if self.gridk.is_none() && k.is_some() => jk,
+            // J alone on its engine (of the densities, no factors); K on grid-K
+            DeviceJ::Df(jk) => {
+                jk.compute_device(gpu, &req(None, &[]), Some(j), None)?;
+                return grid_exchange(self.gridk.as_mut(), st, k);
+            }
+            DeviceJ::Direct(e) => {
+                e.coulomb(st.densities, nsp, j)?;
+                return grid_exchange(self.gridk.as_mut(), st, k);
             }
         };
         match (k, st.orbitals) {
@@ -207,6 +230,26 @@ impl FockTerms for DeviceTerms {
                 }
                 Ok(())
             }
+        }
+    }
+
+    /// The integral-direct J/K's builds of difference densities.
+    fn incremental_capable(&self) -> bool {
+        matches!(&self.j, DeviceJ::Exact(_))
+    }
+
+    fn coulomb_exchange_delta(
+        &mut self,
+        gpu: &Gpu,
+        st: &FockState<'_>,
+        j: &mut DeviceBuf<f64>,
+        k: Option<&mut DeviceBuf<f64>>,
+    ) -> Result<(), GpuError> {
+        match &mut self.j {
+            DeviceJ::Exact(e) => e.coulomb_exchange_delta(gpu, st, j, k),
+            _ => Err(GpuError::Contract(
+                "the J/K has no difference-density builds".into(),
+            )),
         }
     }
 

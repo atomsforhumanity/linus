@@ -30,6 +30,7 @@ use crate::derivatives::terms::{
 };
 use crate::driver::backend::{Family, ResponseRecords};
 use crate::driver::ground::ScfSetup;
+use crate::driver::memory::DeviceMemoryPlan;
 use crate::driver::options::Fp32Mode;
 use crate::driver::policy::{
     DevicePolicy, DevicePrecision, ResponseArith, ResponseMode, CUBLAS, NATIVE,
@@ -722,13 +723,10 @@ impl ScfJk for GpuScfJk {
         run: &ScfRun<'_>,
         loop_declined: &mut Option<String>,
     ) -> Result<Setup<()>, LinusError> {
-        use crate::driver::backend::Placement;
-        let device_loop =
-            cx.placement(Family::ScfLoop) == Some(Placement::Device) && loop_declined.is_none();
-        let (builds, probe) = scf_builds(cx, run);
+        let known = scf_builds(cx, run);
+        let builds = &known.0;
         let reserve = device_memory(cx)?.others_reserve;
         let b = self.get();
-        let gib = |x: usize| x as f64 / 1073741824.0;
         // the panel path's automatic block stepped down until the largest build fits what the
         // other engines left, their reserve kept free for what they allocate per call. The
         // setup's plan cannot know this yet: it counts the other engines by that reserve alone,
@@ -749,45 +747,84 @@ impl ScfJk for GpuScfJk {
                 break;
             }
         }
-        // the closed-shell probe's builds count whether or not its gap gate fires
-        let counted = if probe {
-            " (the closed-shell probe's two-spin builds counted)"
-        } else {
-            ""
-        };
         let (_, free) = b.build_fit(0, &[], false);
-        let need = |device_loop: bool| {
-            builds
-                .iter()
-                .map(|(nd, cols)| b.build_fit(*nd, cols, device_loop).0)
-                .max()
-                .unwrap_or(0)
-        };
-        if device_loop {
-            let n = need(true) + device_loop_state(cx, run);
-            if n <= free {
-                return Ok(Setup::Ready(()));
-            }
-            *loop_declined = Some(format!(
-                "device call: the device loop's state and largest J/K build need {:.2} GiB of device \
-                 memory{counted}, {:.2} GiB is free beside the engines, so the host loop ran",
-                gib(n),
-                gib(free)
-            ));
+        let fit = fit_device_loop(
+            cx,
+            &b.gpu,
+            (run, &known),
+            loop_declined,
+            free,
+            false,
+            &|nd, cols, device_loop| b.build_fit(nd, cols, device_loop).0,
+        )?;
+        if matches!(fit, Setup::Declined(_)) {
+            // the CPU's J/K: no device emulation ran
+            cx.note_emulation(Family::Jk, None);
         }
-        let n = need(false);
+        Ok(fit)
+    }
+}
+
+/// The device J/K builders' fit before the SCF's first iteration (`ScfJk::fit`), from the SCF
+/// `run`'s builds known in advance ([`scf_builds`]: the iterations', a closed shell's probe builds,
+/// the SAD guess's) and `free` device bytes beside the engines: with the device loop (where the
+/// plan puts it), its largest build (`need(densities, factor columns, true)`) and the loop's state
+/// on `gpu` ([`device_loop_state`], with the incremental builds' J and K for a J/K that builds
+/// `incremental`ly) must fit, else the host loop runs (`loop_declined`); with the host loop, its
+/// largest build, else declined (the CPU's J/K).
+pub(crate) fn fit_device_loop(
+    cx: &CalcContext,
+    gpu: &Gpu,
+    (run, (builds, probe)): (&ScfRun<'_>, &ScfBuilds),
+    loop_declined: &mut Option<String>,
+    free: usize,
+    incremental: bool,
+    need: &dyn Fn(usize, &[usize], bool) -> usize,
+) -> Result<Setup<()>, LinusError> {
+    use crate::driver::backend::Placement;
+    let device_loop =
+        cx.placement(Family::ScfLoop) == Some(Placement::Device) && loop_declined.is_none();
+    let gib = |x: usize| x as f64 / 1073741824.0;
+    // the closed-shell probe's builds count whether or not its gap gate fires
+    let counted = if *probe {
+        " (the closed-shell probe's two-spin builds counted)"
+    } else {
+        ""
+    };
+    let largest = |device_loop: bool| {
+        builds
+            .iter()
+            .map(|(nd, cols)| need(*nd, cols, device_loop))
+            .max()
+            .unwrap_or(0)
+    };
+    if device_loop {
+        let n = largest(true) + device_loop_state(cx, gpu, run, incremental)?;
         if n <= free {
             return Ok(Setup::Ready(()));
         }
-        cx.note_emulation(Family::Jk, None);
-        Ok(Setup::Declined(format!(
-            "device call: the SCF's largest J/K build needs {:.2} GiB of device memory{counted}, \
-             {:.2} GiB is free beside the engines",
+        *loop_declined = Some(format!(
+            "device call: the device loop's state and largest J/K build need {:.2} GiB of device \
+             memory{counted}, {:.2} GiB is free beside the engines, so the host loop ran",
             gib(n),
             gib(free)
-        )))
+        ));
     }
+    let n = largest(false);
+    if n <= free {
+        return Ok(Setup::Ready(()));
+    }
+    Ok(Setup::Declined(format!(
+        "device call: the SCF's largest J/K build needs {:.2} GiB of device memory{counted}, \
+         {:.2} GiB is free beside the engines",
+        gib(n),
+        gib(free)
+    )))
 }
+
+/// The J/K builds of an SCF known before it starts, as (densities, factor columns), and whether
+/// the closed-shell probe's are among them ([`scf_builds`]).
+pub(crate) type ScfBuilds = (Vec<(usize, Vec<usize>)>, bool);
 
 /// The J/K builds of the SCF `run` known before it starts, as (densities, factor columns),
 /// with whether the closed-shell probe's builds are among them: the iterations' (a density and its
@@ -795,10 +832,10 @@ impl ScfJk for GpuScfJk {
 /// run (both spins), and the guess's when the guess density is a superposition of atomic blocks
 /// (the SAD guess: its factors' columns counted per block, as `factor_symmetric` keeps them).
 /// Without exact exchange, no factors.
-fn scf_builds(cx: &CalcContext, run: &ScfRun<'_>) -> (Vec<(usize, Vec<usize>)>, bool) {
+pub(crate) fn scf_builds(cx: &CalcContext, run: &ScfRun<'_>) -> ScfBuilds {
     let (na, nb) = (run.inp.nalpha, run.inp.nbeta);
     let opts = run.opts;
-    let restricted = opts.restricted.unwrap_or(na == nb);
+    let restricted = cx.plan.restricted_for(na, nb);
     let k = linus_base::terms::exchange_parts(cx.method.exchange).0 != 0.0;
     let cols = |c: Vec<usize>| if k { c } else { Vec::new() };
     let mut builds = vec![if restricted {
@@ -827,16 +864,26 @@ fn scf_builds(cx: &CalcContext, run: &ScfRun<'_>) -> (Vec<(usize, Vec<usize>)>, 
     (builds, restricted && probe)
 }
 
-/// The device SCF loop's state for the SCF `run`, at least (bytes; its DIIS subspace and
-/// eigensolver workspace not counted): the n^2 matrices per channel and shared, and the occupied
-/// orbitals.
-fn device_loop_state(cx: &CalcContext, run: &ScfRun<'_>) -> usize {
-    let (na, nb) = (run.inp.nalpha, run.inp.nbeta);
-    let n = cx.basis.nbf;
-    let restricted = run.opts.restricted.unwrap_or(na == nb);
-    let (nsp, ncol) = if restricted { (1, na) } else { (2, na + nb) };
-    let k = usize::from(linus_base::terms::exchange_parts(cx.method.exchange).0 != 0.0);
-    8 * ((7 + (8 + k) * nsp) * n * n + n * ncol)
+/// The device SCF loop's memory for the SCF `run` on `gpu` beside its J/K (bytes): its state, the
+/// DIIS store at its fullest, its end's results and its workspaces, from the list the loop
+/// allocates from (`linus_gpu::scf::loop_bytes` of the loop's shape, `scf_control::loop_shape`),
+/// with the last accepted build's J and K for a J/K that builds `incremental`ly.
+pub(crate) fn device_loop_state(
+    cx: &CalcContext,
+    gpu: &Gpu,
+    run: &ScfRun<'_>,
+    incremental: bool,
+) -> Result<usize, LinusError> {
+    let k = linus_base::terms::exchange_parts(cx.method.exchange).0 != 0.0;
+    let (shape, eigensolver) = crate::backend::gpu::scf_control::loop_shape(
+        cx.basis.nbf,
+        run.opts,
+        (run.inp.nalpha, run.inp.nbeta),
+        k,
+        incremental,
+    );
+    linus_gpu::scf::loop_bytes(gpu, &shape, eigensolver)
+        .map_err(|e| device_error(Family::ScfLoop, e))
 }
 
 /// The columns of the symmetric factors of the density `d` (`two_electron::df::factor_symmetric`:
@@ -890,26 +937,28 @@ pub(crate) fn scf_jk_setup(
     scf: &ScfSetup,
     omega: Option<f64>,
 ) -> Result<ScfJkSetup, LinusError> {
-    scf_jk_setup_within(calc, scf.memory.df_bytes(), omega)
+    scf_jk_setup_within(calc, scf.memory.df_bytes(), omega, device_memory(calc)?)
 }
 
 /// [`scf_jk_setup`] with `host_budget` bytes of page-locked host memory for a streamed tensor
-/// (zero: the device only), for callers ahead of the SCF's setup ([`scf_df_plan`]).
+/// (zero: the device only) within the device memory plan `memory` (the session's; the card's for
+/// the automatic switch), for callers ahead of the SCF's setup ([`scf_df_plan`]).
 fn scf_jk_setup_within(
     calc: &CalcContext,
     host_budget: usize,
     omega: Option<f64>,
+    memory: DeviceMemoryPlan,
 ) -> Result<ScfJkSetup, LinusError> {
     let policy = device_policy(calc)?;
     Ok(ScfJkSetup {
         k: policy.scf_k,
         fit: policy.scf_fit,
         k_panel_kernel: panel_kernel(policy),
-        device_budget: scf_df_budget(calc)?,
+        device_budget: memory.limit.saturating_sub(memory.others_reserve),
         k_columns: scf_k_columns(calc)?,
         omega,
         host_budget,
-        others_reserve: device_memory(calc)?.others_reserve,
+        others_reserve: memory.others_reserve,
         integrals: match calc.plan.uncovered() {
             Some(_) => DfIntegrals::Cpu,
             None => DfIntegrals::Auto,
@@ -1019,15 +1068,17 @@ fn scf_df_options(setup: &ScfJkSetup) -> GpuDfJkOptions {
 /// The storage plan of the SCF's device DF-J/K for `sizes` (`linus_gpu::df::plan::plan`, the
 /// rule its setup applies, with the setup's bytes beside the tensors less the device integrals'
 /// builder, known only once packed), with B^omega for `omega` and `host_budget` bytes of
-/// page-locked host memory for streamed tensors (zero: the device only): for callers that decide
-/// ahead of the setup (the placement's memory needs; the memory-lean J's choice).
+/// page-locked host memory for streamed tensors (zero: the device only), within the device
+/// memory plan `memory`: for callers that decide ahead of the setup (the placement's memory
+/// needs and the automatic switch, the memory-lean J's choice).
 pub(crate) fn scf_df_plan(
     calc: &CalcContext,
     sizes: linus_gpu::df::plan::DfSizes,
     omega: Option<f64>,
     host_budget: usize,
+    memory: DeviceMemoryPlan,
 ) -> Result<Result<linus_gpu::df::plan::DfPlan, linus_gpu::df::plan::DfPlanRefusal>, LinusError> {
-    let setup = scf_jk_setup_within(calc, host_budget, omega)?;
+    let setup = scf_jk_setup_within(calc, host_budget, omega, memory)?;
     let opts = scf_df_options(&setup);
     let request = linus_gpu::df::plan_request(
         &opts,
@@ -1563,6 +1614,7 @@ impl<'a> GpuHessianJk<'a> {
         let ot: usize = ncols.iter().sum();
         // the SCF's layout, integrals, metric and derivative records (crate::backend::gpu::session)
         let shared = calc.device_session().and_then(|s| s.df());
+        df_host_resource(timers, shared.as_deref());
         let built = GpuDfHess::with_shared(
             &gpu,
             &calc.basis,
@@ -1762,6 +1814,7 @@ fn gradient_engine(
     // once the records packed during the SCF are done
     let shared = calc.device_session().and_then(|s| s.df());
     timers.add("grad_2e_setup_wait", t0.elapsed().as_secs_f64());
+    df_host_resource(timers, shared.as_deref());
     let built = GpuDfGrad::with_shared(gpu, &calc.basis, aux, &opts, shared.as_deref()).and_then(
         |mut g| {
             // the erf integrals of a range-separated operator, then the workspace of the gradient
@@ -1828,6 +1881,16 @@ fn gradient_with(
     Ok(out
         .map_err(|e| device_error(Family::GradientJk, e))?
         .gradient)
+}
+
+/// The host memory of the SCF's density-fitting data handed to a derivative's device engine
+/// (`resources.df_host_gib`: its records, rows and metric and their page-locked copies), which
+/// the memory plan counts (`crate::driver::needs`' device DF data).
+fn df_host_resource(timers: &mut Timers, shared: Option<&linus_gpu::df::DfShared>) {
+    if let Some(s) = shared {
+        let gib = (s.host_bytes() + s.staged_bytes()) as f64 / 1073741824.0;
+        timers.resource("df_host_gib", gib);
+    }
 }
 
 #[cfg(test)]

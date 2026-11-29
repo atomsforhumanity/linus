@@ -14,6 +14,22 @@
 //! `<target>/<hash>.cubin` or `.ptx`, written to a temporary name and renamed, so concurrent
 //! processes never see a partial file. A file that fails to load is recompiled.
 //!
+//! Batches ([`KernelCache::batch`]): the kernels an engine's setup asks for are compiled together.
+//! Within a batch, a module in neither cache is queued (its kernels are handed out unloaded), and
+//! the queue compiles when the batch ends, several modules at a time on the current rayon pool, the
+//! longest sources first; a queued kernel the batch needs earlier (a launch) compiles its module on
+//! the spot. However many batches run at once (on several threads), the cache compiles at most
+//! [`KernelCache::set_compile_threads`] modules at a time: every compile takes one of that many
+//! slots. NVRTC programs are
+//! independent, and each module is compiled from the same source and options under the same key as
+//! outside a batch, so the images are the same bytes: only the wall time changes.
+//!
+//! Deferred batches ([`KernelCache::deferring`]): the batches ending on a thread inside such a
+//! scope leave their queue for [`KernelCache::compile_deferred`], which another thread calls later
+//! on its own pool (the SCF's device J/K setup runs on its share of the threads beside the host's
+//! setup; its kernels then compile on all of them). A deferred kernel launched before that
+//! compiles the whole deferred queue on the spot.
+//!
 //! Source dump (a debugging aid, e.g. for a manifest of the kernel sources a run compiled):
 //! with `$LINUS_GPU_KERNEL_DUMP` set to a directory, the first request of each module in a
 //! process also writes `<hash>.cu` (the assembled source the compiler sees) and `<hash>.json`
@@ -21,13 +37,16 @@
 //! the cache key. Read once when the cache is created; without it nothing is written.
 
 use crate::error::GpuError;
-use cudarc::driver::{CudaContext, CudaModule};
+use cudarc::driver::{CudaContext, CudaFunction, CudaModule};
 use cudarc::nvrtc::{result as nv, sys as nvsys, Ptx};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
+use std::thread::ThreadId;
 use std::time::Instant;
 
 /// Options every kernel is compiled with: C++17, FMA contraction on (FP64 results are
@@ -71,7 +90,14 @@ pub struct CacheStats {
     pub memory_hits: usize,
     pub disk_hits: usize,
     pub compiled: usize,
+    /// The compiles' own seconds, summed (above the wall time when several ran at once).
     pub compile_seconds: f64,
+    /// The most compiles that ran at once.
+    pub peak_compiles: usize,
+    /// The images of the modules loaded so far (bytes; each module once): the driver keeps a
+    /// host copy of each and adds its functions' data as they load, which the memory plan counts
+    /// (`linus::driver::needs`' device kernels).
+    pub loaded_bytes: usize,
 }
 
 /// Compiled modules of one device.
@@ -84,6 +110,176 @@ pub struct KernelCache {
     dump: Option<PathBuf>,
     modules: Mutex<HashMap<[u8; 32], Arc<CudaModule>>>,
     stats: Mutex<CacheStats>,
+    /// The batch open on each thread ([`KernelCache::batch`]).
+    batches: Mutex<HashMap<ThreadId, Batch>>,
+    /// The most modules compiled at once ([`KernelCache::set_compile_threads`]).
+    compile_threads: AtomicUsize,
+    /// The compiles running now (at most `compile_threads`: [`KernelCache::compile_slot`]).
+    running: Mutex<usize>,
+    slot_free: Condvar,
+    /// The threads whose batches defer their queue ([`KernelCache::deferring`]).
+    deferring: Mutex<HashSet<ThreadId>>,
+    /// The deferred batches' queue ([`KernelCache::compile_deferred`]).
+    deferred: Mutex<Deferred>,
+}
+
+/// The queue the deferred batches left: their modules (once per key) and their kernels, held weakly
+/// (a kernel its engine dropped, a declined setup's, compiles nothing).
+#[derive(Default)]
+struct Deferred {
+    modules: Vec<Arc<Queued>>,
+    by_key: HashMap<[u8; 32], Arc<Queued>>,
+    kernels: Vec<Weak<QueuedKernel>>,
+}
+
+/// A poisoned lock's data is still consistent here (maps and counters, each updated in one
+/// statement), so a panic elsewhere does not stop the cache.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What the compiler is given for one module, and where its image is kept.
+struct Job {
+    name: String,
+    src: String,
+    opts: Vec<String>,
+    target: Target,
+    key: [u8; 32],
+    path: Option<PathBuf>,
+}
+
+/// A module a batch queued: its compile job until the module is loaded (its source then
+/// dropped), its image (or NVRTC's error) once compiled, the module once loaded. The image's lock
+/// is held while it compiles and loads, so a module compiles once.
+pub(crate) struct Queued {
+    key: [u8; 32],
+    name: String,
+    target: Target,
+    src_len: usize,
+    job: Mutex<Option<Job>>,
+    image: Mutex<Option<Result<Vec<u8>, GpuError>>>,
+    module: OnceLock<Arc<CudaModule>>,
+}
+
+impl Queued {
+    fn new(job: Job) -> Self {
+        Queued {
+            key: job.key,
+            name: job.name.clone(),
+            target: job.target.clone(),
+            src_len: job.src.len(),
+            job: Mutex::new(Some(job)),
+            image: Mutex::new(None),
+            module: OnceLock::new(),
+        }
+    }
+}
+
+/// One of the cache's compile slots ([`KernelCache::compile_slot`]), given back when dropped.
+struct CompileSlot<'a>(&'a KernelCache);
+
+impl Drop for CompileSlot<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.running) -= 1;
+        self.0.slot_free.notify_one();
+    }
+}
+
+/// A kernel of a queued module: its function once the module is loaded, and the dynamic shared
+/// memory it was allowed before that (set on the function when it is loaded).
+pub(crate) struct QueuedKernel {
+    module: Arc<Queued>,
+    entry: String,
+    f: OnceLock<CudaFunction>,
+    max_dynamic_shared: Mutex<Option<u32>>,
+}
+
+impl std::fmt::Debug for QueuedKernel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QueuedKernel")
+            .field("module", &self.module.name)
+            .field("entry", &self.entry)
+            .field("loaded", &self.f.get().is_some())
+            .finish()
+    }
+}
+
+impl QueuedKernel {
+    /// The function, once its module is loaded.
+    pub(crate) fn function(&self) -> Option<&CudaFunction> {
+        self.f.get()
+    }
+
+    /// Allows launches with up to `bytes` of dynamic shared memory: now when the function is
+    /// loaded, else when it is.
+    pub(crate) fn set_max_dynamic_shared(&self, bytes: u32) -> Result<(), GpuError> {
+        let mut pending = lock(&self.max_dynamic_shared);
+        match self.f.get() {
+            Some(f) => set_max_dynamic_shared(f, bytes),
+            None => {
+                *pending = Some(bytes);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Allows launches of `f` with up to `bytes` of dynamic shared memory.
+pub(crate) fn set_max_dynamic_shared(f: &CudaFunction, bytes: u32) -> Result<(), GpuError> {
+    use cudarc::driver::sys::CUfunction_attribute_enum as A;
+    Ok(f.set_attribute(
+        A::CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
+        bytes as i32,
+    )?)
+}
+
+/// A module as [`KernelCache::request`] gives it: loaded, or queued by the thread's batch.
+#[derive(Clone)]
+pub(crate) enum Module {
+    Loaded(Arc<CudaModule>),
+    Queued(Arc<Queued>),
+}
+
+/// The modules and kernels a batch queued, in request order.
+#[derive(Default)]
+struct Batch {
+    modules: Vec<Arc<Queued>>,
+    by_key: HashMap<[u8; 32], Arc<Queued>>,
+    kernels: Vec<Arc<QueuedKernel>>,
+}
+
+impl Batch {
+    /// What was queued after the first `modules` modules and `kernels` kernels: a nested
+    /// batch's own queue, taken out of the open batch.
+    fn split_off(&mut self, modules: usize, kernels: usize) -> Batch {
+        let tail = Batch {
+            modules: self.modules.split_off(modules.min(self.modules.len())),
+            by_key: HashMap::new(),
+            kernels: self.kernels.split_off(kernels.min(self.kernels.len())),
+        };
+        for q in &tail.modules {
+            self.by_key.remove(&q.key);
+        }
+        tail
+    }
+}
+
+/// Ends the thread's deferring scope however [`KernelCache::deferring`]'s closure ends.
+struct EndDeferring<'a>(&'a KernelCache, ThreadId);
+
+impl Drop for EndDeferring<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.deferring).remove(&self.1);
+    }
+}
+
+/// Closes the thread's batch however [`KernelCache::batch`]'s closure ends (also by a panic).
+struct CloseBatch<'a>(&'a KernelCache, ThreadId);
+
+impl Drop for CloseBatch<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.batches).remove(&self.1);
+    }
 }
 
 /// NVRTC's version.
@@ -182,6 +378,12 @@ impl KernelCache {
             dump,
             modules: Mutex::new(HashMap::new()),
             stats: Mutex::new(CacheStats::default()),
+            batches: Mutex::new(HashMap::new()),
+            compile_threads: AtomicUsize::new(usize::MAX),
+            running: Mutex::new(0),
+            slot_free: Condvar::new(),
+            deferring: Mutex::new(HashSet::new()),
+            deferred: Mutex::new(Deferred::default()),
         })
     }
 
@@ -198,12 +400,32 @@ impl KernelCache {
     }
 
     pub fn stats(&self) -> CacheStats {
-        self.stats.lock().unwrap().clone()
+        lock(&self.stats).clone()
     }
 
     /// Drops the in-memory modules (the next request goes to disk), for tests.
     pub fn clear_memory(&self) {
-        self.modules.lock().unwrap().clear();
+        lock(&self.modules).clear();
+    }
+
+    /// The most modules the cache compiles at once from now on, all batches and threads together
+    /// (at least 1; by default no limit beyond each batch's rayon pool): NVRTC's host memory
+    /// grows with the compiles running at once, so the caller's memory plan sets it.
+    pub fn set_compile_threads(&self, n: usize) {
+        self.compile_threads.store(n.max(1), Ordering::Relaxed);
+        self.slot_free.notify_all();
+    }
+
+    /// A compile slot: waits while [`KernelCache::set_compile_threads`] compiles run.
+    fn compile_slot(&self) -> CompileSlot<'_> {
+        let mut n = lock(&self.running);
+        while *n >= self.compile_threads.load(Ordering::Relaxed).max(1) {
+            n = self.slot_free.wait(n).unwrap_or_else(|e| e.into_inner());
+        }
+        *n += 1;
+        let mut s = lock(&self.stats);
+        s.peak_compiles = s.peak_compiles.max(*n);
+        CompileSlot(self)
     }
 
     /// The device's architecture-specific target (`sm_XYa`): only where the cache compiles
@@ -256,10 +478,14 @@ impl KernelCache {
     }
 
     fn load(&self, image: Vec<u8>, target: &Target) -> Result<Arc<CudaModule>, GpuError> {
+        lock(&self.stats).loaded_bytes += image.len();
         let ptx = if target.is_cubin() {
             Ptx::from_binary(image)
         } else {
-            Ptx::from_src(String::from_utf8_lossy(&image).into_owned())
+            // the driver takes the text as a C string: nvrtcGetPTX's terminating NUL (kept in
+            // caches written before) would be an interior one
+            let text = String::from_utf8_lossy(&image);
+            Ptx::from_src(text.trim_end_matches('\0').to_string())
         };
         Ok(self.ctx.load_module(ptx)?)
     }
@@ -285,37 +511,330 @@ impl KernelCache {
     ) -> Result<Arc<CudaModule>, GpuError> {
         let opts = self.options(extra, target);
         let key = self.key(src, &opts, target);
-        if let Some(m) = self.modules.lock().unwrap().get(&key) {
-            self.stats.lock().unwrap().memory_hits += 1;
-            return Ok(m.clone());
+        if let Some(m) = self.cached(name, src, &opts, target, &key) {
+            return Ok(m);
+        }
+        // queued by a deferred batch: compiled once, here or there
+        let deferred = lock(&self.deferred).by_key.get(&key).cloned();
+        if let Some(q) = deferred {
+            return self.load_queued(&q);
+        }
+        let job = self.job(name, src, opts, target, key);
+        let image = self.compile_job(&job)?;
+        self.load_compiled(&job, image)
+    }
+
+    /// The compile job of a module of key `key`: its source, options and file.
+    fn job(&self, name: &str, src: &str, opts: Vec<String>, target: &Target, key: [u8; 32]) -> Job {
+        Job {
+            name: name.to_string(),
+            src: src.to_string(),
+            path: self.path(&key, target),
+            opts,
+            target: target.clone(),
+            key,
+        }
+    }
+
+    /// The module of key `key` from memory, else from disk (dumping its source when asked: the
+    /// module docs).
+    fn cached(
+        &self,
+        name: &str,
+        src: &str,
+        opts: &[String],
+        target: &Target,
+        key: &[u8; 32],
+    ) -> Option<Arc<CudaModule>> {
+        if let Some(m) = lock(&self.modules).get(key) {
+            lock(&self.stats).memory_hits += 1;
+            return Some(m.clone());
         }
         if let Some(d) = &self.dump {
-            self.dump_source(d, &key, name, src, &opts, target);
+            self.dump_source(d, key, name, src, opts, target);
         }
-        let path = self.path(&key, target);
-        if let Some(p) = &path {
-            if let Ok(image) = std::fs::read(p) {
-                if let Ok(m) = self.load(image, target) {
-                    self.stats.lock().unwrap().disk_hits += 1;
-                    self.modules.lock().unwrap().insert(key, m.clone());
-                    return Ok(m);
-                }
-            }
-        }
+        let image = std::fs::read(self.path(key, target)?).ok()?;
+        let m = self.load(image, target).ok()?;
+        lock(&self.stats).disk_hits += 1;
+        lock(&self.modules).insert(*key, m.clone());
+        Some(m)
+    }
+
+    /// Compiles `job` in one of the cache's compile slots and keeps its image on disk.
+    fn compile_job(&self, job: &Job) -> Result<Vec<u8>, GpuError> {
+        let _slot = self.compile_slot();
         let t0 = Instant::now();
-        let (image, _log) = compile(name, src, &opts, target)?;
+        let (image, _log) = compile(&job.name, &job.src, &job.opts, &job.target)?;
         {
-            let mut s = self.stats.lock().unwrap();
+            let mut s = lock(&self.stats);
             s.compiled += 1;
             s.compile_seconds += t0.elapsed().as_secs_f64();
         }
-        if let Some(p) = &path {
+        if let Some(p) = &job.path {
             // a cache that cannot be written only costs a recompilation next time
             let _ = write_atomic(p, &image);
         }
-        let m = self.load(image, target)?;
-        self.modules.lock().unwrap().insert(key, m.clone());
+        Ok(image)
+    }
+
+    /// Loads the image compiled for `job` and keeps the module in memory.
+    fn load_compiled(&self, job: &Job, image: Vec<u8>) -> Result<Arc<CudaModule>, GpuError> {
+        let m = self.load(image, &job.target)?;
+        lock(&self.modules).insert(job.key, m.clone());
         Ok(m)
+    }
+
+    /// [`KernelCache::module_for`], except within a batch on this thread
+    /// ([`KernelCache::batch`]), where a module in neither cache is queued (once per key).
+    pub(crate) fn request(
+        &self,
+        name: &str,
+        src: &str,
+        extra: &[&str],
+        target: &Target,
+    ) -> Result<Module, GpuError> {
+        let tid = std::thread::current().id();
+        if !lock(&self.batches).contains_key(&tid) {
+            return self
+                .module_for(name, src, extra, target)
+                .map(Module::Loaded);
+        }
+        let opts = self.options(extra, target);
+        let key = self.key(src, &opts, target);
+        if let Some(q) = lock(&self.batches)
+            .get(&tid)
+            .and_then(|b| b.by_key.get(&key).cloned())
+        {
+            return Ok(Module::Queued(q));
+        }
+        let deferred = lock(&self.deferred).by_key.get(&key).cloned();
+        if let Some(q) = deferred {
+            return Ok(Module::Queued(q));
+        }
+        if let Some(m) = self.cached(name, src, &opts, target, &key) {
+            return Ok(Module::Loaded(m));
+        }
+        let q = Arc::new(Queued::new(self.job(name, src, opts, target, key)));
+        if let Some(b) = lock(&self.batches).get_mut(&tid) {
+            b.by_key.insert(q.key, q.clone());
+            b.modules.push(q.clone());
+        }
+        Ok(Module::Queued(q))
+    }
+
+    /// The kernel `entry` of the queued module `q`, loaded when the thread's batch compiles it
+    /// (or when it is first launched).
+    pub(crate) fn queue_kernel(&self, q: Arc<Queued>, entry: &str) -> Arc<QueuedKernel> {
+        let k = Arc::new(QueuedKernel {
+            module: q,
+            entry: entry.to_string(),
+            f: OnceLock::new(),
+            max_dynamic_shared: Mutex::new(None),
+        });
+        if let Some(b) = lock(&self.batches).get_mut(&std::thread::current().id()) {
+            b.kernels.push(k.clone());
+        }
+        k
+    }
+
+    /// Runs `f` as a batch (module docs): the kernels it asks for on this thread that are in
+    /// neither cache are queued, and when `f` returns Ok their modules compile together on the
+    /// current rayon pool, the longest sources first (at most
+    /// [`KernelCache::set_compile_threads`] compiles at once in the whole cache), and load; every
+    /// kernel handed out is then loaded (a compile or load error is the batch's), unless the
+    /// batch ends within [`KernelCache::deferring`]: then its queue waits for
+    /// [`KernelCache::compile_deferred`]. When `f` fails, what it queued is dropped uncompiled. A batch within a
+    /// batch open on this thread compiles its own queue when it ends, as one alone would.
+    pub fn batch<T>(&self, f: impl FnOnce() -> Result<T, GpuError>) -> Result<T, GpuError> {
+        let tid = std::thread::current().id();
+        let mark = {
+            let mut b = lock(&self.batches);
+            match b.get(&tid) {
+                Some(open) => Some((open.modules.len(), open.kernels.len())),
+                None => {
+                    b.insert(tid, Batch::default());
+                    None
+                }
+            }
+        };
+        if let Some((modules, kernels)) = mark {
+            let out = f();
+            let own = lock(&self.batches)
+                .get_mut(&tid)
+                .map(|open| open.split_off(modules, kernels))
+                .unwrap_or_default();
+            let out = out?;
+            self.finish(tid, own)?;
+            return Ok(out);
+        }
+        let close = CloseBatch(self, tid);
+        let out = f();
+        let batch = lock(&self.batches).remove(&tid).unwrap_or_default();
+        drop(close);
+        let out = out?;
+        self.finish(tid, batch)?;
+        Ok(out)
+    }
+
+    /// A batch's queue at its end: compiled, or within a deferring scope left for
+    /// [`KernelCache::compile_deferred`].
+    fn finish(&self, tid: ThreadId, batch: Batch) -> Result<(), GpuError> {
+        if !lock(&self.deferring).contains(&tid) {
+            return self.flush(batch).map(|_| ());
+        }
+        let mut d = lock(&self.deferred);
+        for q in batch.modules {
+            if let std::collections::hash_map::Entry::Vacant(e) = d.by_key.entry(q.key) {
+                e.insert(q.clone());
+                d.modules.push(q);
+            }
+        }
+        d.kernels.extend(batch.kernels.iter().map(Arc::downgrade));
+        Ok(())
+    }
+
+    /// Runs `f` with the batches ending on this thread deferred (module docs): their queue waits
+    /// for [`KernelCache::compile_deferred`]. Within a deferring scope, `f` runs in it.
+    pub fn deferring<T>(&self, f: impl FnOnce() -> T) -> T {
+        let tid = std::thread::current().id();
+        let opened = lock(&self.deferring).insert(tid);
+        let _end = opened.then(|| EndDeferring(self, tid));
+        f()
+    }
+
+    /// Compiles the deferred batches' queue as one batch on the current rayon pool (the modules
+    /// of the kernels still alive) and loads their kernels; the number of modules it compiled.
+    pub fn compile_deferred(&self) -> Result<usize, GpuError> {
+        let d = std::mem::take(&mut *lock(&self.deferred));
+        let kernels: Vec<Arc<QueuedKernel>> = d.kernels.iter().filter_map(Weak::upgrade).collect();
+        let live: HashSet<[u8; 32]> = kernels.iter().map(|k| k.module.key).collect();
+        let modules = d
+            .modules
+            .into_iter()
+            .filter(|q| live.contains(&q.key))
+            .collect();
+        self.flush(Batch {
+            modules,
+            by_key: HashMap::new(),
+            kernels,
+        })
+    }
+
+    /// Compiles a batch's queued modules (those not compiled yet), loads them and its kernels;
+    /// the number of modules it compiled. Its workers are the current pool's (at most one task
+    /// per module); the compiles at once are the cache's slots' ([`KernelCache::compile_slot`]).
+    fn flush(&self, batch: Batch) -> Result<usize, GpuError> {
+        let mut todo: Vec<&Queued> = batch
+            .modules
+            .iter()
+            .filter(|q| q.module.get().is_none())
+            .map(|q| &**q)
+            .collect();
+        // the longest sources first (the compile time grows with them), so that the longest
+        // compiles do not start last
+        todo.sort_by_key(|q| std::cmp::Reverse(q.src_len));
+        let workers = self
+            .compile_threads
+            .load(Ordering::Relaxed)
+            .min(rayon::current_num_threads())
+            .min(todo.len());
+        let next = AtomicUsize::new(0);
+        let work = || {
+            while let Some(q) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
+                self.compile_queued(q);
+            }
+        };
+        if workers > 1 {
+            rayon::scope(|s| {
+                for _ in 0..workers {
+                    s.spawn(|_| work());
+                }
+            });
+        } else {
+            work();
+        }
+        for q in &batch.modules {
+            self.load_queued(q)?;
+        }
+        for k in &batch.kernels {
+            self.resolve(k)?;
+        }
+        Ok(todo.len())
+    }
+
+    /// Compiles `q` unless it is compiled or loaded already (under its image's lock: once).
+    fn compile_queued(&self, q: &Queued) {
+        let mut image = lock(&q.image);
+        if image.is_none() && q.module.get().is_none() {
+            if let Some(job) = &*lock(&q.job) {
+                *image = Some(self.compile_job(job));
+            }
+        }
+    }
+
+    /// The module of `q`: loaded once, from its image (compiled here when no batch compiled it
+    /// yet), under its image's lock; its compile job (the source) goes then.
+    fn load_queued(&self, q: &Queued) -> Result<Arc<CudaModule>, GpuError> {
+        if let Some(m) = q.module.get() {
+            return Ok(m.clone());
+        }
+        let mut image = lock(&q.image);
+        if let Some(m) = q.module.get() {
+            return Ok(m.clone());
+        }
+        let compiled = match image.take() {
+            Some(r) => r?,
+            None => match &*lock(&q.job) {
+                Some(job) => self.compile_job(job)?,
+                None => {
+                    return Err(GpuError::Contract(format!(
+                        "module {}: neither loaded nor compilable",
+                        q.name
+                    )))
+                }
+            },
+        };
+        let m = self.load(compiled, &q.target)?;
+        lock(&self.modules).insert(q.key, m.clone());
+        let m = q.module.get_or_init(|| m).clone();
+        drop(image);
+        *lock(&q.job) = None;
+        Ok(m)
+    }
+
+    /// The function of the queued kernel `k`, loading its module first if no batch did (a
+    /// launch within the batch that queued it), with the dynamic shared memory it was allowed.
+    pub(crate) fn resolve<'k>(&self, k: &'k QueuedKernel) -> Result<&'k CudaFunction, GpuError> {
+        if let Some(f) = k.f.get() {
+            return Ok(f);
+        }
+        let deferred = lock(&self.deferred)
+            .by_key
+            .get(&k.module.key)
+            .is_some_and(|q| Arc::ptr_eq(q, &k.module));
+        if deferred {
+            // the deferred queue at once, this kernel's module among it
+            self.compile_deferred()?;
+            if let Some(f) = k.f.get() {
+                return Ok(f);
+            }
+        }
+        let m = self.load_queued(&k.module)?;
+        let pending = lock(&k.max_dynamic_shared);
+        if k.f.get().is_none() {
+            let f = m.load_function(&k.entry)?;
+            if let Some(bytes) = *pending {
+                set_max_dynamic_shared(&f, bytes)?;
+            }
+            let _ = k.f.set(f);
+        }
+        drop(pending);
+        k.f.get().ok_or_else(|| {
+            GpuError::Contract(format!(
+                "kernel {} of {}: not loaded",
+                k.entry, k.module.name
+            ))
+        })
     }
 
     /// `$LINUS_GPU_KERNEL_DUMP`: the module's source and its description in `dir` (module
@@ -470,7 +989,11 @@ fn compile(
             Target::Ptx(_) => {
                 // SAFETY: compiled program.
                 let v = unsafe { nv::get_ptx(prog) }.map_err(super::nvrtc_error("nvrtcGetPTX"))?;
-                Ok(v.into_iter().map(|c| c as u8).collect())
+                // the text without nvrtcGetPTX's terminating NUL
+                Ok(v.into_iter()
+                    .map(|c| c as u8)
+                    .take_while(|&c| c != 0)
+                    .collect())
             }
         },
     };

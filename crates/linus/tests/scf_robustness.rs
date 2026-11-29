@@ -8,6 +8,9 @@
 //! - any other SCF whose DIIS stagnates (or that spends 2/3 of `max_iter`) restarts once from its
 //!   lowest-energy orbitals with quasi-Newton steps, within `max_iter` (`scf.escalate`), and one
 //!   whose DIIS blows up (LiF at 7 A) restarts the same way at once (`scf.blowup_window`);
+//! - an escalation whose quasi-Newton steps stall (the B atom's p hole, a soft rotation the
+//!   diagonal model gets wrong) continues with trust-region Newton steps on the exact orbital
+//!   Hessian (`scf.newton_window`), restricted or unrestricted;
 //! - a stability analysis whose negative mode has its minimum closer than the first trial
 //!   rotation (HF+ r2SCAN, slightly bent: eigenvalue -8.9e-4) takes a shorter step instead of
 //!   none;
@@ -21,6 +24,7 @@ use linus::solvent::SolventSettings;
 use linus::ScfResult;
 use linus::Structure;
 use linus::{CalcOptions, GridChoice, JkMethod, LinusError, Session};
+use linus_scf::{ScfAlgorithm, ScfOutcome, NEWTON_MAX_PRODUCTS};
 use linus_solvent::PcmModel;
 
 fn run(
@@ -122,22 +126,24 @@ fn escalation_converges_a_cycling_scf() {
     assert!((r.energy - -92.1287251978).abs() < 1e-8, "E {}", r.energy);
 }
 
-/// LiF at 7.0 A (the ionic and the neutral configurations nearly degenerate), B3LYP: DIIS reaches
-/// its lowest energy at iteration 6, then leaves it by 1-12 Eh with max |F_ai| up to 15x its
-/// smallest. The blow-up trigger restarts from iteration 6 four iterations into the blow-up; the
-/// stagnation window (`blowup_window: 0`, main before it) restarts from the same orbitals 64
-/// iterations after them, and the escalation's course is the same, to the same bits.
+/// LiF at 7.0 A, a closed shell whose ionic and neutral configurations are nearly degenerate.
+fn lif() -> Structure {
+    Structure::new(
+        vec![3, 9],
+        vec![[0.0; 3], [0.0, 0.0, 7.0 / linus_core::units::BOHR_ANGSTROM]],
+        0,
+        1,
+    )
+    .unwrap()
+}
+
+/// LiF at 7.0 A, B3LYP: DIIS reaches its lowest energy at iteration 6, then leaves it by 1-12 Eh
+/// with max |F_ai| up to 15x its smallest. The blow-up trigger restarts from iteration 6 four
+/// iterations into the blow-up; the stagnation window (`blowup_window: 0`, main before it)
+/// restarts from the same orbitals 64 iterations after them, and the escalation's course is the
+/// same, to the same bits.
 #[test]
 fn a_blowup_escalates_at_once() {
-    let lif = || {
-        Structure::new(
-            vec![3, 9],
-            vec![[0.0; 3], [0.0, 0.0, 7.0 / linus_core::units::BOHR_ANGSTROM]],
-            0,
-            1,
-        )
-        .unwrap()
-    };
     let r = run(lif(), "b3lyp", |_| {}).expect("converges after escalating");
     let e = *r.escalation.expect("a record").ran().expect("escalated");
     assert_eq!(e.trigger, "blowup", "{e:?}");
@@ -171,6 +177,102 @@ fn a_blowup_escalates_at_once() {
     assert_eq!(off.energy.to_bits(), r.energy.to_bits());
     assert_eq!(off.iterations - r.iterations, s.at - e.at);
     assert!(s.at - e.at > 40, "{} vs {}", s.at, e.at);
+}
+
+/// B atom (2P), B3LYP: the escalation's quasi-Newton steps creep along the p hole's soft rotation
+/// (the diagonal model's curvature is positive where the true one is negative: every curvature
+/// pair is rejected, and the step is the diagonal one, -4e-12 Eh per iteration at max |F_ai|
+/// 3.5e-7). Its second stage starts `newton_window` iterations after its lowest max |F_ai| and
+/// converges in about 15 trust-region Newton steps, each one iteration whose Hessian-vector
+/// products are trial builds counted in the SCF's Fock builds; without it the SCF fails. The point
+/// it converges gets the full stability analysis (a minimum), as every point the escalation
+/// converged.
+///
+/// `stagnation_window` 16 starts the escalation at iteration 30, while DIIS stalls on every
+/// build: with the default 64, whether DIIS creeps on until the escalation or converges first
+/// (66 iterations, 9e-8 Eh higher, a different hole) is decided by rounding, and an x86-64-v3
+/// libxc and glibc (GitHub's ubuntu-26.04 runner) take the second path. With 16, the plain
+/// x86-64 builds (Ubuntu 24.04, 26.04) and the x86-64-v3 one take the same course: the
+/// escalation at 30, the Newton stage at 92, 14-15 steps, the same energy within 2e-13 Eh.
+#[test]
+fn the_newton_stage_converges_a_creeping_escalation() {
+    let b = || Structure::new(vec![5], vec![[0.0; 3]], 0, 2).unwrap();
+    let stall = |o: &mut CalcOptions| o.scf.stagnation_window = Some(16);
+    let r = run(b(), "b3lyp", stall).expect("converges in the Newton stage");
+    assert_eq!(r.outcome, ScfOutcome::Converged);
+    let e = *r.escalation.expect("a record").ran().expect("escalated");
+    let n = e.newton.expect("the second stage ran");
+    assert_eq!(n.at, n.best_iter + ScfAlgorithm::NEWTON_WINDOW, "{n:?}");
+    assert!(n.best_iter > e.at + 1 && n.best_gmax > 1e-7, "{n:?}");
+    let c = n.counts;
+    assert!(c.steps > 3 && c.steps <= r.iterations - n.at, "{n:?}");
+    assert!(c.trial_builds >= c.steps && c.trial_builds <= NEWTON_MAX_PRODUCTS * c.steps);
+    // Newton steps up to the converged point; the full analysis there (a point the escalation
+    // converged) found a minimum, rebuilt at it and ended
+    let end = r.iterations - 2;
+    let steps: Vec<&str> = r.history[n.at - 1..].iter().map(|h| h.step).collect();
+    assert!(
+        r.history[n.at..end]
+            .iter()
+            .all(|h| h.step.starts_with("newton")),
+        "{steps:?}"
+    );
+    assert_eq!(r.history[end].step, "rebuild", "{steps:?}");
+    let last = r.stability.last().expect("the analysis");
+    assert!(!last.probe && last.eigenvalue > 0.0, "{last:?}");
+    let stability: usize = r.stability.iter().map(|c| c.fock_builds).sum();
+    assert_eq!(r.fock_builds(), r.iterations + c.trial_builds + stability);
+    assert!((r.energy - -24.634671423034).abs() < 1e-9, "E {}", r.energy);
+    let j = serde_json::to_value(r.escalation).unwrap();
+    assert_eq!(j["newton"]["trial_builds"], c.trial_builds);
+    // with max_iter at the iteration it converges, the full analysis' minimum ends the SCF there
+    // (no rebuild can follow it): converged on that iteration, at the same energy
+    let at = r.iterations - 1;
+    let tight = run(b(), "b3lyp", |o| {
+        stall(o);
+        o.scf.max_iter = Some(at);
+    })
+    .expect("converges on the budget's last iteration");
+    assert_eq!(
+        (tight.outcome, tight.iterations),
+        (ScfOutcome::Converged, at)
+    );
+    assert!(
+        (tight.energy - r.energy).abs() < 1e-10,
+        "{} vs {}",
+        tight.energy,
+        r.energy
+    );
+    let off = run(b(), "b3lyp", |o| {
+        stall(o);
+        o.scf.newton_window = Some(0);
+    });
+    assert!(
+        matches!(off, Err(LinusError::NotConverged(_))),
+        "converged without it"
+    );
+}
+
+/// The Newton stage of a restricted SCF, on restricted trial builds: LiF at 7.0 A, B3LYP, with
+/// the stage due 3 iterations after the escalation's lowest max |F_ai|, converges to the
+/// quasi-Newton steps' minimum.
+#[test]
+fn the_newton_stage_of_a_restricted_scf() {
+    let r = run(lif(), "b3lyp", |o| o.scf.newton_window = Some(3)).expect("converges");
+    assert!(r.restricted);
+    let n = r
+        .escalation
+        .and_then(|e| e.ran().copied())
+        .and_then(|e| e.newton);
+    let c = n.expect("the second stage ran").counts;
+    assert!(c.steps > 0 && c.trial_builds > 0, "{c:?}");
+    let q = run(lif(), "b3lyp", |o| o.scf.newton_window = Some(0)).expect("converges");
+    assert!(
+        (r.energy - q.energy).abs() < 1e-10,
+        "{} {}",
+        r.energy,
+        q.energy
+    );
 }
 
 /// `max_iter` is the whole budget: with 2 iterations the SCF runs 2, and the escalation, which
@@ -229,6 +331,7 @@ fn soft_mode_plateau_is_accepted_with_its_residual() {
     assert!(r.iterations < 150, "{}", r.iterations);
     assert_eq!(r.history.last().unwrap().fock, "full");
     let p = r.plateau.expect("converged by the plateau rule");
+    assert_eq!(r.outcome, ScfOutcome::Plateau);
     assert_eq!(p.window, 50);
     assert!(p.energy_spread < 1e-10, "{p:?}");
     assert!(p.max_residual < 1e-7 && p.residual > 1e-10, "{p:?}");

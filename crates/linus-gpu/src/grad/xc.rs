@@ -23,24 +23,20 @@
 //!    one warp per function sums c_i over the block's points (fixed-point per function), and,
 //!    with the grid response, one thread per point sums it over the functions.
 //! 4. **Grid response:** the Becke weight derivatives on the device (the cell functions and their
-//!    pair terms of linus-grid's `weight_gradient_block`, atoms negligible at a point left out by
-//!    its criterion): each atom pair once per point, its values in shared memory
-//!    (`xg_becke_pairs`), where they fit (about 110 atoms), else one warp per point
-//!    (`xg_becke_warp`); the point-motion term added there; atom sums in fixed point. Other
-//!    partitions (SSF, LKO) take the energy density to the host for linus-grid's own weight
-//!    derivatives.
+//!    pair terms of linus-grid's `weight_gradient_block`; the atoms negligible at a point left
+//!    out with its criterion's guarantee): per group of 8 points (along a Morton curve) the
+//!    atoms whose cell functions can matter at one of its points (a bound over the atoms
+//!    nearest each point's nearest atom), each with its terms against every atom
+//!    (`xg_becke_tiled`: O(natom) per kept atom and point); the point-motion term added there;
+//!    atom sums in fixed point. Other partitions (SSF, LKO) take the energy density to the host
+//!    for linus-grid's own weight derivatives.
 //!
 //! LDA, GGA and meta-GGA (tau), closed and open shells. Not covered: Laplacian-dependent
 //! meta-GGAs. VV10's gradient (`crate::xc::vv10::GpuVv10Grad`) is this engine on the NLC grid
 //! with the pair sums in place of step 2's functional, their explicit point derivatives added
 //! to the point-motion term of step 4.
 
-use crate::cpu::{GridSpec, MolecularGrid, PartitionScheme, SizeAdjust};
-
-/// The weight derivatives' pair kernel's shared memory per block by default: 96 KiB (beyond the
-/// default 48 KiB, granted on request by NVIDIA devices since sm_70), one point's pair values up
-/// to about 110 atoms.
-const BECKE_PAIR_SHARED: usize = 96 << 10;
+use crate::cpu::MolecularGrid;
 
 /// Settings of a `GpuXcGrad` setup.
 #[derive(Clone, Debug)]
@@ -52,8 +48,6 @@ pub struct GpuXcGradOptions {
     /// Points per block of collocation (whole grid batches); with block screening also the
     /// points of the block's products.
     pub block_points: usize,
-    /// Points per block of threads of the weight derivatives' pair kernel.
-    pub becke_chunk: usize,
     /// Per grid batch (the CPU's value test, the default) or per block.
     pub screen: crate::xc::XcScreen,
     /// Device bytes for the per-batch path's workspaces of a chunk of batches.
@@ -64,14 +58,20 @@ pub struct GpuXcGradOptions {
     /// FP64, or (the precision study) FP32 products with FP64 sums of the batches
     /// ([`crate::xc::XcMath::Fp32`]); emulated FP64 with block screening only.
     pub math: crate::xc::XcMath,
-    /// Leave out the Becke pair terms of atoms whose terms are negligible at a point (linus-
-    /// grid's CPU criterion, per point: |c_B P_B / min_C s_BC| at most 1e-18 |f w| / N).
+    /// Leave out of the Becke weight derivatives the atoms whose cell functions are negligible
+    /// at every point of a group: each of a left-out atom's pair terms is below
+    /// 3.375e-18 |f vol| / N (f the energy density; linus-grid's CPU screen's bound of the terms
+    /// it leaves out). Off: every atom at every point.
     pub becke_screen: bool,
-    /// Shared memory per block the weight derivatives' pair kernel (each atom pair once per
-    /// point, its values in shared memory) may take for its points; where one point's values
-    /// do not fit (above about 110 atoms at the default), the warp kernel runs (one warp per
-    /// point, each pair evaluated from both of its atoms). 0: always the warp kernel.
-    pub becke_pair_shared: usize,
+    /// The screen's bound of a cell function: its factors against the atoms nearest the point's
+    /// nearest atom, this many (more: a tighter bound, fewer atoms kept, a longer bound loop);
+    /// 0: a quarter of the atoms, between 16 and 32 (the H200's best of 16 and 32 at 39, 113
+    /// and 376 atoms).
+    pub becke_bound_atoms: usize,
+    /// Points per group of the weight derivatives (a power of two up to the warp's width): each
+    /// group computes the atoms kept for one of its points (fewer points: lists closer to each
+    /// point's own, more pair data staged per evaluation).
+    pub becke_group: usize,
     /// What runs the FP64 per-batch products.
     pub products: crate::xc::ProductEngine,
     /// Where the functional's derivatives are evaluated (`crate::xc::devfunc`).
@@ -83,100 +83,52 @@ impl Default for GpuXcGradOptions {
         GpuXcGradOptions {
             func_thresh: 1e-15,
             block_points: 2048,
-            becke_chunk: 128,
             screen: crate::xc::XcScreen::Batch,
             workspace: 1 << 30,
             x_store: 8 << 30,
             math: crate::xc::XcMath::Fp64,
             becke_screen: true,
-            becke_pair_shared: BECKE_PAIR_SHARED,
+            becke_bound_atoms: 0,
+            becke_group: 8,
             products: crate::xc::ProductEngine::Vgemm,
             functional: crate::xc::FunctionalPlace::Device,
         }
     }
 }
 
-/// The Becke partition of a grid as its weight derivatives need it: atom positions, inverse
-/// distances 1/R_ij and the size adjustments a_ij (n x n, row-major).
+/// The Becke partition of a grid as its weight derivatives need it: linus-grid's
+/// [`crate::cpu::PairParams`] (`Partitioner::pair_params`, so the size adjustment's rules live
+/// there), flattened for the device, which computes each pair's 1/R_ij and a_ij from them as
+/// linus-grid does (`xg_pair`: the same bits). `light`: per atom 0 hydrogen, 1 up to neon, 2
+/// beyond; with `pair_rule` only the pairs of 0 and 2 are adjusted.
 #[derive(Clone, Debug)]
 pub struct BeckeParams {
     pub natom: usize,
     pub xyz: Vec<f64>,
-    pub inv_r: Vec<f64>,
-    pub aij: Vec<f64>,
+    pub rad: Vec<f64>,
+    pub inv_rad: Vec<f64>,
+    pub light: Vec<i32>,
+    pub adjust: bool,
+    pub pair_rule: bool,
 }
 
 impl BeckeParams {
-    /// The parameters of `grid`, built with `spec`, if it is partitioned by Becke's scheme
-    /// without screening (None otherwise: SSF and LKO, or a single atom).
-    pub fn of(grid: &MolecularGrid, spec: &GridSpec) -> Option<BeckeParams> {
-        if spec.partition != PartitionScheme::Becke || !grid.partitioner().has_block_gradient() {
-            return None;
-        }
-        let n = grid.atom_z.len();
-        if n < 2 {
-            return None;
-        }
-        // linus-grid's Partitioner: radii (square roots for Treutler), a_ij clipped to 1/2
-        // (TreutlerBeyondRow2: only the pairs of H with an atom beyond neon; none at all for a
-        // molecule without such a pair)
-        let row2 = |z: u32| z <= crate::cpu::ROW2_MAX_Z;
-        let xh = |a: u32, b: u32| (a == 1 && !row2(b)) || (b == 1 && !row2(a));
-        let (rad, adjust, pair_rule): (Vec<f64>, bool, bool) = match spec.size_adjust {
-            SizeAdjust::None => (vec![1.0; n], false, false),
-            SizeAdjust::Becke(t) => (
-                grid.atom_z.iter().map(|&z| t.radius(z) + 1e-200).collect(),
-                true,
-                false,
-            ),
-            SizeAdjust::Treutler(t) => (
-                grid.atom_z
-                    .iter()
-                    .map(|&z| t.radius(z).sqrt() + 1e-200)
-                    .collect(),
-                true,
-                false,
-            ),
-            SizeAdjust::TreutlerBeyondRow2(t) => {
-                if grid.atom_z.iter().all(|&z| row2(z)) || !grid.atom_z.contains(&1) {
-                    (vec![1.0; n], false, false)
-                } else {
-                    (
-                        grid.atom_z
-                            .iter()
-                            .map(|&z| t.radius(z).sqrt() + 1e-200)
-                            .collect(),
-                        true,
-                        true,
-                    )
-                }
-            }
-        };
-        let inv_rad: Vec<f64> = rad.iter().map(|r| 1.0 / r).collect();
-        let mut inv_r = vec![0.0; n * n];
-        let mut aij = vec![0.0; n * n];
-        let p = &grid.atom_xyz;
-        for i in 0..n {
-            for j in 0..n {
-                if i == j {
-                    continue;
-                }
-                let d = ((p[i][0] - p[j][0]).powi(2)
-                    + (p[i][1] - p[j][1]).powi(2)
-                    + (p[i][2] - p[j][2]).powi(2))
-                .sqrt();
-                inv_r[i * n + j] = 1.0 / d;
-                if adjust && (!pair_rule || xh(grid.atom_z[i], grid.atom_z[j])) {
-                    let a = 0.25 * (rad[j] * inv_rad[i] - rad[i] * inv_rad[j]);
-                    aij[i * n + j] = a.clamp(-0.5, 0.5);
-                }
-            }
-        }
+    /// The parameters of `grid` if it is partitioned by Becke's scheme without screening and has
+    /// two atoms or more (None otherwise: SSF and LKO, or a single atom).
+    pub fn of(grid: &MolecularGrid) -> Option<BeckeParams> {
+        let p = grid.partitioner().pair_params()?;
         Some(BeckeParams {
-            natom: n,
-            xyz: p.iter().flat_map(|r| r.iter().copied()).collect(),
-            inv_r,
-            aij,
+            natom: p.xyz.len(),
+            xyz: p.xyz.iter().flat_map(|r| r.iter().copied()).collect(),
+            light: if p.light.is_empty() {
+                vec![0; p.xyz.len()]
+            } else {
+                p.light.iter().map(|&l| l as i32).collect()
+            },
+            pair_rule: !p.light.is_empty(),
+            rad: p.rad,
+            inv_rad: p.inv_rad,
+            adjust: p.adjust,
         })
     }
 }
@@ -213,6 +165,7 @@ mod device {
                 [
                     crate::detsum::DEVICE_SRC,
                     crate::kernels::registry::COMMON_H,
+                    crate::kernels::registry::TILE_H,
                     KERNELS,
                 ]
                 .join("\n"),
@@ -226,8 +179,7 @@ mod device {
             "xgb_contract_funcs",
             "xgb_contract_points",
             "xg_energy_density",
-            "xg_becke_pairs",
-            "xg_becke_warp",
+            "xg_becke_tiled",
         ],
     );
 
@@ -273,13 +225,36 @@ mod device {
     struct Kernels {
         sigma: Kernel,
         energy_density: Kernel,
-        becke_pairs: Kernel,
-        becke_warp: Kernel,
+        becke_tiled: Kernel,
     }
 
-    /// The most atoms of the weight-derivative kernels (the warp kernel's shared memory: 6
-    /// natom doubles per warp within the default 48 KiB); larger molecules take the host path.
-    const BECKE_MAX_ATOMS: usize = 1000;
+    /// K of |ds/dmu| <= K s^(7/8) for a Becke factor s (size-adjusted): 10.46 for ds/dnu (its
+    /// limit at nu -> 1, the supremum), times dnu/dmu <= 2, rounded up (docs/internal/h2/xc.md).
+    const BECKE_DS_BOUND: f64 = 21.0;
+
+    /// The tiled kernel's threads per block (256 / the warp's width warps, sharing out a tile's
+    /// atoms).
+    const BECKE_THREADS: usize = 256;
+
+    /// The tiled kernel's resident blocks per multiprocessor (its `__launch_bounds__(256, 2)`):
+    /// a call runs this many blocks per multiprocessor, its tiles in one wave, unless the
+    /// workspace's grant does not fit their scratch.
+    const BECKE_BLOCKS_PER_SM: usize = 2;
+
+    /// The weight derivatives' statistics of the last call: the sizes of the groups' lists of
+    /// kept atoms (each listed atom costs O(natom) per point of the group).
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct BeckeListStats {
+        /// Groups of points.
+        pub groups: u64,
+        /// Mean and largest list per group.
+        pub list_mean: f64,
+        pub list_max: u64,
+        /// Mean list per point (groups weighted by their points).
+        pub list_per_point: f64,
+        /// Mean atoms kept for each point itself (its own bounds; none at points with f = 0).
+        pub kept_per_point: f64,
+    }
 
     /// A block's dynamic shared memory without the opt-in (every CUDA and HIP device).
     const SHARED_DEFAULT: usize = 48 << 10;
@@ -287,11 +262,62 @@ mod device {
     /// The Becke parameters on the device.
     struct DevBecke {
         natom: usize,
+        /// The atoms' positions (also on the host, for the bound's lists), radii, inverses and
+        /// classes for the pair rule.
         xyz: DeviceBuf<f64>,
-        inv_r: DeviceBuf<f64>,
-        aij: DeviceBuf<f64>,
-        /// The atom pairs (i > j) in order, two i32 each.
-        pairs: DeviceBuf<i32>,
+        host_xyz: Vec<[f64; 3]>,
+        rad: DeviceBuf<f64>,
+        irad: DeviceBuf<f64>,
+        light: DeviceBuf<i32>,
+        adjust: bool,
+        pair_rule: bool,
+        /// The bound's atoms per list.
+        kn: usize,
+        /// The bound's lists and the points' order (a Morton curve), made on the first call
+        /// with the grid response.
+        tiles: Option<(DeviceBuf<i32>, DeviceBuf<u32>)>,
+        /// The device's warp size, the points per group, its multiprocessors; the blocks a call
+        /// runs (at most `full_blocks`: BECKE_BLOCKS_PER_SM per multiprocessor, at most the
+        /// tiles; fewer when the workspace's grant does not fit their scratch).
+        ws: usize,
+        group: usize,
+        sm: usize,
+        full_blocks: usize,
+        blocks: usize,
+    }
+
+    impl DevBecke {
+        /// The tiled kernel's scratch per block: distances, five values per listed atom and
+        /// point (at most every atom), the groups' sums per listed atom, the points' masks, the
+        /// atoms' sums, the groups' lists.
+        fn scratch_per_block(natom: usize, ws: usize, group: usize) -> usize {
+            let g = ws / group;
+            8 * (6 * natom * ws + 3 * g * natom + 4 * natom) + 4 * g * natom
+        }
+
+        /// Device bytes of a call with `blocks` blocks: their scratch and the statistics.
+        fn scratch_bytes(&self, blocks: usize) -> usize {
+            blocks * Self::scratch_per_block(self.natom, self.ws, self.group) + 8 * 5
+        }
+
+        /// The blocks a call may run, most first: BECKE_BLOCKS_PER_SM per multiprocessor (one
+        /// wave), then whole multiprocessors fewer, then halves below one per multiprocessor.
+        fn block_counts(&self) -> Vec<usize> {
+            let mut v = vec![self.full_blocks];
+            let mut k = self.full_blocks / self.sm.max(1);
+            while k > 1 {
+                k -= 1;
+                v.push(k * self.sm);
+            }
+            let mut b = v.last().copied().unwrap_or(1).min(self.sm);
+            while b > 1 {
+                b /= 2;
+                v.push(b.max(1));
+            }
+            v.dedup();
+            v.retain(|&b| b <= self.full_blocks);
+            v
+        }
     }
 
     /// The XC gradient on the device (see the module docs).
@@ -312,9 +338,7 @@ mod device {
         becke: Option<DevBecke>,
         /// The grid itself, for the host weight derivatives of other partitions.
         host_grid: Option<MolecularGrid>,
-        becke_chunk: usize,
         becke_screen: bool,
-        becke_pair_shared: usize,
         kernels: Kernels,
         /// The block path (block screening; feature `study`).
         #[cfg(feature = "study")]
@@ -327,6 +351,9 @@ mod device {
         workspace: Option<Grant>,
         stats: GpuXcGradStats,
         pub last: GpuXcGradTimes,
+        /// The weight derivatives' statistics of the last call with the grid response (feature
+        /// `testkit`: they cost atomics and a download; None otherwise).
+        pub last_becke: Option<BeckeListStats>,
     }
 
     /// The products of one chunk: X = phi D for the density pass (values to first order) and
@@ -528,16 +555,15 @@ mod device {
     }
 
     impl GpuXcGrad {
-        /// The functional `name` (a linus-xc name) on `grid` (built with `spec`) for `basis`.
+        /// The functional `name` (a linus-xc name) on `grid` for `basis`.
         pub fn new(
             gpu: &Gpu,
             basis: &BasisSet,
             grid: &MolecularGrid,
-            spec: &GridSpec,
             name: &str,
             opts: &GpuXcGradOptions,
         ) -> Result<GpuXcGrad, GpuError> {
-            Self::with_kind(gpu, basis, grid, spec, name, None, opts)
+            Self::with_kind(gpu, basis, grid, name, None, opts)
         }
 
         /// As [`GpuXcGrad::new`], with the semilocal ingredients `kind` in place of the
@@ -547,7 +573,6 @@ mod device {
             gpu: &Gpu,
             basis: &BasisSet,
             grid: &MolecularGrid,
-            spec: &GridSpec,
             name: &str,
             kind: Option<XcKind>,
             opts: &GpuXcGradOptions,
@@ -585,21 +610,43 @@ mod device {
             let kernels = Kernels {
                 sigma: gpu.kernel(xc.name, &xsrc, "xc_sigma")?,
                 energy_density: k("xg_energy_density")?,
-                becke_pairs: k("xg_becke_pairs")?,
-                becke_warp: k("xg_becke_warp")?,
+                becke_tiled: k("xg_becke_tiled")?,
             };
             let natom = grid.atom_z.len();
-            let becke = match BeckeParams::of(grid, spec).filter(|p| p.natom <= BECKE_MAX_ATOMS) {
+            let becke = match BeckeParams::of(grid) {
                 Some(p) => {
-                    let pairs: Vec<i32> = (1..p.natom as i32)
-                        .flat_map(|i| (0..i).flat_map(move |j| [i, j]))
-                        .collect();
+                    let kn = match opts.becke_bound_atoms {
+                        0 => (p.natom / 4).clamp(16, 32),
+                        k => k,
+                    }
+                    .clamp(1, p.natom);
+                    let ws = gpu.warp_size() as usize;
+                    let group = opts.becke_group;
+                    if !(2..=ws).contains(&group) || !group.is_power_of_two() {
+                        return Err(GpuError::Contract(format!(
+                            "XC gradient: becke_group {group}: a power of two from 2 to the \
+                             warp's width {ws}"
+                        )));
+                    }
+                    let sm = (gpu.info().sm_count as usize).max(1);
+                    let full_blocks =
+                        (BECKE_BLOCKS_PER_SM * sm).min(grid.x.len().div_ceil(ws).max(1));
                     Some(DevBecke {
                         natom: p.natom,
                         xyz: gpu.upload(&p.xyz)?,
-                        inv_r: gpu.upload(&p.inv_r)?,
-                        aij: gpu.upload(&p.aij)?,
-                        pairs: gpu.upload(if pairs.is_empty() { &[0, 0] } else { &pairs })?,
+                        host_xyz: grid.atom_xyz.clone(),
+                        rad: gpu.upload(&p.rad)?,
+                        irad: gpu.upload(&p.inv_rad)?,
+                        light: gpu.upload(&p.light)?,
+                        adjust: p.adjust,
+                        pair_rule: p.pair_rule,
+                        kn,
+                        tiles: None,
+                        ws,
+                        group,
+                        sm,
+                        full_blocks,
+                        blocks: full_blocks,
                     })
                 }
                 None => None,
@@ -659,9 +706,7 @@ mod device {
                 func_atom,
                 becke,
                 host_grid,
-                becke_chunk: opts.becke_chunk.max(1),
                 becke_screen: opts.becke_screen,
-                becke_pair_shared: opts.becke_pair_shared,
                 kernels,
                 #[cfg(feature = "study")]
                 blk,
@@ -669,13 +714,15 @@ mod device {
                 workspace: None,
                 stats,
                 last: GpuXcGradTimes::default(),
+                last_becke: None,
             })
         }
 
         /// Device bytes of a call's workspaces on the per-batch path with `nsp` spin channels
         /// (and the grid response's terms with `grid_response`), besides the setup's and the
         /// densities' and functional's per-point values: X of the density pass kept for the
-        /// contraction (`keep_x`), the point-motion and potential terms per point.
+        /// contraction (`keep_x`), the point-motion and potential terms per point, the weight
+        /// derivatives' scratch (the tiled kernel).
         pub fn workspace_bytes(&self, nsp: usize, grid_response: bool, keep_x: bool) -> usize {
             let Some(bat) = &self.bat else {
                 return 0;
@@ -686,13 +733,19 @@ mod device {
             let tp = if grid_response { 3 * npts } else { 1 };
             let vtp = if self.kind().mgga { npts } else { 1 };
             let eps = if grid_response { npts } else { 0 };
-            8 * (store + tp + 3 * npts + vtp + eps)
+            let becke = match &self.becke {
+                Some(bk) if grid_response => bk.scratch_bytes(bk.blocks),
+                _ => 0,
+            };
+            8 * (store + tp + 3 * npts + vtp + eps) + becke
         }
 
         /// Sets aside a call's workspaces ([`GpuXcGrad::workspace_bytes`]) as the memory plan's
         /// grant, which the call's allocations draw from: with X kept for the contraction when
-        /// it fits `x_store` and the device, else recomputed there (the same bits); an
-        /// out-of-memory error when not even that fits.
+        /// it fits `x_store` and the device, else recomputed there (the same bits); with the
+        /// grid response the weight derivatives' blocks one wave of the device's
+        /// multiprocessors, fewer (whole multiprocessors, then halves) only when their scratch
+        /// does not fit; an out-of-memory error when not even that fits.
         pub fn grant_workspace(
             &mut self,
             gpu: &Gpu,
@@ -706,18 +759,35 @@ mod device {
             let total_x: usize = bat.lay.chunks.iter().map(|c| c.x_len).sum();
             let keep = !bat.single && 8 * total_x <= bat.x_store;
             let what = "the XC gradient's workspace";
-            if keep {
-                if let Ok(g) = gpu.grant(self.workspace_bytes(nsp, grid_response, true), what) {
-                    self.workspace = Some(g);
-                    return Ok(());
+            let counts = match &self.becke {
+                Some(bk) if grid_response => bk.block_counts(),
+                _ => vec![0],
+            };
+            let mut last = None;
+            for (i, &blocks) in counts.iter().enumerate() {
+                if let Some(bk) = &mut self.becke {
+                    if grid_response {
+                        bk.blocks = blocks;
+                    }
+                }
+                if keep && i == 0 {
+                    if let Ok(g) = gpu.grant(self.workspace_bytes(nsp, grid_response, true), what) {
+                        self.workspace = Some(g);
+                        return Ok(());
+                    }
+                }
+                match gpu.grant(self.workspace_bytes(nsp, grid_response, false), what) {
+                    Ok(g) => {
+                        if let Some(bat) = &mut self.bat {
+                            bat.x_store = 0;
+                        }
+                        self.workspace = Some(g);
+                        return Ok(());
+                    }
+                    Err(e) => last = Some(e),
                 }
             }
-            let g = gpu.grant(self.workspace_bytes(nsp, grid_response, false), what)?;
-            if let Some(bat) = &mut self.bat {
-                bat.x_store = 0;
-            }
-            self.workspace = Some(g);
-            Ok(())
+            Err(last.unwrap_or_else(|| GpuError::Contract("XC gradient: no workspace".into())))
         }
 
         /// The calls' draws beyond the workspace's grant (plan violations).
@@ -1048,118 +1118,136 @@ mod device {
             Ok(g)
         }
 
+        /// The weight derivatives' bound's lists and the points' order on the device, made
+        /// once, on the first call that needs them (none with `grid.response` false).
+        fn becke_tiles(&mut self, gpu: &Gpu) -> Result<(), GpuError> {
+            let Some(bk) = &mut self.becke else {
+                return Ok(());
+            };
+            if bk.tiles.is_some() {
+                return Ok(());
+            }
+            let (x, y, z) = (
+                gpu.download(&self.x)?,
+                gpu.download(&self.y)?,
+                gpu.download(&self.z)?,
+            );
+            let nbr = crate::xc::partition::nearest_atoms(&bk.host_xyz, bk.kn);
+            let perm = crate::xc::partition::morton_order(&bk.host_xyz, &x, &y, &z);
+            bk.tiles = Some((
+                gpu.upload(&nbr)?,
+                gpu.upload(if perm.is_empty() { &[0] } else { &perm })?,
+            ));
+            Ok(())
+        }
+
         /// The weight derivatives' sums per atom (fixed point, natom x 3) at the energy density
-        /// `eps` with the point motion `tp`: the pair kernel where one point's pair values fit
-        /// `becke_pair_shared` (each pair once per point), else the warp kernel (each pair from
-        /// both of its atoms, no block barriers).
+        /// `eps`, with the point motion `tp` when given (`xg_becke_tiled`, its scratch drawn
+        /// from the workspace's grant), and (feature `testkit`) the call's statistics.
         fn becke_terms(
             &self,
             gpu: &Gpu,
             bk: &DevBecke,
             eps: &DeviceBuf<f64>,
-            tp: &DeviceBuf<f64>,
-        ) -> Result<DetAcc, GpuError> {
-            let npts = self.npts;
-            let mut acc = DetAcc::new(gpu, bk.natom * 3)?;
-            let ws = gpu.warp_size() as usize;
-            let nat = bk.natom;
-            // the pair kernel's shared memory per point: d, u, P, v, the atoms' sums, the
-            // activities and coefficients, and two values per pair
-            let pair_slot = 8 * (12 * nat + 2 + nat * (nat - 1));
-            if pair_slot <= self.becke_pair_shared {
-                // up to 4 points per block, 256 threads shared out among them
-                let nslot = (self.becke_pair_shared / pair_slot)
-                    .clamp(1, 4)
-                    .min(self.becke_chunk);
-                let tps = (256 / nslot / ws).max(1) * ws;
-                let shared = nslot * pair_slot;
-                if shared > SHARED_DEFAULT {
-                    self.kernels
-                        .becke_pairs
-                        .set_max_dynamic_shared(shared as u32)?;
-                }
-                let ch = self.becke_chunk;
-                let cfg = Launch {
-                    grid: (npts.div_ceil(ch) as u32, 1, 1),
-                    block: ((tps * nslot) as u32, 1, 1),
-                    shared_bytes: shared as u32,
-                };
-                // SAFETY: matches xg_becke_pairs; reads npts points of the grid arrays, eps and
-                // tp, the natom^2 tables and the pair list; writes nslot pair_slot bytes of
-                // dynamic shared memory and natom 3 accumulators.
-                unsafe {
-                    gpu.launch(
-                        &self.kernels.becke_pairs,
-                        cfg,
-                        &[
-                            Arg::I64(npts as i64),
-                            Arg::I32(nat as i32),
-                            Arg::I32(nslot as i32),
-                            Arg::I32(ch as i32),
-                            Arg::buf(&self.x),
-                            Arg::buf(&self.y),
-                            Arg::buf(&self.z),
-                            Arg::buf(&self.owner),
-                            Arg::buf(&self.vol),
-                            Arg::buf(eps),
-                            Arg::I32(1),
-                            Arg::buf(tp),
-                            Arg::buf(&bk.xyz),
-                            Arg::buf(&bk.inv_r),
-                            Arg::buf(&bk.aij),
-                            acc.arg(),
-                            Arg::I64((nat * 3) as i64),
-                            Arg::I32(self.becke_screen as i32),
-                            Arg::buf(&bk.pairs),
-                        ],
-                    )
-                }?;
-            } else {
-                // warps per block within the default shared memory (6 natom doubles each), at
-                // most 8; blocks for every warp to take a few points
-                let per_warp = 6 * nat * 8;
-                let wpb = (SHARED_DEFAULT / per_warp).clamp(1, 8);
-                let shared = wpb * per_warp;
-                if shared > SHARED_DEFAULT {
-                    self.kernels
-                        .becke_warp
-                        .set_max_dynamic_shared(shared as u32)?;
-                }
-                let blocks = npts.div_ceil(4 * wpb).clamp(1, 8192);
-                let cfg = Launch {
-                    grid: (blocks as u32, 1, 1),
-                    block: ((wpb * ws) as u32, 1, 1),
-                    shared_bytes: shared as u32,
-                };
-                // SAFETY: matches xg_becke_warp; reads npts points of the grid arrays, eps and
-                // tp, the natom^2 tables; writes 6 natom doubles of dynamic shared memory per
-                // warp and natom 3 accumulators.
-                unsafe {
-                    gpu.launch(
-                        &self.kernels.becke_warp,
-                        cfg,
-                        &[
-                            Arg::I64(npts as i64),
-                            Arg::I32(nat as i32),
-                            Arg::buf(&self.x),
-                            Arg::buf(&self.y),
-                            Arg::buf(&self.z),
-                            Arg::buf(&self.owner),
-                            Arg::buf(&self.vol),
-                            Arg::buf(eps),
-                            Arg::I32(1),
-                            Arg::buf(tp),
-                            Arg::buf(&bk.xyz),
-                            Arg::buf(&bk.inv_r),
-                            Arg::buf(&bk.aij),
-                            acc.arg(),
-                            Arg::I64((nat * 3) as i64),
-                            Arg::I32(self.becke_screen as i32),
-                        ],
-                    )
-                }?;
+            tp: Option<&DeviceBuf<f64>>,
+        ) -> Result<(DetAcc, Option<BeckeListStats>), GpuError> {
+            let Some((nbr, perm)) = &bk.tiles else {
+                return Err(GpuError::Contract(
+                    "XC gradient: the weight derivatives' lists not made".into(),
+                ));
+            };
+            let (n, ws, blocks) = (bk.natom, bk.ws, bk.blocks.max(1));
+            let nw = BECKE_THREADS / ws;
+            let mut acc = DetAcc::new(gpu, n * 3)?;
+            let ng = ws / bk.group;
+            let g = self.workspace.as_ref();
+            let mut dsc = gpu.alloc_zeros_granted::<f64>(g, blocks * n * ws)?;
+            let mut usc = gpu.alloc_zeros_granted::<f64>(g, blocks * (5 * n * ws + 3 * ng * n))?;
+            let mut msc = gpu.alloc_zeros_granted::<u64>(g, blocks * n)?;
+            let mut isc = gpu.alloc_zeros_granted::<i32>(g, blocks * ng * n)?;
+            let mut gsc = gpu.alloc_zeros_granted::<f64>(g, blocks * 3 * n)?;
+            #[cfg(feature = "testkit")]
+            let mut stats = Some(gpu.alloc_zeros_granted::<u64>(g, 5)?);
+            #[cfg(not(feature = "testkit"))]
+            let mut stats: Option<DeviceBuf<u64>> = None;
+            // shared memory as the kernel lays it out: (4 nw + 4) W + 2 G (W + 1) nw doubles,
+            // (2 nw + 2) W + G ints
+            let shared =
+                8 * ((4 * nw + 4) * ws + 2 * ng * (ws + 1) * nw) + 4 * ((2 * nw + 2) * ws + ng);
+            if shared > SHARED_DEFAULT {
+                self.kernels
+                    .becke_tiled
+                    .set_max_dynamic_shared(shared as u32)?;
             }
-            Ok(acc)
+            // a dropped atom's pair parts below the old screen's bound of the parts it dropped,
+            // 3.375e-18 |f vol| / natom (|C_b / min s_b| <= 1e-18 |f vol| / natom times
+            // |ds/dmu| <= 3.375): K eps = that, halved for the bound's and l's rounding
+            let eps_b = 3.375e-18 / (2.0 * BECKE_DS_BOUND * n as f64);
+            // SAFETY: matches xg_becke_tiled: npts points in the order perm (a permutation of
+            // 0..npts), the grid arrays and eps of npts points, tp of 3 npts when given (null
+            // and unread otherwise); natom atoms' positions, radii, inverses and classes, nbr
+            // natom x kn atoms < natom; groups of a power of two points from 2 to the warp's
+            // width; per block (blocks of them) n W doubles of dsc, 5 n W + 3 G n of usc, n
+            // masks of msc, G n ints of isc and 3 n doubles of gsc; BECKE_THREADS threads and
+            // the shared bytes as the kernel lays them out for nw warps; natom 3 accumulators;
+            // five statistics when given (null and unwritten otherwise).
+            unsafe {
+                gpu.launch(
+                    &self.kernels.becke_tiled,
+                    Launch {
+                        grid: (blocks as u32, 1, 1),
+                        block: ((nw * ws) as u32, 1, 1),
+                        shared_bytes: shared as u32,
+                    },
+                    &[
+                        Arg::I64(self.npts as i64),
+                        Arg::I32(n as i32),
+                        Arg::I32(bk.kn as i32),
+                        Arg::F64(eps_b),
+                        Arg::I32(self.becke_screen as i32),
+                        Arg::I32(bk.group as i32),
+                        Arg::buf(perm),
+                        Arg::buf(&self.x),
+                        Arg::buf(&self.y),
+                        Arg::buf(&self.z),
+                        Arg::buf(&self.owner),
+                        Arg::buf(&self.vol),
+                        Arg::buf(eps),
+                        Arg::I32(tp.is_some() as i32),
+                        tp.map_or(Arg::Ptr(0), Arg::buf),
+                        Arg::buf(&bk.xyz),
+                        Arg::buf(&bk.rad),
+                        Arg::buf(&bk.irad),
+                        Arg::buf(&bk.light),
+                        Arg::I32(bk.adjust as i32),
+                        Arg::I32(bk.pair_rule as i32),
+                        Arg::buf(nbr),
+                        Arg::buf_mut(&mut dsc),
+                        Arg::buf_mut(&mut usc),
+                        Arg::buf_mut(&mut msc),
+                        Arg::buf_mut(&mut isc),
+                        Arg::buf_mut(&mut gsc),
+                        acc.arg(),
+                        Arg::I64((n * 3) as i64),
+                        stats.as_mut().map_or(Arg::Ptr(0), Arg::buf_mut),
+                    ],
+                )
+            }?;
+            let Some(stats) = stats else {
+                return Ok((acc, None));
+            };
+            let st = gpu.download(&stats)?;
+            let groups = st[2];
+            Ok((
+                acc,
+                Some(BeckeListStats {
+                    groups,
+                    list_mean: st[0] as f64 / groups.max(1) as f64,
+                    list_max: st[1],
+                    list_per_point: st[3] as f64 / self.npts.max(1) as f64,
+                    kept_per_point: st[4] as f64 / self.npts.max(1) as f64,
+                }),
+            ))
         }
 
         /// The grid response (the weight derivatives with the point motion `tp`, from the
@@ -1169,7 +1257,7 @@ mod device {
             reason = "the call's grid arrays and accumulators"
         )]
         fn tail(
-            &self,
+            &mut self,
             gpu: &Gpu,
             nsp: usize,
             grid_response: bool,
@@ -1183,6 +1271,7 @@ mod device {
             // grid response: weight derivatives and point motion
             let mut g = vec![[0.0; 3]; natom];
             if grid_response {
+                self.becke_tiles(gpu)?;
                 let s = gpu.mark()?;
                 let mut eps = gpu.alloc_zeros_granted::<f64>(self.workspace.as_ref(), npts)?;
                 // SAFETY: matches xg_energy_density; npts points.
@@ -1199,9 +1288,11 @@ mod device {
                         ],
                     )
                 }?;
+                let mut becke_stats = None;
                 match &self.becke {
                     Some(bk) => {
-                        let acc = self.becke_terms(gpu, bk, &eps, tp)?;
+                        let (acc, st) = self.becke_terms(gpu, bk, &eps, Some(tp))?;
+                        becke_stats = st;
                         let h = acc.to_f64(gpu)?;
                         for (a, ga) in g.iter_mut().enumerate().take(bk.natom) {
                             for k in 0..3 {
@@ -1225,12 +1316,43 @@ mod device {
                     }
                 }
                 times.grid_response += s.seconds_until(&gpu.mark()?)?;
+                self.last_becke = becke_stats;
             }
             let hf = facc.to_f64(gpu)?;
             for (mu, &a) in self.func_atom.iter().enumerate() {
                 for k in 0..3 {
                     g[a][k] += hf[3 * mu + k];
                 }
+            }
+            Ok(g)
+        }
+
+        /// The partition weights' derivatives contracted with values `f` per grid point,
+        /// sum_k f_k dw_k/dR per atom (each point moving with its owner): linus-grid's
+        /// `MolecularGrid::weight_gradient_contract` on the device for Becke's partition (the
+        /// grid response's kernel), the host's for the others. For the tests (feature
+        /// `testkit`): its buffers are not planned.
+        #[cfg(feature = "testkit")]
+        pub fn weight_gradient(&mut self, gpu: &Gpu, f: &[f64]) -> Result<Vec<[f64; 3]>, GpuError> {
+            if f.len() != self.npts {
+                return Err(GpuError::Contract(
+                    "XC gradient: one value per grid point".into(),
+                ));
+            }
+            let mut g = vec![[0.0; 3]; self.natom];
+            self.becke_tiles(gpu)?;
+            if let Some(bk) = &self.becke {
+                let eps = gpu.upload(if f.is_empty() { &[0.0] } else { f })?;
+                let (acc, st) = self.becke_terms(gpu, bk, &eps, None)?;
+                let h = acc.to_f64(gpu)?;
+                for (a, ga) in g.iter_mut().enumerate() {
+                    for k in 0..3 {
+                        ga[k] = h[3 * a + k];
+                    }
+                }
+                self.last_becke = st;
+            } else if let Some(grid) = &self.host_grid {
+                g = grid.weight_gradient_contract(f);
             }
             Ok(g)
         }

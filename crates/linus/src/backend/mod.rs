@@ -34,7 +34,7 @@ pub(crate) mod threads;
 pub(crate) use cpu::CpuBackend;
 
 use crate::derivatives::terms::{GradientTerm, HessianTerm, TermInputs};
-use crate::driver::backend::{Device, Family, Placement};
+use crate::driver::backend::{Device, ExactUncovered, Family, Placement};
 use crate::driver::ground::{GroundState, ScfSetup};
 use crate::driver::report::{EmulationUsed, PlaceRecord};
 use crate::driver::CalcContext;
@@ -86,6 +86,24 @@ pub(crate) trait Backend: Any + Send + Sync {
     /// The device state the phases of a geometry hand on to each other goes (the atoms moved, or
     /// a new SCF sets up its own); nothing on the CPU.
     fn clear_session(&self) {}
+
+    /// The most device kernels a setup compiles at once from now on (the memory plan's,
+    /// `CalcContext::kernel_compiles`); nothing on the CPU.
+    fn set_kernel_compiles(&self, _n: usize) {}
+
+    /// Runs `f` with the device's kernel compiles on this thread deferred: the kernels its setups
+    /// queue compile in [`Backend::compile_deferred_kernels`], on the caller's pool (the SCF's J/K
+    /// setup runs on its share of the threads beside the host's; its kernels then compile on all
+    /// of them). On the CPU, `f` alone.
+    fn deferring_kernel_compiles(&self, f: &mut dyn FnMut()) {
+        f()
+    }
+
+    /// Compiles and loads the kernels the deferred setups queued, on the current pool: the number
+    /// of modules compiled (none on the CPU).
+    fn compile_deferred_kernels(&self) -> Result<usize, LinusError> {
+        Ok(0)
+    }
 
     /// The derivatives of the last SCF are done with what its setups handed them (the device's
     /// density-fitting data); nothing on the CPU.
@@ -139,6 +157,12 @@ pub(crate) trait Backend: Any + Send + Sync {
         None
     }
 
+    /// The images of the device kernels the process has loaded (bytes; None on the CPU): the
+    /// driver's host copies of them grow with them (the memory plan's device kernels).
+    fn kernel_images(&self) -> Option<usize> {
+        None
+    }
+
     /// Why this backend's kernels do not cover the orbital basis `basis` and the auxiliary basis
     /// `aux` (None: they do, the default), which the plan's placement takes (decision D40).
     fn uncovered(
@@ -149,16 +173,79 @@ pub(crate) trait Backend: Any + Send + Sync {
         None
     }
 
+    /// Why this backend's device has no `jk: exact` kernels for `basis`, the SCF's and the
+    /// gradient's (each None: it has them, or no device): the plan places what they do not cover
+    /// on the CPU with the reason.
+    fn exact_uncovered(&self, _basis: &linus_ints::BasisSet) -> ExactUncovered {
+        ExactUncovered::default()
+    }
+
     /// Whether the SCF's density-fitting tensors for the auxiliary basis `aux` (the layout's
     /// sizes `rows`; B^omega too for a range-separated exchange) stay on this backend's device
-    /// by its DF-J/K storage plan, the setup's own rule; None without a device.
+    /// by its DF-J/K storage plan, the setup's own rule, within the device memory plan `memory`
+    /// (the session's, or the card's for the automatic switch); None without a device.
     fn df_on_device(
         &self,
         _cx: &CalcContext,
         _aux: &linus_ints::BasisSet,
         _rows: linus_ints::eri3c::DfRows,
+        _memory: crate::driver::memory::DeviceMemoryPlan,
     ) -> Option<bool> {
         None
+    }
+
+    /// The device memory of the SCF's device loop for this session's settings (bytes: its state,
+    /// DIIS store, end and workspaces, `linus_gpu::scf::loop_bytes`; the lowest iterate's
+    /// orbitals counted), for the plan's device estimate; None without a device.
+    fn device_loop_bytes(&self, _cx: &CalcContext) -> Result<Option<usize>, LinusError> {
+        Ok(None)
+    }
+
+    /// The device bytes of the implicit solvent's engine where the plan puts it on the device: its
+    /// surface matrices and its surface-charge integrals (those of the gradient too with
+    /// `gradient`), as the engine counts them; None without a device or a solvent.
+    fn pcm_device_bytes(
+        &self,
+        _cx: &CalcContext,
+        _gradient: bool,
+    ) -> Result<Option<usize>, LinusError> {
+        Ok(None)
+    }
+
+    /// The host bytes of the SCF's density-fitting data the device session keeps for an SCF
+    /// converged for `purpose` with its J/K on the device (the layout's rows and pair expansions,
+    /// the packed three-center records of the integrals and of the derivatives the session packs
+    /// for it, the metric, and their page-locked copies), sized from the kept pairs and the
+    /// records' layout before any work; None without a device.
+    fn df_host_bytes(
+        &self,
+        _cx: &CalcContext,
+        _aux: &linus_ints::BasisSet,
+        _purpose: crate::driver::Purpose,
+    ) -> Option<usize> {
+        None
+    }
+
+    /// The device bytes the SCF's `jk: exact` engine takes for the geometry's shell pairs
+    /// `pairs`, from its host-side packing (no device memory taken; the packing is kept for the
+    /// SCF's setup of the same pairs); None without a device, or where its kernels do not cover
+    /// the basis.
+    fn exact_engine_bytes(
+        &self,
+        _cx: &CalcContext,
+        _pairs: &Arc<PairSet>,
+    ) -> Result<Option<usize>, LinusError> {
+        Ok(None)
+    }
+
+    /// Drops the host packing [`Backend::exact_engine_bytes`] kept for the SCF's setup: the plan
+    /// put the SCF's `jk: exact` on the CPU after all (the SCF's need counts the packing only
+    /// while the device takes the J/K).
+    fn release_exact_packing(&self) {}
+
+    /// The device memory the engines hold now (bytes; zero without a device).
+    fn device_in_use(&self) -> usize {
+        0
     }
 
     /// The SCF's J/K builder set up with `setup` (family `jk`; `pairs` the geometry's shell
@@ -294,6 +381,19 @@ pub(crate) trait Backend: Any + Send + Sync {
         Ok(Setup::Declined("the host computes V".into()))
     }
 
+    /// The gradient's nuclear-attraction term of the nuclei `charges` (one per atom) over the
+    /// derivative pairs `pairs` on the device, its host part (the pairs' packed data) done now;
+    /// declined with the reason where the device's kernels do not cover the basis; any other
+    /// device error is the calculation's. The CPU's provider has none.
+    fn nuclear_attraction_gradient(
+        &self,
+        _cx: &CalcContext,
+        _pairs: &PairSet,
+        _charges: &[(f64, [f64; 3])],
+    ) -> Result<Setup<Box<dyn NuclearAttractionGradient>>, LinusError> {
+        Ok(Setup::Declined("the host computes V's gradient".into()))
+    }
+
     /// The semilocal CPKS kernel of the integrator `xc` (family `response_xc`) for the occupied
     /// orbitals `occ` (one matrix per spin channel), serving the response `kernel`.
     fn response_kernel<'a>(
@@ -315,6 +415,15 @@ pub(crate) trait Backend: Any + Send + Sync {
         prefix: &str,
         timers: &mut Timers,
     ) -> Result<Setup<Option<Box<dyn Vv10PairSweep>>>, LinusError>;
+}
+
+/// A gradient's nuclear-attraction term on a device: packed on the host, computed when it runs
+/// ([`CalcContext::nuclear_attraction_gradient`]).
+pub(crate) trait NuclearAttractionGradient: Send {
+    /// sum_ab D_ab dV_ab/dX per atom for the total density `d` (row-major nbf^2); declined with
+    /// the reason where the device ran out of memory (the host's term then); any other device
+    /// error is the calculation's.
+    fn compute(self: Box<Self>, d: &[f64]) -> Result<Setup<Vec<[f64; 3]>>, LinusError>;
 }
 
 /// The device of the backend settings `b` (backend `gpu` or `auto`) and its provider, or why it
@@ -352,7 +461,9 @@ impl CalcContext {
     /// The engine of the family `k` from the provider the plan puts it on: the device's, else
     /// the CPU's; `setup` asks a provider for it. A declined device setup is recorded with its
     /// reason and the CPU's provider answers; one that sets up is recorded as on the device
-    /// (`resolved.record.backend`; [`CalcContext::ran`] then tells where it ran).
+    /// (`resolved.record.backend`; [`CalcContext::ran`] then tells where it ran). A declined
+    /// `jk: exact` J/K or gradient whose CPU engine would break the memory plan is refused
+    /// instead ([`CalcContext::device_declined`]).
     pub(crate) fn resolve<T>(
         &self,
         k: Family,
@@ -366,7 +477,7 @@ impl CalcContext {
                     self.note_setup(k, None);
                     return Ok(x);
                 }
-                Setup::Declined(why) => self.note_setup(k, Some(why)),
+                Setup::Declined(why) => self.device_declined(k, why)?,
             }
         }
         match setup(&CpuBackend)? {
@@ -414,10 +525,38 @@ impl CalcContext {
         if self.placement(Family::Jk) != Some(Placement::Device) {
             return None;
         }
-        let kept = (0..pairs.len())
-            .filter(|&k| pairs.pair(k).nprim > 0)
-            .count();
-        Some(self.plan.nuclear_attraction_on_device(kept, ncharges))
+        Some(
+            self.plan
+                .nuclear_attraction_on_device(kept_pairs(pairs), ncharges),
+        )
+    }
+
+    /// Whether a gradient's nuclear-attraction term of `ncharges` nuclei over `pairs` goes to the
+    /// device, and why: V's rule (`Plan::nuclear_attraction_on_device`, the same work), with a
+    /// device open (its pass runs before the gradient's device lane); None without one.
+    pub(crate) fn nuclear_attraction_gradient_place(
+        &self,
+        pairs: &PairSet,
+        ncharges: usize,
+    ) -> Option<(bool, String)> {
+        self.backend.provider()?;
+        Some(
+            self.plan
+                .nuclear_attraction_on_device(kept_pairs(pairs), ncharges),
+        )
+    }
+
+    /// The device's gradient of the nuclear attraction of `charges` over `pairs`, its host part
+    /// packed; declined with the reason where the device's kernels do not cover the basis.
+    pub(crate) fn nuclear_attraction_gradient(
+        &self,
+        pairs: &PairSet,
+        charges: &[(f64, [f64; 3])],
+    ) -> Result<Setup<Box<dyn NuclearAttractionGradient>>, LinusError> {
+        match self.backend.provider() {
+            Some(device) => device.nuclear_attraction_gradient(self, pairs, charges),
+            None => Ok(Setup::Declined("no device".into())),
+        }
     }
 
     /// The device's nuclear attraction of `charges` over `pairs`, its host part packed;
@@ -441,6 +580,13 @@ impl CalcContext {
         }
         self.backend.provider()?.gram(self, purpose)
     }
+}
+
+/// The shell pairs of `pairs` with primitives kept (V's work measure, with the charges).
+fn kept_pairs(pairs: &PairSet) -> usize {
+    (0..pairs.len())
+        .filter(|&k| pairs.pair(k).nprim > 0)
+        .count()
 }
 
 /// The size of a response's CPHF/CPKS solve ([`Backend::response_solver`]): `len` unknowns (sum

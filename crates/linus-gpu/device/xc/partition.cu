@@ -117,7 +117,6 @@ extern "C" __global__ void grid_partition_tiled(long long np, int n, int scheme,
     const int lane = threadIdx.x % W;
     const int w = threadIdx.x / W;
     const int nw = blockDim.x / W;
-    const unsigned long long below = (1ull << lane) - 1ull;
     unsigned long long *mask = tile_smem;
     double *wd = (double *)(mask + n);
     int *wi = (int *)(wd + nw * W);
@@ -136,37 +135,11 @@ extern "C" __global__ void grid_partition_tiled(long long np, int n, int scheme,
         const long long k = perm[t0 + (lane < npt ? lane : npt - 1)];
         const double px = x[k], py = y[k], pz = z[k];
         // distances and the warps' nearest atoms
-        {
-            double best = 1e300;
-            int bi = n;
-            for (int c = w; c < n; c += nw) {
-                const double dx = px - axyz[3 * c];
-                const double dy = py - axyz[3 * c + 1];
-                const double dz = pz - axyz[3 * c + 2];
-                const double dc = sqrt(dx * dx + dy * dy + dz * dz);
-                dt[(long long)c * W + lane] = dc;
-                if (dc < best) {
-                    best = dc;
-                    bi = c;
-                }
-            }
-            wd[w * W + lane] = best;
-            wi[w * W + lane] = bi;
-        }
+        tile_distances(n, w, nw, lane, px, py, pz, axyz, dt, wd, wi);
         for (int c = threadIdx.x; c < n; c += blockDim.x) mask[c] = 0ull;
         __syncthreads();
         if (w == 0) {
-            double best = wd[lane];
-            int bi = wi[lane];
-            for (int v = 1; v < nw; ++v) {
-                const double b2 = wd[v * W + lane];
-                const int i2 = wi[v * W + lane];
-                if (b2 < best || (b2 == best && i2 < bi)) {
-                    best = b2;
-                    bi = i2;
-                }
-            }
-            pm[lane] = bi;
+            pm[lane] = tile_nearest(nw, lane, wd, wi);
             pow_[lane] = (int)owner[k];
         }
         __syncthreads();
@@ -212,14 +185,7 @@ extern "C" __global__ void grid_partition_tiled(long long np, int n, int scheme,
         __syncthreads();
         // the union in index order
         if (w == 0) {
-            int cnt = 0;
-            for (int base = 0; base < n; base += W) {
-                const int c = base + lane;
-                const bool in = c < n && mask[c] != 0ull;
-                const unsigned long long bal = linus_ballot(in);
-                if (in) ul[cnt + __popcll(bal & below)] = (unsigned short)c;
-                cnt += __popcll(bal);
-            }
+            const int cnt = tile_list(n, lane, mask, 0, ~0ull, ul);
             if (lane == 0) *ucnt = cnt;
         }
         __syncthreads();

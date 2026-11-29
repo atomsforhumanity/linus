@@ -3,9 +3,13 @@
 Exchange-correlation layer for linus. `Functional` is what the SCF, gradient and
 Hessian code uses; `XcKernel` is the backend trait. The first backend is
 **libxc 7.0.0** (MPL-2.0), built static from the unmodified upstream tarball and
-called through a hand-written FFI (`src/ffi.rs`). It is pinned to exactly 7.0.0
-because cuEST uses the same version. Native Rust or GPU kernels can implement
-`XcKernel` later and replace libxc one component at a time.
+called through a hand-written FFI (`src/ffi.rs`). It is pinned to exactly 7.0.0,
+the version the reference values below were made with (a pinned version keeps them
+bitwise comparable; 7.1.2 is slower for r2SCAN and polarized B3LYP, see below).
+Another implementation of `XcKernel` could replace libxc one component at a time.
+With the feature `device-sources` (linus-gpu's `gpu` feature turns it on) the build
+also extracts the same tarball's sources of the functionals a GPU evaluates on the
+device, which linus-gpu compiles at run time; nothing changes on the CPU.
 
 ## API
 

@@ -279,9 +279,12 @@ with qccompute.Runner(threads=16, gpus=["0"]) as runner:
   a memory grant comes before linus's own default, the cgroup limit or the RAM), and the GPUs
   (`backend: gpu` or `auto` runs on the first GPU granted, opened by its CUDA ordinal in the process,
   `ctx.device_ordinals()`; with none granted, on the CPU). A keyword the grant caps warns
-  (`resource_capped`), and `resolved.settings` records what ran. The memory and device can change a resolved choice, at
-  round-off (the one-sided DF coefficients where the tensor does not fit; the GPU's arithmetic):
-  pin `jk.df_storage` and `backend` in inputs whose results must be bitwise across machines.
+  (`resource_capped`), and `resolved.settings` records what ran. The memory and device can change a resolved choice:
+  at round-off, the one-sided DF coefficients where the tensor does not fit (`jk.df_long_range`)
+  and the GPU's arithmetic; and on a GPU with `jk` unset, a hybrid or Hartree-Fock whose DF
+  tensors fit neither the device nor host memory runs exact J/K instead (`resolved.settings.jk.kind`
+  "exact", the reason in `resolved.reasons`), a different method's result. In inputs whose results
+  must be bitwise across machines, set `jk` (its kind, and `jk.df_long_range` for DF) and `backend`.
 - **Programs with subprograms** (qcopt's optimizations, transition states and IRCs) run linus
   through qccompute, as sessions, so every step after the first starts from the last one's
   orbitals (`record["warm_start"]`) without anything linus-specific.
@@ -307,7 +310,7 @@ while it runs, as small JSON objects with an `event` name (the runner adds `path
 | `stage_start` | `stage` | a stage starts: `scf`, `gradient`, `hessian` (its response and assembly), `polarizability` (an IR run's electric-field response) |
 | `stage_end` | `stage`, `seconds`, `success` | the stage ends (`success` false when it failed: an SCF that did not converge, an error) |
 | `scf_iteration` | `iteration`, `energy` (Eh), `delta_energy` (Eh), `gradient` (max \|F_ai\|) | after each SCF iteration's Fock build, on the CPU and on the device; the numbers are those of the record's `scf.history` |
-| `scf_escalation` | `iteration`, `trigger` (`stagnation`, `blowup`, `two_thirds`), `from_iteration` | the SCF restarts within its budget from its lowest-energy orbitals with quasi-Newton steps (the record's `scf.escalation`) |
+| `scf_escalation` | `iteration`, `trigger` (`stagnation`, `blowup`, `two_thirds`), `from_iteration` | the SCF restarts within its budget from its lowest-energy orbitals with quasi-Newton steps, and trust-region Newton steps if those stall (the record's `scf.escalation`) |
 | `response_iteration` | `solve` (`hessian`, `polarizability`), `iteration`, `residual`, `unconverged`, `total` | after each iteration of a CPHF/CPKS solve: the largest residual left and the right-hand sides not yet converged of `total` |
 
 ```python

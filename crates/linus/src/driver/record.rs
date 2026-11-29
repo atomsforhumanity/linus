@@ -36,11 +36,20 @@ pub(crate) enum Decision {
     /// Where the last SCF setup's nuclear attraction V ran (`gpu`, `cpu`), and why. Decided
     /// beside a device J/K's setup only.
     NuclearAttraction { place: &'static str, reason: String },
+    /// Where a gradient's nuclear-attraction term ran (`gpu` or `cpu`) and why.
+    NuclearAttractionGradient { place: &'static str, reason: String },
     /// The kernels of the last device two-electron gradient (`hermite_j`, `stored_planes`,
     /// `fused`: `linus_gpu::grad::df::GpuDfGrad::kernels`), and why. Decided by the GPU backend
     /// only.
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     GradientJkKernels {
+        kernels: &'static str,
+        reason: String,
+    },
+    /// The kernels of the last SCF's device `jk: exact` exchange (its block form's geometry:
+    /// `block_rich`, `block_lean`), and why. Decided by the GPU backend only.
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    ExactKKernels {
         kernels: &'static str,
         reason: String,
     },
@@ -67,7 +76,12 @@ impl Decision {
             (Decision::Probes { .. }, Decision::Probes { .. }) => true,
             (Decision::ScfDfJ(_), Decision::ScfDfJ(_)) => true,
             (Decision::NuclearAttraction { .. }, Decision::NuclearAttraction { .. }) => true,
+            (
+                Decision::NuclearAttractionGradient { .. },
+                Decision::NuclearAttractionGradient { .. },
+            ) => true,
             (Decision::GradientJkKernels { .. }, Decision::GradientJkKernels { .. }) => true,
+            (Decision::ExactKKernels { .. }, Decision::ExactKKernels { .. }) => true,
             _ => false,
         }
     }
@@ -115,10 +129,26 @@ impl Recorder {
         })
     }
 
+    /// Where the last gradient's nuclear-attraction term ran, and why (None: no device decided).
+    pub(crate) fn nuclear_attraction_gradient(&self) -> Option<(&'static str, String)> {
+        self.lock().decisions.iter().find_map(|d| match d {
+            Decision::NuclearAttractionGradient { place, reason } => Some((*place, reason.clone())),
+            _ => None,
+        })
+    }
+
     /// The kernels of the last device two-electron gradient, and why (None: none ran).
     pub(crate) fn gradient_jk_kernels(&self) -> Option<(&'static str, String)> {
         self.lock().decisions.iter().find_map(|d| match d {
             Decision::GradientJkKernels { kernels, reason } => Some((*kernels, reason.clone())),
+            _ => None,
+        })
+    }
+
+    /// The kernels of the last SCF's device `jk: exact` exchange, and why (None: none ran).
+    pub(crate) fn exact_k_kernels(&self) -> Option<(&'static str, String)> {
+        self.lock().decisions.iter().find_map(|d| match d {
+            Decision::ExactKKernels { kernels, reason } => Some((*kernels, reason.clone())),
             _ => None,
         })
     }

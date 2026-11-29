@@ -10,10 +10,17 @@
 //! the energy was right. The cases are the robustness sweep's (bench/robust: PBE/def2-SVP, RI-JK,
 //! ORCA's DefGrid3 with grid response, the extreme preset), with finite differences of fresh SCFs
 //! (no warm start) as the reference.
+//!
+//! The stability analysis of a UHF/UKS state the escalation converged is such a consumer too
+//! (docs/internal/scfstab.md): it analysed the aufbau eigenvectors of the converged Fock matrices,
+//! so at a non-aufbau state it searched another determinant's orbital Hessian, no step along that
+//! negative mode lowered the converged energy, and the saddle was returned as converged.
 
 use linus::driver::options::{Auto, Reference, Stability};
 use linus::driver::ConvergencePreset;
-use linus::{CalcOptions, CalcType, GridChoice, JkMethod, Report, ScfResult, Session, Structure};
+use linus::{
+    CalcOptions, CalcType, GridChoice, JkMethod, LinusError, Report, ScfResult, Session, Structure,
+};
 
 const A: f64 = 1.0 / linus_core::units::BOHR_ANGSTROM;
 
@@ -124,8 +131,12 @@ fn c2_singlet_after_the_escalation() {
 /// guess): DIIS blows up, the escalation restarts from iteration 12 and converges to the
 /// non-aufbau state (the hole 1.1e-2 Eh below the occupied pair), in both channels for UKS. The
 /// analytic gradients agree with the finite differences (main before the fix: off by 1.4e-2).
+/// For UKS the stability analysis at that state finds the state's own negative mode (-3.2e-2) and
+/// descends from it to a broken-symmetry aufbau minimum 6.3e-3 Eh lower (docs/internal/scfstab.md;
+/// before, it analysed the aufbau determinant, -0.27, took no step and returned the saddle).
 #[test]
 fn lif_after_the_blowup_restricted_and_unrestricted() {
+    let mut e_restricted = f64::NAN;
     for unrestricted in [false, true] {
         let o = opts("pbe", unrestricted);
         let rep = run(diatomic([3, 9], 4.0, 0, 1), o.clone(), CalcType::Gradient);
@@ -147,12 +158,19 @@ fn lif_after_the_blowup_restricted_and_unrestricted() {
             .iter()
             .map(|v| v.spin)
             .collect();
-        let want: &[&str] = if unrestricted {
-            &["alpha", "beta"]
-        } else {
-            &["restricted"]
-        };
-        assert_eq!(spins, want);
+        if !unrestricted {
+            assert_eq!(spins, ["restricted"]);
+            e_restricted = rep.energy;
+            continue;
+        }
+        assert!(spins.is_empty(), "{spins:?}");
+        let first = &r.stability[0];
+        assert!(first.eigenvalue < -1e-2 && first.step > 0.0, "{first:?}");
+        assert!(
+            rep.energy < e_restricted - 6e-3,
+            "UKS {} RKS {e_restricted}",
+            rep.energy
+        );
     }
 }
 
@@ -205,4 +223,245 @@ fn two_cycle_and_stability_steps_hand_off_their_occupied_space() {
         let fd = fd_dz(z, r, 0, mult, &o, h);
         assert!((g - fd).abs() < 1e-6, "{z:?}: analytic {g} FD {fd}");
     }
+}
+
+/// IrCl6 2- (doublet), PBE/def2-SVP with exact J/K and the defaults (the GPU sweep's case;
+/// docs/internal/scfstab.md): DIIS stagnates, and the escalation converges to a non-aufbau state, a
+/// beta orbital empty 1.0e-3 Eh below an occupied one. The stability analysis there now finds that
+/// state's own negative mode (-2.8e-3), steps along it and reaches the aufbau minimum 4.7e-4 Eh
+/// lower, the state the GPU's device loop converges to directly (-2863.8335641 Eh). Before the fix
+/// it analysed the aufbau determinant of the converged Fock matrices (-1.9e-2, in C2h), no step
+/// lowered the energy, and the saddle at -2863.8330898 was returned as converged.
+#[test]
+fn ircl6_stability_after_the_escalation_leaves_the_saddle() {
+    // bohr, octahedral (bench/robust/molecules: tm_built.Ir_cl6_2m)
+    let x = vec![
+        [
+            -8.85351429851578e-08,
+            -2.8385674403019344e-07,
+            -1.1495770941734812e-09,
+        ],
+        [
+            4.448767134797907,
+            2.1313538782982424e-07,
+            8.630757162246022e-10,
+        ],
+        [
+            -4.448767312154695,
+            2.131353500353017e-07,
+            8.630757162246022e-10,
+        ],
+        [
+            6.647716360240915e-08,
+            4.4487669392270135,
+            -1.64121920350118e-07,
+        ],
+        [
+            6.647712580788662e-08,
+            -4.448767507858758,
+            1.65848204063396e-07,
+        ],
+        [
+            6.646881101293263e-08,
+            4.812382221415136e-08,
+            4.448767222296479,
+        ],
+        [
+            6.646881101293263e-08,
+            3.780939466276654e-07,
+            -4.448767224599356,
+        ],
+    ];
+    let mol = Structure::new(vec![77, 17, 17, 17, 17, 17, 17], x, -2, 2).unwrap();
+    let o = CalcOptions {
+        method: Some("pbe".into()),
+        basis: Some("def2-svp".into()),
+        jk: JkMethod::Exact.into(),
+        threads: Some(4),
+        ..Default::default()
+    };
+    let rep = run(mol, o, CalcType::Gradient);
+    let r = &rep.wavefunction;
+    assert!(r.converged);
+    assert!(r.escalation.and_then(|e| e.ran().copied()).is_some());
+    // the analysis at the escalation's state: its own negative mode, a step that lowers the energy
+    let first = &r.stability[0];
+    assert!(
+        first.eigenvalue < -1e-3 && first.eigenvalue > -5e-3,
+        "{first:?}"
+    );
+    assert!(first.step > 0.0 && first.de < -1e-4, "{first:?}");
+    // the minimum: aufbau, no negative mode, nothing to warn about
+    assert!((rep.energy - -2863.8335641).abs() < 1e-6, "{}", rep.energy);
+    assert!(rep.resolved.record.scf.non_aufbau.is_empty());
+    let last = r.stability.last().unwrap();
+    assert!(last.eigenvalue > 0.0 && !last.no_descent, "{last:?}");
+    assert!(
+        rep.warnings
+            .iter()
+            .all(|w| w.code != "stability_unresolved"),
+        "{:?}",
+        rep.warnings
+    );
+}
+
+/// Ni(H2O)6 2+ (triplet), HF/def2-SVP with exact J/K and the defaults: DIIS stagnates, and the
+/// escalation converges at iteration 118 to an aufbau state with a -2.2e-2 mode in B1g that the
+/// two-product probe, started from the irrep's lowest pair, does not reach (it reads +0.38). A point
+/// the escalation converged now gets the full analysis, which finds the mode, steps along it and
+/// ends 2.3e-2 Eh lower, where 0.1.3 ended (docs/internal/scfstab.md). The old analysis found it by
+/// chance: its first direction was the small mismatch between the aufbau eigenvectors and the
+/// state's own orbitals.
+#[test]
+fn ni_aq6_full_analysis_after_the_escalation_finds_the_lower_state() {
+    // bohr (bench/robust/molecules: tm_built.Ni_aq6_2p)
+    let x = vec![
+        [
+            1.8897261259077823e-14,
+            1.1084097884658053e-07,
+            -1.7796212331817654e-08,
+        ],
+        [
+            4.021057802809695,
+            -3.220773619952188e-09,
+            3.777040961278906e-08,
+        ],
+        [
+            5.108475513231794,
+            -1.7277805653423496e-07,
+            -1.4607046104450845,
+        ],
+        [
+            5.108475463837831,
+            -3.8494875807404456e-07,
+            1.460704724540115,
+        ],
+        [
+            -4.0210578028096755,
+            -5.5716836274355126e-08,
+            3.778669905199439e-08,
+        ],
+        [
+            -5.108475463847053,
+            -3.294869025458581e-07,
+            1.4607047245494882,
+        ],
+        [
+            -5.10847551322263,
+            -4.803949696523498e-07,
+            -1.4607046104356736,
+        ],
+        [
+            3.437837011404585e-08,
+            3.9848539886036463,
+            -2.723711209177548e-07,
+        ],
+        [
+            1.4660438498349202,
+            5.065245587156779,
+            -1.847068393204603e-07,
+        ],
+        [
+            -1.4660437699311581,
+            5.065245602549543,
+            -2.0188839933256518e-07,
+        ],
+        [
+            -3.437837011404585e-08,
+            -3.984853801791633,
+            -9.609540809159958e-08,
+        ],
+        [
+            1.466043764908871,
+            -5.065245423792469,
+            3.0219988089737136e-07,
+        ],
+        [
+            -1.4660438448126518,
+            -5.065245408399647,
+            3.1901781980832903e-07,
+        ],
+        [
+            6.9163976208224836e-12,
+            -6.878931910650235e-08,
+            4.013330443668838,
+        ],
+        [
+            1.4580437272772275,
+            -1.4015879467627415e-07,
+            5.10329925760003,
+        ],
+        [
+            -1.4580437272515652,
+            1.0627441786880186e-08,
+            5.103299257617397,
+        ],
+        [
+            -6.9163976208224836e-12,
+            1.661143530909689e-07,
+            -4.0133305019760925,
+        ],
+        [
+            1.4580437310872933,
+            3.303802327773585e-07,
+            -5.103299304526597,
+        ],
+        [
+            -1.4580437311129368,
+            4.732051664556309e-07,
+            -5.103299304509288,
+        ],
+    ];
+    let mol = Structure::new(
+        vec![28, 8, 1, 1, 8, 1, 1, 8, 1, 1, 8, 1, 1, 8, 1, 1, 8, 1, 1],
+        x,
+        2,
+        3,
+    )
+    .unwrap();
+    let o = CalcOptions {
+        method: Some("hf".into()),
+        basis: Some("def2-svp".into()),
+        jk: JkMethod::Exact.into(),
+        threads: Some(4),
+        ..Default::default()
+    };
+    let rep = run(mol.clone(), o.clone(), CalcType::Gradient);
+    let r = &rep.wavefunction;
+    assert!(r.converged);
+    assert!(r.escalation.and_then(|e| e.ran().copied()).is_some());
+    // the full analysis at the escalation's point: the mode, and a step along it
+    let first = &r.stability[0];
+    assert!(
+        !first.probe && first.eigenvalue < -1e-2 && first.step > 0.0,
+        "{first:?}"
+    );
+    assert!((rep.energy - -1962.12090001).abs() < 1e-7, "{}", rep.energy);
+    let last = r.stability.last().unwrap();
+    assert!(last.eigenvalue > 0.0, "{last:?}");
+
+    // a budget that ends 3 iterations after the step: the descent fails honestly (not the saddle
+    // returned as converged), and the failure says what happened and that more iterations finish it
+    let mut short = o;
+    short.scf.max_iter = Some(first.iter + 3);
+    let mut s = Session::new(mol, short).unwrap();
+    match s.run(CalcType::Gradient) {
+        Err(LinusError::NotConverged(f)) => {
+            assert_eq!(f.iterations, first.iter + 3);
+            let note = format!(
+                "the stability analysis at iteration {}, where the escalation had converged",
+                first.iter
+            );
+            assert!(f.notes.contains(&note), "{f}");
+            assert!(
+                f.notes.contains("a larger scf.max_iter lets it finish"),
+                "{f}"
+            );
+        }
+        r => panic!("{:?}", r.map(|r| r.energy)),
+    }
+    let u = s.last_unconverged().expect("the unconverged SCF");
+    assert_eq!(u.outcome, linus_scf::ScfOutcome::MaxIter);
+    assert_eq!(u.stability[0].iter, first.iter);
+    assert!(u.stability[0].step > 0.0, "{:?}", u.stability[0]);
 }

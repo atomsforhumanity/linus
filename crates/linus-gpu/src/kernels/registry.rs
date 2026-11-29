@@ -11,14 +11,20 @@
 //! derivative engines' common kernels (`df_deriv::DerivKernels`). The
 //! generated families keep their own tables: the three-center integrals
 //! ([`super::eri3c_gen`], assembled by [`crate::eri3c::module_source`]), the PCM's surface
-//! charges ([`super::pcm_gen`]), and the run-time generators ([`super::colloc`],
-//! [`super::vgemm`]).
+//! charges ([`super::pcm_gen`]), the J-engines' ([`super::jengine_gen`], one module per kernel:
+//! `jengine::compile_kernels`), the integral-direct exchange's and its gradient's
+//! ([`super::directk_gen`], [`super::directk_grad_gen`]: one module per class pair), and the
+//! run-time generators ([`super::colloc`], [`super::vgemm`]).
 
 use std::borrow::Cow;
 
 /// The device functions shared by modules (`device/common.cuh`: the packed lower-triangle
 /// index, Becke's switching function), pasted in front of the sources that use them.
 pub(crate) const COMMON_H: &str = include_str!("../../device/common.cuh");
+
+/// The tiled grid kernels' shared steps (`device/xc/tile.cuh`: the partition's and the XC
+/// gradient's weight derivatives'), after `COMMON_H`.
+pub(crate) const TILE_H: &str = include_str!("../../device/xc/tile.cuh");
 
 /// A hand-written CUDA module: what an engine compiles with [`crate::Gpu::kernel`].
 pub struct KernelModule {
@@ -75,6 +81,7 @@ pub fn modules() -> Vec<&'static KernelModule> {
         &crate::xc::vv10::RESP_MODULE,
         &crate::pcm::MODULE,
         &crate::jengine::MODULE,
+        &crate::direct::MODULE,
         &crate::gridk::MODULE,
         &crate::pcm::solver::MODULE,
         &crate::scf::kernels::MODULE,

@@ -187,6 +187,13 @@ mod device {
             8 * (self.tab.len() + self.part.len() + self.ctab.len())
         }
 
+        /// [`Ops::bytes`] of the workspace [`Ops::new`] allocates for `max_tasks` and `max_terms`.
+        pub fn bytes_for(max_tasks: usize, max_terms: usize) -> usize {
+            8 * (TASK_WORDS * max_tasks.max(1)
+                + 2 * RED_BLOCKS as usize * max_tasks.max(1)
+                + 2 * max_terms.max(1))
+        }
+
         /// Queues the reductions `tasks`; the result of task t lands in `out[t]`.
         pub fn reduce(
             &mut self,

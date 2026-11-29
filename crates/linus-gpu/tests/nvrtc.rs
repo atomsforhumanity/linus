@@ -6,9 +6,11 @@
 //! order, or all with `LINUS_NVRTC_ERI3C=all`), the collocation kernels of every (l, pure) at
 //! every derivative order, the variable-size batched GEMM's tile, the device functionals of
 //! `DEVICE_FUNCTIONALS` (libxc's code, closed and open shell), the generated J-engine families
-//! (one module per family and bra degree, as the Hermite DF-J engine compiles them) and the
-//! tensor-core panel kernel in each copy mode, also for sm_90a (its register hand-over, the
-//! H100/H200's build). Every module's declared entry points must be kernels of its image.
+//! (one module per kernel, as the J-engines compile them), the integral-direct exchange's
+//! class-pair kernels, the exchange gradient's class-pair kernels (for 1/r and the attenuated
+//! operator) and the tensor-core panel kernel in each copy mode, also for sm_90a (its register
+//! hand-over, the H100/H200's build). Every module's declared entry points must be kernels of its
+//! image.
 //!
 //! The sources are assembled as the engines assemble them, and the device layer's prelude as
 //! `Gpu::kernel_source` does (warp size 32), so `kernel_manifest` lists exactly what NVRTC is
@@ -158,18 +160,67 @@ fn modules(eri3c_all: bool) -> Vec<Module> {
     out
 }
 
-/// The generated J-engine families' modules: per family and bra degree every ket degree, as
-/// `jengine::HermiteDf` compiles them.
+/// The generated J-engine families' modules: one per kernel (family, bra and ket degree), as
+/// `jengine::compile_kernels` compiles them for the Hermite DF-J and the integral-direct J-engine.
 fn jengine_modules() -> Vec<Module> {
-    use linus_gpu::kernels::jengine_gen::{JENGB, JENGBK, JENGK};
+    use linus_gpu::kernels::jengine_gen::{JENG, JENGB, JENGBK, JENGK};
     let mut out = Vec::new();
-    for v in [&JENGB, &JENGK, &JENGBK] {
+    for v in [&JENG, &JENGB, &JENGK, &JENGBK] {
         for b in 0..=v.bmax {
-            let src: String = (0..=v.kmax).map(|k| v.source(b, k)).collect();
-            let entries = (0..=v.kmax)
-                .map(|k| format!("{}_{b}_{k}", v.name))
-                .collect();
-            out.push(module(format!("{}_{b}", v.name), src, entries));
+            for k in 0..=v.kmax {
+                let name = format!("{}_{b}_{k}", v.name);
+                out.push(module(name.clone(), v.source(b, k), vec![name]));
+            }
+        }
+    }
+    out
+}
+
+/// The integral-direct exchange's generated kernels, one module per class pair, form (the rich
+/// and, where it differs, the lean device class's), operator (1/r, attenuated) and profile (none,
+/// the statistics, the additions), as `direct::exchange` compiles them.
+fn directk_modules() -> Vec<Module> {
+    use linus_gpu::cpu::Operator;
+    use linus_gpu::direct::{BlockForm, Profile};
+    // the attenuated variant (any other attenuated operator compiles the same source)
+    let atten = Operator::LongRange { omega: 0.4 };
+    let mut out = Vec::new();
+    for (profile, op) in [
+        (Profile::Off, Operator::Coulomb),
+        (Profile::Off, atten),
+        (Profile::Stats, Operator::Coulomb),
+        (Profile::Additions, Operator::Coulomb),
+    ] {
+        for k in linus_gpu::kernels::directk_gen::KERNELS {
+            for (tag, form) in [("", BlockForm::Rich), ("_lean", BlockForm::Lean)] {
+                let f = form.of(k);
+                if form == BlockForm::Lean && f.source == k.rich.source {
+                    continue;
+                }
+                out.push(module(
+                    format!("{}{tag}", k.name),
+                    linus_gpu::direct::exchange::kernel_source(f, profile, op),
+                    vec![k.name.into()],
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// The integral-direct exchange gradient's generated kernels, one module per ordered class pair
+/// and operator (1/r, attenuated), as `direct::exchange_grad` compiles them.
+fn directk_grad_modules() -> Vec<Module> {
+    use linus_gpu::cpu::Operator;
+    let mut out = Vec::new();
+    // 1/r and the attenuated variant (any other operator compiles the same source)
+    for op in [Operator::Coulomb, Operator::LongRange { omega: 0.4 }] {
+        for k in linus_gpu::kernels::directk_grad_gen::KERNELS {
+            out.push(module(
+                k.name,
+                linus_gpu::direct::exchange_grad::kernel_source(k, op),
+                vec![k.name.into()],
+            ));
         }
     }
     out
@@ -249,6 +300,8 @@ fn every_module_compiles_for_sm90_and_sm120() {
     let all = std::env::var("LINUS_NVRTC_ERI3C").as_deref() == Ok("all");
     let mut mods = modules(all);
     mods.extend(jengine_modules());
+    mods.extend(directk_modules());
+    mods.extend(directk_grad_modules());
     mods.extend(panel_mma_modules());
     let archs = [90u32, 120];
     let supported = nvrtc::supported_archs().unwrap();

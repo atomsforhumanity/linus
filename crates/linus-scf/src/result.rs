@@ -101,10 +101,11 @@ impl PlateauRefusal {
 }
 
 /// The escalation of an SCF ([`super::ScfAlgorithm::escalate`]): a restart from the lowest-energy
-/// iteration's orbitals with quasi-Newton steps, within `max_iter`. Recorded when it ran, and when
-/// the SCF used its whole budget without it (why not); absent for an SCF that converged before it
-/// was due. In the record: `{"ran": true, "trigger", "at", "from_iter", "from_energy",
-/// "iterations", "converged"}` or `{"ran": false, "reason"}`.
+/// iteration's orbitals with quasi-Newton steps, and trust-region Newton steps once those stall
+/// ([`NewtonStage`]), within `max_iter`. Recorded when it ran, and when the SCF used its whole
+/// budget without it (why not); absent for an SCF that converged before it was due. In the
+/// record: `{"ran": true, "trigger", "at", "from_iter", "from_energy", "iterations",
+/// "converged"}` (and `"newton"` when its second stage ran) or `{"ran": false, "reason"}`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Escalation {
     /// It ran.
@@ -129,7 +130,7 @@ impl Escalation {
         match self {
             Escalation::Ran(r) => format!(
                 "the escalation ({}) restarted after iteration {} from the lowest-energy orbitals \
-                 (iteration {}) with {} quasi-Newton iterations, scf.escalate",
+                 (iteration {}) with {} quasi-Newton iterations{}, scf.escalate",
                 match r.trigger {
                     "stagnation" => "DIIS stagnated",
                     "blowup" => "DIIS blew up",
@@ -137,7 +138,16 @@ impl Escalation {
                 },
                 r.at,
                 r.from_iter,
-                r.iterations
+                r.newton.map_or(r.iterations, |n| n.at - r.at),
+                match r.newton {
+                    Some(n) => format!(
+                        ", then {} trust-region Newton iterations after iteration {} \
+                         (scf.newton_window)",
+                        r.at + r.iterations - n.at,
+                        n.at
+                    ),
+                    None => String::new(),
+                }
             ),
             Escalation::NotRun { reason: "off" } => "scf.escalate is off".into(),
             Escalation::NotRun { .. } => format!(
@@ -153,7 +163,7 @@ impl Serialize for Escalation {
         use serde::ser::SerializeMap;
         match self {
             Escalation::Ran(r) => {
-                let mut m = s.serialize_map(Some(7))?;
+                let mut m = s.serialize_map(Some(7 + usize::from(r.newton.is_some())))?;
                 m.serialize_entry("ran", &true)?;
                 m.serialize_entry("trigger", r.trigger)?;
                 m.serialize_entry("at", &r.at)?;
@@ -161,6 +171,9 @@ impl Serialize for Escalation {
                 m.serialize_entry("from_energy", &r.from_energy)?;
                 m.serialize_entry("iterations", &r.iterations)?;
                 m.serialize_entry("converged", &r.converged)?;
+                if let Some(n) = &r.newton {
+                    m.serialize_entry("newton", n)?;
+                }
                 m.end()
             }
             Escalation::NotRun { reason } => {
@@ -190,6 +203,42 @@ pub struct EscalationRun {
     pub iterations: usize,
     /// It converged (by the criteria or the plateau rule).
     pub converged: bool,
+    /// Its second stage, when its quasi-Newton steps stalled.
+    pub newton: Option<NewtonStage>,
+}
+
+/// The escalation's second stage ([`super::ScfAlgorithm::newton_window`]): trust-region Newton
+/// steps on the exact orbital Hessian once the escalation's lowest max |F_ai| has not improved for
+/// `newton_window` iterations. In the record: `escalation.newton`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct NewtonStage {
+    /// The iteration after whose build it started.
+    pub at: usize,
+    /// Why: the escalation's lowest max |F_ai| before it (over its iterations after the first,
+    /// which completes the restart's orbitals) and the iteration that reached it, `newton_window`
+    /// iterations before `at`.
+    pub best_iter: usize,
+    pub best_gmax: f64,
+    /// What it did.
+    #[serde(flatten)]
+    pub counts: NewtonCounts,
+}
+
+/// The Newton stage's steps ([`NewtonStage`]): each one iteration of `max_iter`, and the trial Fock
+/// builds of its Hessian-vector products (one per product, at most
+/// [`NEWTON_MAX_PRODUCTS`](crate::NEWTON_MAX_PRODUCTS) per step), counted in the SCF's Fock builds
+/// ([`ScfResult::fock_builds`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct NewtonCounts {
+    /// Newton steps.
+    pub steps: usize,
+    /// Steps that raised the energy and were taken again, within a smaller trust radius, from
+    /// where they started.
+    pub rejected: usize,
+    /// Steps whose CG stopped along a direction of zero or negative curvature.
+    pub negative_curvature: usize,
+    /// Trial Fock builds.
+    pub trial_builds: usize,
 }
 
 /// The lowest orbital-Hessian eigenvalue of the converged UHF/UKS solution a Hessian SCF accepted
@@ -299,6 +348,24 @@ impl NonAufbau {
     }
 }
 
+/// How an SCF ended (`scf.outcome`). `converged` is true for the first two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScfOutcome {
+    /// It met the convergence criteria.
+    Converged,
+    /// The plateau rule accepted it ([`ScfResult::plateau`], with the warning
+    /// `loosely_converged`): the criteria were not met.
+    Plateau,
+    /// It spent `max_iter` unconverged (a plateau the rule refused included:
+    /// [`ScfResult::plateau_refused`]).
+    MaxIter,
+    /// It stopped on its caller's request ([`ScfResult::stopped`]).
+    Stopped,
+    /// An energy or Fock matrix was not finite.
+    NonFinite,
+}
+
 #[derive(Clone, Debug)]
 pub struct ScfResult {
     pub energy: f64,
@@ -312,9 +379,14 @@ pub struct ScfResult {
     pub e_solvation: f64,
     /// Empirical dispersion energy (included in `energy`; set by the driver).
     pub e_disp: f64,
+    /// It converged: by the criteria, or accepted by the plateau rule ([`ScfResult::outcome`]
+    /// tells them apart).
     pub converged: bool,
-    /// SCF iterations, one Fock build each (iteration 1 is the guess density's); the stability
-    /// analyses' builds are counted separately ([`ScfResult::stability`]).
+    /// How it ended.
+    pub outcome: ScfOutcome,
+    /// SCF iterations, one Fock build each (iteration 1 is the guess density's); the builds of the
+    /// stability analyses, the closed-shell probe and the escalation's Newton steps are counted
+    /// separately ([`ScfResult::fock_builds`]).
     pub iterations: usize,
     /// Stability analyses of converged UHF/UKS points (`ScfConfig::saddle_check`).
     pub stability: Vec<StabilityCheck>,
@@ -407,7 +479,25 @@ impl ScfResult {
     /// Whether the SCF stopped on its caller's request (unconverged; its last iteration's step is
     /// "stopped", on either loop).
     pub fn stopped(&self) -> bool {
-        !self.converged && self.history.last().is_some_and(|h| h.step == "stopped")
+        self.outcome == ScfOutcome::Stopped
+    }
+
+    /// Every Fock build of the SCF: its iterations, the stability analyses', the closed-shell
+    /// probe's and the escalation's Newton steps' trial builds.
+    pub fn fock_builds(&self) -> usize {
+        let newton = self
+            .escalation
+            .as_ref()
+            .and_then(|e| e.ran())
+            .and_then(|r| r.newton)
+            .map_or(0, |n| n.counts.trial_builds);
+        self.iterations
+            + self.stability.iter().map(|c| c.fock_builds).sum::<usize>()
+            + self
+                .closed_shell_probe
+                .and_then(|p| p.fock_builds)
+                .unwrap_or(0)
+            + newton
     }
 
     /// Where an SCF that ran out of iterations stopped and the thresholds it missed (the failure
@@ -422,6 +512,7 @@ impl ScfResult {
             convergence: self.convergence,
             notes: [
                 self.escalation.map(|e| e.describe(self.max_iter)),
+                self.step_after_escalation(),
                 self.plateau_refused.map(|p| p.describe()),
             ]
             .into_iter()
@@ -429,6 +520,29 @@ impl ScfResult {
             .collect::<Vec<_>>()
             .join("; "),
         }
+    }
+
+    /// For a failure: the last stability analysis after the escalation's start that stepped along
+    /// a negative mode, as the parenthesis of the message. The escalation converged there, the
+    /// analysis found the point a saddle, and the descent from it ran out of `max_iter` (in the
+    /// record: `scf.outcome` `max_iter`, the analysis' `scf.stability` entry with its `iter` past
+    /// the escalation's `at` and `step` > 0).
+    fn step_after_escalation(&self) -> Option<String> {
+        let at = self.escalation.as_ref()?.ran()?.at;
+        let c = self
+            .stability
+            .iter()
+            .rev()
+            .find(|c| c.iter > at && c.step > 0.0)?;
+        Some(format!(
+            "the stability analysis at iteration {}, where the escalation had converged, found a \
+             negative orbital-Hessian mode ({:.1e} Eh) and stepped along it (scf.stability); the \
+             descent from there did not converge in the {} iterations left: a larger \
+             scf.max_iter lets it finish",
+            c.iter,
+            c.eigenvalue,
+            self.max_iter.saturating_sub(c.iter)
+        ))
     }
 
     /// The result of the finished SCF `fin` with the thresholds of `opts`: the orbital count, the
@@ -451,6 +565,17 @@ impl ScfResult {
                 .collect()
         };
         let p = fin.parts;
+        let outcome = if fin.converged && fin.plateau.is_some() {
+            ScfOutcome::Plateau
+        } else if fin.converged {
+            ScfOutcome::Converged
+        } else if !fin.energy.is_finite() {
+            ScfOutcome::NonFinite
+        } else if fin.history.last().is_some_and(|h| h.step == "stopped") {
+            ScfOutcome::Stopped
+        } else {
+            ScfOutcome::MaxIter
+        };
         ScfResult {
             energy: fin.energy,
             e_nuc: fin.e_nuc,
@@ -461,6 +586,7 @@ impl ScfResult {
             e_solvation: p.environment,
             e_disp: 0.0,
             converged: fin.converged,
+            outcome,
             iterations: fin.iterations,
             stability: fin.stability,
             two_cycle_at: fin.two_cycle_at,

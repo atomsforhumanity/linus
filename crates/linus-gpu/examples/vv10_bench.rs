@@ -110,7 +110,6 @@ fn main() -> Result<(), GpuError> {
                 &gpu,
                 &basis,
                 &grid,
-                &spec,
                 &method,
                 &GpuVv10GradOptions {
                     math,

@@ -43,8 +43,8 @@ use linus_base::error::{ResponseEnd, ResponseFailure};
 use linus_core::timing::Timers;
 use linus_jk::df::ResolvedDf;
 use linus_scf::{
-    ClosedShellProbe, Escalation, Plateau, ProbeSkip, ScfIteration, ScfResult, StabilityCheck,
-    TriggerRecord,
+    ClosedShellProbe, Escalation, Plateau, ProbeSkip, ScfIteration, ScfOutcome, ScfResult,
+    StabilityCheck, TriggerRecord,
 };
 use linus_solvent::SolvationResult;
 use linus_vib::{Thermochemistry, VibrationalAnalysis};
@@ -125,12 +125,14 @@ pub struct EnergyComponents {
     pub solvation_cds: Option<f64>,
 }
 
-/// The `scf` block: Fock builds (iterations plus the builds of UHF/UKS stability analyses and of
-/// the closed-shell probe),
+/// The `scf` block: how the SCF ended, Fock builds (iterations plus the builds of UHF/UKS
+/// stability analyses, of the closed-shell probe and of the escalation's Newton steps),
 /// incremental builds, the thresholds, the per-iteration history and the stability analyses.
 #[derive(Clone, Debug, Serialize)]
 pub struct ScfSummary {
+    /// Converged by the criteria or accepted on a plateau (`outcome` tells them apart).
     pub converged: bool,
+    pub outcome: ScfOutcome,
     pub iterations: usize,
     pub fock_builds: usize,
     pub incremental_builds: usize,
@@ -143,12 +145,9 @@ impl ScfSummary {
     pub fn of(r: &ScfResult) -> ScfSummary {
         ScfSummary {
             converged: r.converged,
+            outcome: r.outcome,
             iterations: r.iterations,
-            fock_builds: r.iterations
-                + r.stability.iter().map(|c| c.fock_builds).sum::<usize>()
-                + r.closed_shell_probe
-                    .and_then(|p| p.fock_builds)
-                    .unwrap_or(0),
+            fock_builds: r.fock_builds(),
             incremental_builds: r.incremental_builds,
             convergence: r.convergence,
             history: r.history.clone(),
@@ -268,8 +267,8 @@ pub struct Report {
     pub basis: String,
     /// What the user should know about a calculation that succeeded (`{code, message, path}`;
     /// the CLI prints them on stderr): `backend_fallback`, `df_storage_by_free_memory`,
-    /// `closed_shell_unstable`, `non_aufbau`, `mode_check_flagged`, `ir_declined`,
-    /// `plan_violation`, `convergence_looser_than_default`.
+    /// `closed_shell_unstable`, `non_aufbau`, `stability_unresolved`, `mode_check_flagged`,
+    /// `ir_declined`, `plan_violation`, `convergence_looser_than_default`.
     pub warnings: Vec<linus_core::Warning>,
     /// Wall-clock seconds per phase; `total` the whole call, `energy` its SCF stage.
     pub timings: BTreeMap<String, f64>,
@@ -448,6 +447,26 @@ fn non_aufbau_warning(r: &ScfResult) -> Option<linus_core::Warning> {
             worst.inversion
         ),
         path: "resolved.record.scf.non_aufbau",
+    })
+}
+
+/// The warning of a converged UHF/UKS SCF whose last stability analysis found a negative
+/// orbital-Hessian mode that no rotation along it descends (`stability_unresolved`;
+/// `scf.stability`'s `no_descent`): the result is that stationary point's, which may be a saddle.
+/// Its path is the setting to change: the guess.
+fn stability_warning(r: &ScfResult) -> Option<linus_core::Warning> {
+    let c = r.stability.last().filter(|c| c.no_descent)?;
+    Some(linus_core::Warning {
+        code: "stability_unresolved",
+        message: format!(
+            "the stability analysis found a negative orbital-Hessian eigenvalue ({:+.1e} Eh) at \
+             the converged SCF state, but no rotation along the mode lowered the energy: the \
+             result is that stationary point's, which may be a saddle point with a lower \
+             solution nearby; rerun from another guess (scf.guess) or other starting orbitals \
+             and keep the lower energy (scf.stability[].no_descent)",
+            c.eigenvalue
+        ),
+        path: "scf.guess",
     })
 }
 
@@ -633,6 +652,10 @@ pub struct ResolvedBackend {
     /// setup decided it (large molecules: the device PCM engine's pair x point integrals).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nuclear_attraction: Option<PlaceRecord>,
+    /// Where a gradient's nuclear-attraction term ran (`gpu` or `cpu`) and why, with a device
+    /// open (V's rule: the device PCM engine's derivative pass with the nuclei as points).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nuclear_attraction_gradient: Option<PlaceRecord>,
     /// Where the last grid built with a device partition (an unscreened partition: PySCF's Becke
     /// grids) took its partition weights (`gpu`, or `cpu` when the device declined) and why;
     /// absent when no grid asked the device (screened partitions are the host's own).
@@ -651,6 +674,12 @@ pub struct ResolvedBackend {
     /// without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gradient_jk_kernels: Option<KernelsRecord>,
+    /// The kernels of the SCF's device `jk: exact` exchange and why (`{"kernels", "reason"}`:
+    /// `block_rich`, its block-form class pairs (f shells) in 256-thread blocks with register
+    /// tiles, on FP64-rich cards; `block_lean`, in 128-thread blocks, on the others; the same K
+    /// bit for bit); absent without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jk_kernels: Option<KernelsRecord>,
     /// The XC term of gradients (DFT).
     pub gradient_xc: Option<&'static str>,
     /// The explicit two-electron terms of Hessians (the second derivatives at fixed orbitals and
@@ -854,7 +883,8 @@ pub struct JEngine {
     pub declined: Option<String>,
 }
 
-/// The kernels a device family ran, and why ([`ResolvedBackend::gradient_jk_kernels`]).
+/// The kernels a device family ran, and why ([`ResolvedBackend::gradient_jk_kernels`],
+/// [`ResolvedBackend::jk_kernels`]).
 #[derive(Clone, Debug, Serialize)]
 pub struct KernelsRecord {
     pub kernels: &'static str,
@@ -1114,6 +1144,12 @@ impl Session {
             self.timers
                 .resource("mem_device_peak_gib", peak as f64 / 1073741824.0);
         }
+        // the device kernels' images loaded so far (the memory plan's device kernels count the
+        // driver's host copies of them)
+        if let Some(b) = self.cx.backend.kernel_images() {
+            self.timers
+                .resource("kernel_images_gib", b as f64 / 1073741824.0);
+        }
         let mut rep = self.report(&gs, calctype, d);
         self.timers.set_total(t0.elapsed().as_secs_f64());
         rep.timings = timings(&self.timers);
@@ -1216,6 +1252,7 @@ impl Session {
         }));
         warnings.extend(self.closed_shell_warning(r));
         warnings.extend(non_aufbau_warning(r));
+        warnings.extend(stability_warning(r));
         warnings.extend(plateau_warning(r));
         warnings.extend(self.cx.plan.convergence_warning(gs.purpose()));
         if let Some(m) = resolved
@@ -1398,6 +1435,7 @@ impl Session {
             solvent_scf: gs.solvation.as_ref().map(|s| s.scf),
             df_j: self.cx.record.scf_df_j().map(|c| (c.engine, c.reason)),
             nuclear_attraction: self.cx.record.nuclear_attraction(),
+            emulated: Some(self.cx.emulation_ran()),
         });
         let targets = self.cx.plan.targets();
         let accuracy = targets.any().then(|| {
@@ -1622,6 +1660,39 @@ mod tests {
             ..Default::default()
         };
         Session::new(mol, opts).unwrap()
+    }
+
+    /// A stability analysis that ended `no_descent` warns `stability_unresolved` with its
+    /// eigenvalue, the remedy and the setting to change (`scf.guess`); one that did not, nothing.
+    /// CH2 triplet UHF/STO-3G's stability record, its last entry's flag set as an analysis whose
+    /// steps never lowered the energy sets it.
+    #[test]
+    fn a_negative_mode_no_step_descends_warns_stability_unresolved() {
+        let mol =
+            Structure::from_xyz_str("3\n\nC 0 0 0.1\nH 0 0.9 -0.5\nH 0 -0.9 -0.5\n", 0, 3).unwrap();
+        let opts = CalcOptions {
+            method: Some("hf".into()),
+            basis: Some("sto-3g".into()),
+            ..Default::default()
+        };
+        let r = Session::new(mol, opts).unwrap().energy().unwrap();
+        let last = r.stability.last().expect("the probe's record").clone();
+        assert!(!last.no_descent && stability_warning(&r).is_none());
+        let mut r = r;
+        let chk = r.stability.last_mut().unwrap();
+        (chk.eigenvalue, chk.no_descent) = (-2.5e-3, true);
+        let w = stability_warning(&r).unwrap();
+        assert_eq!((w.code, w.path), ("stability_unresolved", "scf.guess"));
+        assert!(
+            w.message.contains("eigenvalue (-2.5e-3 Eh)"),
+            "{}",
+            w.message
+        );
+        assert!(
+            w.message.contains("rerun from another guess (scf.guess)"),
+            "{}",
+            w.message
+        );
     }
 
     /// The typed report serializes to the result JSON's keys; frequency results sit at the top

@@ -2,7 +2,7 @@
 //! timing for everything above the backend.
 
 use super::host::HostBuf;
-use super::nvrtc::KernelCache;
+use super::nvrtc::{KernelCache, Module, QueuedKernel};
 use super::pool::{DevPtr, DeviceBuf, MemPool, PoolUsage};
 use super::stream::{CopyStream, Fence};
 use crate::error::GpuError;
@@ -84,18 +84,30 @@ impl DeviceInfo {
     }
 }
 
-/// A compiled kernel.
+/// A compiled kernel: loaded, or of a module its batch has queued ([`Gpu::compile_batch`]), which
+/// the batch loads before it returns (within [`Gpu::deferring_compiles`], [`Gpu::compile_deferred`]
+/// does; a launch loads it on the spot either way).
 #[derive(Clone, Debug)]
 pub struct Kernel {
-    f: CudaFunction,
+    f: KernelFn,
     name: String,
 }
 
+#[derive(Clone, Debug)]
+enum KernelFn {
+    Loaded(CudaFunction),
+    Queued(Arc<QueuedKernel>),
+}
+
 impl Kernel {
-    /// The kernel `entry` of the loaded module `m`.
-    fn load(m: &Arc<cudarc::driver::CudaModule>, entry: &str) -> Result<Kernel, GpuError> {
+    /// The kernel `entry` of the module `m`.
+    fn load(cache: &KernelCache, m: Module, entry: &str) -> Result<Kernel, GpuError> {
+        let f = match m {
+            Module::Loaded(m) => KernelFn::Loaded(m.load_function(entry)?),
+            Module::Queued(q) => KernelFn::Queued(cache.queue_kernel(q, entry)),
+        };
         Ok(Kernel {
-            f: m.load_function(entry)?,
+            f,
             name: entry.to_string(),
         })
     }
@@ -104,24 +116,32 @@ impl Kernel {
         &self.name
     }
 
-    /// Registers per thread.
-    pub fn registers(&self) -> Option<i32> {
-        self.f.num_regs().ok()
+    /// The function, once loaded (a kernel of a queued module: once its batch compiled it).
+    fn function(&self) -> Option<&CudaFunction> {
+        match &self.f {
+            KernelFn::Loaded(f) => Some(f),
+            KernelFn::Queued(q) => q.function(),
+        }
     }
 
-    /// Local memory per thread in bytes (register spills and local arrays).
+    /// Registers per thread (None until loaded).
+    pub fn registers(&self) -> Option<i32> {
+        self.function()?.num_regs().ok()
+    }
+
+    /// Local memory per thread in bytes (register spills and local arrays; None until loaded).
     pub fn local_bytes(&self) -> Option<i32> {
-        self.f.local_size_bytes().ok()
+        self.function()?.local_size_bytes().ok()
     }
 
     /// Allows launches with up to `bytes` of dynamic shared memory (above the default 48 KiB,
-    /// up to the device's opt-in limit, [`DeviceInfo::max_smem_per_block_optin`]).
+    /// up to the device's opt-in limit, [`DeviceInfo::max_smem_per_block_optin`]); a kernel
+    /// of a queued module takes it when its module loads.
     pub fn set_max_dynamic_shared(&self, bytes: u32) -> Result<(), GpuError> {
-        use cudarc::driver::sys::CUfunction_attribute_enum as A;
-        Ok(self.f.set_attribute(
-            A::CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
-            bytes as i32,
-        )?)
+        match &self.f {
+            KernelFn::Loaded(f) => super::nvrtc::set_max_dynamic_shared(f, bytes),
+            KernelFn::Queued(q) => q.set_max_dynamic_shared(bytes),
+        }
     }
 }
 
@@ -234,10 +254,53 @@ pub(super) fn check_range(what: &str, offset: usize, len: usize, n: usize) -> Re
 /// The device memory a handle may use: 95 % of what is free when it opens, at most `cap` bytes
 /// when given (processes sharing a card: each engine plans its storage and opportunistic
 /// copies, such as the exchange's pre-sliced planes, against the cap instead of against the
-/// whole card).
-fn memory_limit(free: usize, cap: Option<usize>) -> usize {
+/// whole card). Of the card's whole memory: the limit an idle card gives, which linus's plan
+/// decides a method from (the memory free now may refuse a run, never choose its method).
+pub fn memory_limit(free: usize, cap: Option<usize>) -> usize {
     let limit = free / 20 * 19;
     cap.map_or(limit, |c| limit.min(c))
+}
+
+/// The first of the CUDA libraries a device needs (the driver, NVRTC, cuBLAS, cuSOLVER) that the
+/// dynamic loader cannot find, as a message naming it and the file names searched: cudarc's own
+/// loaders panic on a missing library (printing the panic, and NVRTC's unguarded), so
+/// [`Gpu::open`] probes them all first and a machine without them gets
+/// [`GpuError::Unavailable`] (backend `auto` then runs on the CPU).
+fn missing_library() -> Option<String> {
+    // SAFETY: each probe dlopens a library and closes it again; opening runs the library's
+    // initializers, as loading it for use does.
+    let present = unsafe {
+        [
+            (
+                "the CUDA driver",
+                "cuda",
+                cudarc::driver::sys::is_culib_present(),
+            ),
+            ("NVRTC", "nvrtc", cudarc::nvrtc::sys::is_culib_present()),
+            ("cuBLAS", "cublas", cudarc::cublas::sys::is_culib_present()),
+            (
+                "cuSOLVER",
+                "cusolver",
+                cudarc::cusolver::sys::is_culib_present(),
+            ),
+        ]
+    };
+    present
+        .iter()
+        .find(|(_, _, there)| !there)
+        .map(|(what, lib, _)| {
+            let names = cudarc::get_lib_name_candidates(lib);
+            format!(
+                "cannot load {what}: {} (or {} other names) not found on the loader path \
+                 (LD_LIBRARY_PATH, ldconfig), or a library it needs is missing",
+                names
+                    .iter()
+                    .find(|n| n.contains(".so."))
+                    .or(names.first())
+                    .map_or("", |n| n),
+                names.len().saturating_sub(1)
+            )
+        })
 }
 
 fn attr(ctx: &CudaContext, a: Attr) -> u32 {
@@ -259,7 +322,10 @@ impl Gpu {
         dir: Option<PathBuf>,
         memory_cap: Option<usize>,
     ) -> Result<Gpu, GpuError> {
-        // cudarc panics when it cannot load libcuda; turn that into an error
+        if let Some(why) = missing_library() {
+            return Err(GpuError::Unavailable(why));
+        }
+        // a library found but unusable (a symbol missing) still panics in cudarc: an error too
         let ctx = std::panic::catch_unwind(|| CudaContext::new(ordinal))
             .map_err(|p| {
                 let msg = p
@@ -629,6 +695,39 @@ impl Gpu {
         self.kernel_with(name, src, entry, &[])
     }
 
+    /// Runs `f`, compiling the kernels it asks for on this thread together: those in neither
+    /// kernel cache are compiled when `f` returns, several at a time on the current rayon pool
+    /// (the calculation's threads; at most [`Gpu::set_compile_threads`] compiles at once in the
+    /// whole cache), and every kernel `f` was handed is loaded before this returns
+    /// ([`KernelCache::batch`]), unless the batch ends within [`Gpu::deferring_compiles`]: then
+    /// [`Gpu::compile_deferred`] compiles and loads them. The compiled code is the same as one
+    /// compile at a time: the same sources, options and cache keys. For the setups of engines
+    /// that compile many modules; a batch within a batch compiles its own kernels when it ends.
+    pub fn compile_batch<T>(&self, f: impl FnOnce() -> Result<T, GpuError>) -> Result<T, GpuError> {
+        self.kernels.batch(f)
+    }
+
+    /// Runs `f` with the compile batches ending on this thread deferred: their kernels stay
+    /// queued until [`Gpu::compile_deferred`] compiles them, on the pool of the thread that calls
+    /// it ([`KernelCache::deferring`]; a deferred kernel launched before compiles the queue then).
+    pub fn deferring_compiles<T>(&self, f: impl FnOnce() -> T) -> T {
+        self.kernels.deferring(f)
+    }
+
+    /// Compiles and loads what the deferred batches queued ([`Gpu::deferring_compiles`]), as one
+    /// batch on the current rayon pool; the kernels of dropped engines compile nothing. The number
+    /// of modules it compiled.
+    pub fn compile_deferred(&self) -> Result<usize, GpuError> {
+        self.kernels.compile_deferred()
+    }
+
+    /// The most modules a batch compiles at once from now on ([`Gpu::compile_batch`];
+    /// [`KernelCache::set_compile_threads`]): the caller's memory plan, as NVRTC's host memory
+    /// grows with the compiles running at once.
+    pub fn set_compile_threads(&self, n: usize) {
+        self.kernels.set_compile_threads(n);
+    }
+
     /// As [`Gpu::kernel_with`] compiled for the device's architecture-specific target (`sm_XYa`,
     /// [`crate::nvrtc::KernelCache::arch_specific`]): for kernels that use features of that
     /// architecture alone (sm_90a's register hand-over). An error where the cache compiles PTX
@@ -643,8 +742,8 @@ impl Gpu {
         let target = self.kernels.arch_specific()?;
         let m = self
             .kernels
-            .module_for(name, &self.kernel_source(src), extra, &target)?;
-        Kernel::load(&m, entry)
+            .request(name, &self.kernel_source(src), extra, &target)?;
+        Kernel::load(&self.kernels, m, entry)
     }
 
     /// The kernels `entries` of one module compiled from `src` (one compilation, one cache
@@ -656,8 +755,14 @@ impl Gpu {
         src: &str,
         entries: &[&str],
     ) -> Result<Vec<Kernel>, GpuError> {
-        let m = self.kernels.module(name, &self.kernel_source(src), &[])?;
-        entries.iter().map(|e| Kernel::load(&m, e)).collect()
+        let target = self.kernels.target().clone();
+        let m = self
+            .kernels
+            .request(name, &self.kernel_source(src), &[], &target)?;
+        entries
+            .iter()
+            .map(|e| Kernel::load(&self.kernels, m.clone(), e))
+            .collect()
     }
 
     /// As [`Gpu::kernel`] with extra compiler options.
@@ -668,8 +773,11 @@ impl Gpu {
         entry: &str,
         extra: &[&str],
     ) -> Result<Kernel, GpuError> {
-        let m = self.kernels.module(name, &self.kernel_source(src), extra)?;
-        Kernel::load(&m, entry)
+        let target = self.kernels.target().clone();
+        let m = self
+            .kernels
+            .request(name, &self.kernel_source(src), extra, &target)?;
+        Kernel::load(&self.kernels, m, entry)
     }
 
     /// Queues `k` on the stream.
@@ -679,6 +787,10 @@ impl Gpu {
     /// for each pointer, `I32`/`U32` for 32-bit and `I64`/`F64` for 64-bit scalars), and every
     /// buffer must hold all the elements the kernel reads or writes for this geometry.
     pub unsafe fn launch(&self, k: &Kernel, cfg: Launch, args: &[Arg]) -> Result<(), GpuError> {
+        let f = match &k.f {
+            KernelFn::Loaded(f) => f,
+            KernelFn::Queued(q) => self.kernels.resolve(q)?,
+        };
         self.ctx.bind_to_thread()?;
         // each parameter points at a little-endian 64-bit word; the driver reads its size
         let mut words: Vec<u64> = args.iter().map(|a| a.word()).collect();
@@ -688,7 +800,7 @@ impl Gpu {
             .collect();
         unsafe {
             cudarc::driver::result::launch_kernel(
-                k.f.cu_function(),
+                f.cu_function(),
                 cfg.grid,
                 cfg.block,
                 cfg.shared_bytes,

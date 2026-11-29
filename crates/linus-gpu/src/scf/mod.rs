@@ -4,7 +4,8 @@
 //! It is the mechanism of linus's SCF (crates/linus/src/scf/) on the device, for the steps the
 //! host loop takes by default with a density-fitted J/K builder:
 //! - canonical orthogonalization X = U s^-1/2 over the overlap eigenvalues above `lindep`
-//!   (cuSOLVER `syevd` of S);
+//!   (cuSOLVER `syevd` of S), or, where those eigenvalues have degenerate groups, the host's X
+//!   (`ScfInput::host_orthogonalizer`, so the loop decides on the host loop's basis);
 //! - iteration n: the Fock terms at D_n through `FockTerms`; F_s = h + J - a_x K_s + V_s;
 //!   the energy E = tr(D h) + 1/2 tr(D J) - a_x/2 sum_s tr(D_s K_s) + E_xc + E_env + E_nuc;
 //!   the orbital gradient X^T (F_s D_s S - S D_s F_s) X;
@@ -25,12 +26,14 @@
 //! What crosses PCIe per iteration: a few dozen scalars (energy terms, gradient norms, the new
 //! row of the DIIS matrix) and the DIIS coefficients; the small DIIS system is solved on the
 //! host ([`diis::DiisBook`]). The Fock terms decide their own traffic: linus-gpu's engines
-//! (`DeviceTerms`: `GpuDfJk`, `GpuXc`) read and write device buffers, the CPU fallback
-//! (`OnHost`) downloads the densities and uploads its matrices.
+//! (`DeviceTerms`: `GpuDfJk`, the integral-direct J/K, `GpuXc`) read and write device buffers,
+//! the CPU fallback (`OnHost`) downloads the densities and uploads its matrices. With an
+//! incremental-capable J/K (the integral-direct one) the loop keeps the last accepted build and
+//! asks for J and K of the density's change, as the CPU's Fock evaluator does
+//! ([`LoopConfig::incremental_reset`]).
 //!
-//! Not on the device (the host loop's options that are off by default or do not apply to
-//! density-fitted J/K): ADIIS, damping, SOSCF, incremental J/K builds and J/K builders with a
-//! sequence of approximations (COSX grids). Where the controller leaves the plain DIIS
+//! Not on the device (the host loop's options that are off by default): ADIIS, damping, SOSCF
+//! and J/K builders with a sequence of approximations (COSX grids). Where the controller leaves the plain DIIS
 //! iteration, the loop stops and hands the caller what it needs to continue (`HandOver`, with
 //! the `gpu` feature): at a converged point it analyses ([`Stop::StabilityCheck`]; the products of
 //! the analysis run on the device through `Rotations`), at a two-cycle ([`Stop::TwoCycle`], before
@@ -70,7 +73,7 @@ pub use host::{HostFockTerms, HostState, OnHost};
 #[cfg(feature = "gpu")]
 pub use rotations::{Rotation, Rotations};
 #[cfg(feature = "gpu")]
-pub use run::run_scf;
+pub use run::{loop_bytes, run_scf};
 
 /// The device eigensolver of the loop's diagonalizations (cuSOLVER).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +106,10 @@ pub struct LoopConfig {
     /// At [`Stop::Converged`], keep the occupied orbitals of the last Fock build's density in
     /// `ScfResult::occupied` (for the caller's builds at the converged state).
     pub keep_occupied: bool,
+    /// Incremental J/K builds with an incremental-capable J/K
+    /// (`FockTerms::incremental_capable`): a full build after this many incremental ones (the
+    /// CPU's `jk.incremental_reset`); None: every build full.
+    pub incremental_reset: Option<usize>,
 }
 
 impl Default for LoopConfig {
@@ -115,7 +122,138 @@ impl Default for LoopConfig {
             keep_lowest: false,
             handover_at_max_iter: false,
             keep_occupied: false,
+            incremental_reset: None,
         }
+    }
+}
+
+/// The sizes of a device loop's buffers: the one list the loop allocates its state from and that
+/// a caller sizes the loop with before it starts (`loop_bytes`, linus's fit of the device loop
+/// beside its J/K builder). Lengths in f64 elements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoopShape {
+    /// Basis functions.
+    pub n: usize,
+    /// Orbitals kept by the orthogonalization (at most `n`: a caller sizing ahead takes `n`).
+    pub nmo: usize,
+    /// Spin channels: 1 restricted, 2 unrestricted.
+    pub nsp: usize,
+    /// The occupied orbitals of all channels.
+    pub ncol: usize,
+    /// Exact exchange: the K matrices.
+    pub want_k: bool,
+    /// Incremental J/K builds: the last accepted build's J (and K) ([`LoopConfig::incremental_reset`]
+    /// with an incremental-capable J/K).
+    pub incremental: bool,
+    /// The lowest-energy iterate's occupied orbitals ([`LoopConfig::keep_lowest`]).
+    pub keep_lowest: bool,
+    /// Entries of the DIIS subspace ([`LoopConfig::diis_space`]).
+    pub diis_space: usize,
+}
+
+/// Reductions per batch: 8 per iteration plus one per DIIS entry (the loop's scalar slots and
+/// its reduction workspace).
+pub(crate) const BASE_TASKS: usize = 8;
+
+/// The lengths of the loop's state buffers ([`LoopShape::buffers`]), as `run` holds them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LoopBuffers {
+    pub h: usize,
+    pub s: usize,
+    pub x: usize,
+    pub d: usize,
+    pub d_prev: usize,
+    pub dd: usize,
+    pub cocc: usize,
+    pub j: usize,
+    pub jt: usize,
+    pub k: Option<usize>,
+    pub j_last: Option<usize>,
+    pub k_last: Option<usize>,
+    pub vxc: usize,
+    pub venv: usize,
+    pub f: usize,
+    pub fx: usize,
+    pub sds: usize,
+    pub dt: usize,
+    pub e: usize,
+    pub t1: usize,
+    pub t2: usize,
+    pub tx: usize,
+    /// Per channel.
+    pub cps: usize,
+    pub cocc_min: Option<usize>,
+    /// Per channel.
+    pub eps: usize,
+    pub scal: usize,
+}
+
+impl LoopShape {
+    /// The state buffers' lengths (each allocated at least one element).
+    pub(crate) fn buffers(&self) -> LoopBuffers {
+        let (n, nmo, nsp) = (self.n, self.nmo, self.nsp);
+        let n2 = n * n;
+        let per_spin = nsp * n2;
+        LoopBuffers {
+            h: n2,
+            s: n2,
+            x: n * nmo,
+            d: per_spin,
+            d_prev: per_spin,
+            dd: per_spin,
+            cocc: n * self.ncol,
+            j: per_spin,
+            jt: n2,
+            k: self.want_k.then_some(per_spin),
+            j_last: self.incremental.then_some(per_spin),
+            k_last: (self.incremental && self.want_k).then_some(per_spin),
+            vxc: per_spin,
+            venv: n2,
+            f: per_spin,
+            fx: per_spin,
+            sds: per_spin,
+            dt: n2,
+            e: nsp * nmo * nmo,
+            t1: n2,
+            t2: n2,
+            tx: n * nmo,
+            cps: nmo * nmo,
+            cocc_min: self.keep_lowest.then_some(n * self.ncol),
+            eps: nmo,
+            scal: BASE_TASKS + self.diis_space,
+        }
+    }
+
+    /// f64 elements of the loop's state (its buffers' lengths, each at least one element).
+    pub fn state_len(&self) -> usize {
+        let b = self.buffers();
+        let one = |x: usize| x.max(1);
+        let some = |x: Option<usize>| x.map_or(0, one);
+        [
+            b.h, b.s, b.x, b.d, b.d_prev, b.dd, b.cocc, b.j, b.jt, b.vxc, b.venv, b.f, b.fx, b.sds,
+            b.dt, b.e, b.t1, b.t2, b.tx, b.scal,
+        ]
+        .into_iter()
+        .map(one)
+        .sum::<usize>()
+            + some(b.k)
+            + some(b.j_last)
+            + some(b.k_last)
+            + some(b.cocc_min)
+            + self.nsp * (one(b.cps) + one(b.eps))
+    }
+
+    /// f64 elements of the DIIS store at its fullest: `diis_space` entries of each channel's Fock
+    /// matrix (n^2) and orbital gradient (nmo^2) (`diis::DiisStore`).
+    pub fn diis_len(&self) -> usize {
+        self.diis_space * self.nsp * (self.n * self.n + self.nmo * self.nmo)
+    }
+
+    /// f64 elements of what the loop allocates at its end beside its state, at most: a hand-over's
+    /// orbitals of each channel, occupied orbitals and densities (the converged result's orbitals
+    /// are fewer).
+    pub fn results_len(&self) -> usize {
+        self.nsp * self.n * self.nmo + self.n * self.ncol + self.nsp * self.n * self.n
     }
 }
 
@@ -346,7 +484,9 @@ mod device {
     pub trait FockTerms {
         /// J\[D_s\] of each channel's density into `j` and, when `k` is given, K\[D_s\] into `k`
         /// (unscaled; the loop applies the exchange fraction). A closed shell has one
-        /// channel, J\[D_a\] and K\[D_a\]: the loop doubles J.
+        /// channel, J\[D_a\] and K\[D_a\]: the loop doubles J. The loop reads only the
+        /// channels' sum of J (J of the total density), so a term may put J\[D_a + D_b\] in
+        /// channel 0 and zero in channel 1 (the integral-direct J/K does: one J build).
         fn coulomb_exchange(
             &mut self,
             gpu: &Gpu,
@@ -375,6 +515,31 @@ mod device {
             _v: &mut DeviceBuf<f64>,
         ) -> Result<Option<(f64, bool)>, GpuError> {
             Ok(None)
+        }
+
+        /// Whether the J/K builds incrementally: the loop then keeps the last accepted
+        /// iteration's J and K and asks for those of the difference density
+        /// ([`FockTerms::coulomb_exchange_delta`]), a full build after
+        /// [`LoopConfig::incremental_reset`] incremental ones, at a confirming build and at the
+        /// budget's last iteration (the CPU's Fock evaluator's rule). Trial builds (the
+        /// stability analysis', the closed-shell probe's) are always full.
+        fn incremental_capable(&self) -> bool {
+            false
+        }
+
+        /// J and K of the channels' difference densities D_n - D_n-1 in `st` (densities alone,
+        /// no orbitals), at the builder's threshold for difference densities, as
+        /// [`FockTerms::coulomb_exchange`]; only when [`FockTerms::incremental_capable`].
+        fn coulomb_exchange_delta(
+            &mut self,
+            _gpu: &Gpu,
+            _st: &FockState<'_>,
+            _j: &mut DeviceBuf<f64>,
+            _k: Option<&mut DeviceBuf<f64>>,
+        ) -> Result<(), GpuError> {
+            Err(GpuError::Contract(
+                "the J/K has no difference-density builds".into(),
+            ))
         }
 
         /// True when the last build was not of the densities alone: a term built from its own
@@ -416,6 +581,14 @@ mod device {
         /// Initial spin densities (D_a, D_b), column-major; a closed shell's must be equal.
         /// None: the core Hamiltonian's orbitals.
         pub guess: Option<(&'a [f64], &'a [f64])>,
+        /// The host's orthogonalizer X (nbf x nmo, column-major: the columns it keeps), which the
+        /// loop takes in place of its own where the overlap has degenerate eigenvalues
+        /// (`linus_num::degenerate::groups` of the eigenvalues it keeps). X = U s^-1/2 is fixed
+        /// only up to a rotation within each such group, which cuSOLVER chooses otherwise than
+        /// the host's eigensolver; the orbital gradient's largest element, on which the
+        /// controller decides, then depends on it. With the host's X the loop decides on the
+        /// host loop's basis. None: always its own X.
+        pub host_orthogonalizer: Option<&'a dyn Fn() -> Vec<f64>>,
     }
 
     /// The outcome of [`run_scf`] (linus's `ScfResult`): energies and the iteration history on
@@ -438,6 +611,9 @@ mod device {
         pub nmo: usize,
         /// Basis functions the orthogonalization dropped (nbf - nmo).
         pub dropped_functions: usize,
+        /// The loop took the host's orthogonalizer ([`ScfInput::host_orthogonalizer`]: the
+        /// overlap has degenerate eigenvalues).
+        pub host_orthogonalizer: bool,
         pub eps_a: Vec<f64>,
         pub eps_b: Vec<f64>,
         /// <S^2> of the determinant.

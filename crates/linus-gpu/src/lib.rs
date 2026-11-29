@@ -20,6 +20,15 @@
 //! - The engines, each the device counterpart of a linus CPU builder, with plain host
 //!   matrices at their boundary (linus wraps them behind its own traits):
 //!   - [`df`]: density-fitted J and K (`GpuDfJk`; the CPU's `DfJk`);
+//!   - [`jdirect`]: density-fitted J without a stored three-index tensor (`GpuDfJDirect`), the
+//!     memory-lean J of large molecules with pure functionals and of `rij_cgk`;
+//!   - [`direct`]: the integral-direct J and K of `jk: exact` (`GpuDirectJk`, and
+//!     `DirectJkTerm`, the device loop's term with its incremental builds; the CPU's `FastJk`
+//!     over linus-ints' `JkPlan`): J by the four-center Hermite J-engine, K by screened shell
+//!     quartets, and their gradient (`GpuDirectGrad`; the CPU's four-center derivative
+//!     contractions);
+//!   - [`gridk`]: the per-build part of the compensated grid-based exchange of `rij_cgk`
+//!     (`GpuGridK`; linus-jk's `gridk`);
 //!   - [`xc`]: the XC energy and potential (`GpuXc`; the CPU's `XcIntegrator`), and the XC
 //!     family's shared parts: the per-batch layout, the density pass and the host functional
 //!     evaluator the other XC engines are composed on;
@@ -46,11 +55,12 @@
 //!   once and reused (the vendor INT8 GEMM is `blas::Blas::gemm_i8`).
 //! - [`detsum`]: fixed-point accumulation on integer atomics, bit-identical to the CPU's
 //!   accumulator (linus-num's `det::FixedAcc`).
-//! - [`kernels`]: the kernel source generators (collocation, vgemm; the three-center and PCM
-//!   kernels generated offline by tools/intgen) and, with `gpu`, the registry of the
-//!   hand-written modules. Hand-written kernels are files under `crates/linus-gpu/device/`
+//! - [`kernels`]: the kernel source generators (collocation, vgemm; the three-center, PCM,
+//!   J-engine and integral-direct exchange kernels and the exchange's gradient kernels generated
+//!   offline by tools/intgen) and, with `gpu`, the registry of the hand-written modules. Hand-written kernels are files under `crates/linus-gpu/device/`
 //!   (`include_str!`), each module declared once by the engine that owns it.
-//! - [`eri3c`]: three-center integrals and their first derivatives built on the device.
+//! - [`eri3c`]: three-center integrals and their first and second derivatives built on the
+//!   device.
 //! - [`scf`]: the device-resident SCF loop (orthogonalizer, diagonalization, densities, DIIS,
 //!   energy and convergence checks on the device), with the Fock terms behind a trait.
 //! - `harness` (feature `testkit`, on in the crate's tests and examples): fixtures (linus-core
@@ -72,6 +82,7 @@ pub mod detsum;
 pub mod df;
 #[cfg(feature = "gpu")]
 mod df_deriv;
+pub mod direct;
 pub mod emu;
 pub mod eri3c;
 pub mod error;
@@ -99,7 +110,7 @@ pub mod linalg;
 
 #[cfg(feature = "gpu")]
 pub use cuda::{
-    blas, kernel_source, nvrtc, pool, solver, Arg, Copies, DevPtr, DeviceBuf, DeviceInfo, Fence,
-    Gpu, HostBuf, Kernel, Launch, Mark, PoolUsage, StreamedStore,
+    blas, kernel_source, memory_limit, nvrtc, pool, solver, Arg, Copies, DevPtr, DeviceBuf,
+    DeviceInfo, Fence, Gpu, HostBuf, Kernel, Launch, Mark, PoolUsage, StreamedStore,
 };
 pub use error::GpuError;

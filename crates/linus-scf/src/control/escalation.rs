@@ -8,8 +8,13 @@
 //! ([`super::BlowUp`]), whichever comes first, and only while at least [`MIN_ESCALATION`]
 //! iterations are left: its first iteration only builds the lowest-energy density again, so it
 //! needs a second to take a step.
+//!
+//! Its second stage ([`crate::ScfAlgorithm::newton_window`]): once the escalation's lowest max
+//! |F_ai| has not improved for `newton_window` iterations, its steps are trust-region Newton steps
+//! on the exact orbital Hessian for the rest of the SCF ([`EscalationRule::newton_due`],
+//! `crate::accel`'s `TrustNewton`).
 
-use crate::{Escalation, EscalationRun};
+use crate::{Escalation, EscalationRun, NewtonCounts, NewtonStage};
 
 /// The fewest iterations the escalation needs to be left: the restart's build of the
 /// lowest-energy density, and one after the first quasi-Newton step.
@@ -50,16 +55,24 @@ pub struct EscalationRule {
     pub phase_start: usize,
     /// The escalation, once it started.
     pub run: Option<EscalationRun>,
+    /// Iterations without a lower max |F_ai| in the escalation after which its second stage
+    /// starts (0: never).
+    newton_window: usize,
+    /// The escalation's lowest max |F_ai| so far (over its iterations after the first) and its
+    /// iteration.
+    best: Option<(f64, usize)>,
 }
 
 impl EscalationRule {
-    pub fn new(enabled: bool, max_iter: usize, window: usize) -> Self {
+    pub fn new(enabled: bool, max_iter: usize, window: usize, newton_window: usize) -> Self {
         EscalationRule {
             enabled,
             max_iter,
             window,
             phase_start: 0,
             run: None,
+            newton_window,
+            best: None,
         }
     }
 
@@ -117,8 +130,49 @@ impl EscalationRule {
             from_energy,
             iterations: 0,
             converged: false,
+            newton: None,
         });
         self.phase_start = phase_start;
+    }
+
+    /// Whether the step of iteration `iter`, of max |F_ai| `gmax`, is one of the escalation's
+    /// second stage: from the iteration at which the escalation's lowest max |F_ai| is
+    /// `newton_window` iterations old, for the rest of the SCF. The escalation's first iteration
+    /// (the build of the restart's density, whose step completes its orbitals) does not count.
+    /// Asked once per iteration that takes a step.
+    pub fn newton_due(&mut self, iter: usize, gmax: f64) -> bool {
+        let Some(run) = self.run.as_mut() else {
+            return false;
+        };
+        if run.newton.is_some() {
+            return true;
+        }
+        if self.newton_window == 0 || iter < run.at + 2 {
+            return false;
+        }
+        // a new lowest only when strictly lower
+        let (best_gmax, best_iter) = match self.best {
+            Some((g, at)) if gmax.partial_cmp(&g) != Some(std::cmp::Ordering::Less) => (g, at),
+            _ => (gmax, iter),
+        };
+        self.best = Some((best_gmax, best_iter));
+        if iter < best_iter + self.newton_window {
+            return false;
+        }
+        run.newton = Some(NewtonStage {
+            at: iter,
+            best_iter,
+            best_gmax,
+            counts: NewtonCounts::default(),
+        });
+        true
+    }
+
+    /// What the second stage's steps did, for the record.
+    pub fn newton_counts(&mut self, counts: NewtonCounts) {
+        if let Some(n) = self.run.as_mut().and_then(|r| r.newton.as_mut()) {
+            n.counts = counts;
+        }
     }
 
     /// The record of an SCF that ended after `iters` iterations, `converged` (by the criteria or
@@ -146,7 +200,7 @@ mod tests {
 
     #[test]
     fn stagnation_or_two_thirds_within_the_budget() {
-        let mut e = EscalationRule::new(true, 30, 8);
+        let mut e = EscalationRule::new(true, 30, 8, 0);
         assert_eq!(e.latest(), 20);
         assert!(!e.exhausted(29) && e.exhausted(30));
         // no lowest-energy iterate yet (a guess density's iteration)
@@ -179,16 +233,52 @@ mod tests {
         }
     }
 
+    /// The second stage starts when the escalation's lowest max |F_ai| (from its second iteration
+    /// on) is `newton_window` iterations old, and stays; its record says when and why.
+    #[test]
+    fn the_second_stage_starts_when_the_escalation_stalls() {
+        let mut e = EscalationRule::new(true, 300, 64, 5);
+        assert!(!e.newton_due(10, 1e-6), "no escalation yet");
+        e.start(10, Trigger::Stagnation, 3, -1.0, 10);
+        // iteration 11 builds the restart's density: not one of the escalation's iterates
+        assert!(!e.newton_due(11, 1e-9));
+        assert!(!e.newton_due(12, 4e-7));
+        assert!(!e.newton_due(13, 3e-7), "a new lowest at 13");
+        assert!(!e.newton_due(14, 3e-7), "equal is not lower");
+        for it in 15..18 {
+            assert!(!e.newton_due(it, 5e-7));
+        }
+        assert!(e.newton_due(18, 5e-7), "13 + 5");
+        assert!(e.newton_due(19, 1e-12), "for the rest of the SCF");
+        e.newton_counts(NewtonCounts {
+            steps: 2,
+            trial_builds: 7,
+            ..Default::default()
+        });
+        match e.finish(20, true, false) {
+            Some(Escalation::Ran(r)) => {
+                let n = r.newton.expect("the stage ran");
+                assert_eq!((n.at, n.best_iter, n.best_gmax), (18, 13, 3e-7));
+                assert_eq!((n.counts.steps, n.counts.trial_builds), (2, 7));
+            }
+            other => panic!("{other:?}"),
+        }
+        // off
+        let mut off = EscalationRule::new(true, 300, 64, 0);
+        off.start(10, Trigger::Stagnation, 3, -1.0, 10);
+        assert!((12..400).all(|it| !off.newton_due(it, 1e-6)));
+    }
+
     #[test]
     fn a_small_budget_or_off_says_why_it_did_not_run() {
         // max_iter 2: after iteration 1 one iteration is left, fewer than the escalation needs
-        let mut e = EscalationRule::new(true, 2, 8);
+        let mut e = EscalationRule::new(true, 2, 8, 0);
         assert_eq!(e.due(1, 1, true), None);
         assert_eq!(
             e.finish(2, false, true),
             Some(Escalation::NotRun { reason: "max_iter" })
         );
-        let mut off = EscalationRule::new(false, 128, 8);
+        let mut off = EscalationRule::new(false, 128, 8, 0);
         assert_eq!(off.due(100, 1, true), None);
         assert_eq!(
             off.finish(128, false, true),
@@ -196,11 +286,11 @@ mod tests {
         );
         // converged before it was due: no record
         assert_eq!(
-            EscalationRule::new(true, 128, 8).finish(20, true, false),
+            EscalationRule::new(true, 128, 8, 0).finish(20, true, false),
             None
         );
         // window 0: only 2/3 of max_iter
-        let w0 = EscalationRule::new(true, 30, 0);
+        let w0 = EscalationRule::new(true, 30, 0, 0);
         assert_eq!(
             (w0.due(19, 2, false), w0.due(20, 2, false)),
             (None, Some(Trigger::TwoThirds))

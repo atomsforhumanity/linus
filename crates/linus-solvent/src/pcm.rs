@@ -174,24 +174,29 @@ fn dotv(a: &[f64], b: &[f64]) -> f64 {
 
 /// S of the surface (dense).
 pub(crate) fn s_matrix(surf: &Surface) -> Mat<f64> {
-    let n = surf.len();
     let pts = &surf.pts;
-    let rows: Vec<Vec<f64>> = (0..n)
-        .into_par_iter()
-        .map(|i| {
-            (0..n)
-                .map(|j| {
-                    if i == j {
-                        pts[i].zeta * (2.0 / PI).sqrt() / surf.switch[i]
-                    } else {
-                        let zij = zeta_ij(pts[i].zeta, pts[j].zeta);
-                        coul_erf(zij, dist(&pts[i].r, &pts[j].r)).0
-                    }
-                })
-                .collect()
-        })
-        .collect();
-    Mat::from_fn(n, n, |i, j| rows[i][j])
+    dense_in_place(surf.len(), |i, j| {
+        if i == j {
+            pts[i].zeta * (2.0 / PI).sqrt() / surf.switch[i]
+        } else {
+            let zij = zeta_ij(pts[i].zeta, pts[j].zeta);
+            coul_erf(zij, dist(&pts[i].r, &pts[j].r)).0
+        }
+    })
+}
+
+/// The dense n x n matrix of elements `f(i, j)`, filled column by column in parallel in its own
+/// storage (one matrix's memory: no rows copied in afterwards).
+fn dense_in_place(n: usize, f: impl Fn(usize, usize) -> f64 + Sync) -> Mat<f64> {
+    let mut m = Mat::<f64>::zeros(n, n);
+    m.par_col_chunks_mut(1)
+        .enumerate()
+        .for_each(|(j, mut col)| {
+            for i in 0..n {
+                col[(i, 0)] = f(i, j);
+            }
+        });
+    m
 }
 
 #[inline]
@@ -201,26 +206,17 @@ pub(crate) fn zeta_ij(a: f64, b: f64) -> f64 {
 
 /// D of the surface (dense).
 pub(crate) fn d_matrix(surf: &Surface) -> Mat<f64> {
-    let n = surf.len();
     let pts = &surf.pts;
-    let rows: Vec<Vec<f64>> = (0..n)
-        .into_par_iter()
-        .map(|i| {
-            (0..n)
-                .map(|j| {
-                    if i == j {
-                        -pts[i].zeta * (2.0 / PI).sqrt() / (2.0 * surf.radius_of(i))
-                    } else {
-                        let u = sub(&pts[i].r, &pts[j].r);
-                        let r = norm(&u);
-                        let (_, s1, _) = coul_erf(zeta_ij(pts[i].zeta, pts[j].zeta), r);
-                        -s1 * dot3(&u, &surf.normal[j]) / r
-                    }
-                })
-                .collect()
-        })
-        .collect();
-    Mat::from_fn(n, n, |i, j| rows[i][j])
+    dense_in_place(surf.len(), |i, j| {
+        if i == j {
+            -pts[i].zeta * (2.0 / PI).sqrt() / (2.0 * surf.radius_of(i))
+        } else {
+            let u = sub(&pts[i].r, &pts[j].r);
+            let r = norm(&u);
+            let (_, s1, _) = coul_erf(zeta_ij(pts[i].zeta, pts[j].zeta), r);
+            -s1 * dot3(&u, &surf.normal[j]) / r
+        }
+    })
 }
 
 #[inline]
@@ -237,13 +233,13 @@ pub(crate) fn dot3(a: &[f64; 3], b: &[f64; 3]) -> f64 {
 }
 
 /// Peak bytes of the dense surface matrices of `n` points while [`PcmOperator::new`] builds and
-/// factors them: C-PCM and COSMO hold S twice (its rows and the matrix; the Cholesky factor is in
-/// place), IEF-PCM, SS(V)PE and SMD hold S, D (and D's rows), DA, DAS and K at once.
+/// factors them (each built in its own storage): C-PCM and COSMO hold S (the Cholesky factor is
+/// in place), IEF-PCM, SS(V)PE and SMD hold S, D, DA, DAS and K at once.
 pub fn dense_peak_bytes(model: PcmModel, n: usize) -> f64 {
     let n2 = (n as f64) * (n as f64) * std::mem::size_of::<f64>() as f64;
     match model {
-        PcmModel::Cpcm | PcmModel::Cosmo => 2.0 * n2,
-        PcmModel::Iefpcm | PcmModel::Ssvpe | PcmModel::Smd => 6.0 * n2,
+        PcmModel::Cpcm | PcmModel::Cosmo => n2,
+        PcmModel::Iefpcm | PcmModel::Ssvpe | PcmModel::Smd => 5.0 * n2,
     }
 }
 

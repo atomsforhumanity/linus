@@ -126,8 +126,10 @@ impl CalcContext {
     /// `start` gives, and the molecular grid, which the XC term's setup then finds built). A
     /// device J/K's setup runs mostly on the device: the host's setup runs beside it, each on
     /// its share of the session's threads ([`threads::split_beside`]; with one thread, and with
-    /// the CPU's J/K, one after another). The shell pairs `pairs` are released once both are
-    /// done (a device PCM's setup releases them after screening them).
+    /// the CPU's J/K, one after another), and the device kernels the J/K setup queues compile
+    /// after both, on all of the threads (timed as `jk_setup_kernels`, their count the resource
+    /// `jk_setup_kernels_compiled`; a kernel it launches during its setup compiles the queue then). The shell pairs `pairs` are released once both
+    /// are done (a device PCM's setup releases them after screening them).
     pub(crate) fn scf_setups(
         &self,
         pairs: Arc<PairSet>,
@@ -150,13 +152,34 @@ impl CalcContext {
         {
             Some((beside, own)) => {
                 let mut th = Timers::default();
+                let device = self.backend.provider();
                 let (host, jk) = rayon::join(
                     || threads::on_pool(beside, || host(&mut th)),
-                    || threads::on_pool(own, || self.scf_jk_term(&pairs, setup, timers)),
+                    || {
+                        threads::on_pool(own, || {
+                            let mut jk = None;
+                            let mut run = || jk = Some(self.scf_jk_term(&pairs, setup, timers));
+                            match device {
+                                Some(d) => d.deferring_kernel_compiles(&mut run),
+                                None => run(),
+                            }
+                            jk.unwrap_or_else(|| {
+                                Err(LinusError::Internal(
+                                    "the SCF's J/K setup did not run".into(),
+                                ))
+                            })
+                        })
+                    },
                 );
                 timers.merge(&th);
                 let jk = jk?;
-                (host?, jk)
+                let host = host?;
+                // the kernels the J/K setup queued, on all of the session's threads
+                if let Some(d) = device {
+                    let n = timers.time("jk_setup_kernels", || d.compile_deferred_kernels())?;
+                    timers.resource("jk_setup_kernels_compiled", n as f64);
+                }
+                (host, jk)
             }
             None => {
                 let jk = self.scf_jk_term(&pairs, setup, timers)?;
@@ -299,7 +322,9 @@ impl CalcContext {
 
     /// The J/K's fit before the first iteration ([`ScfJk::fit`]; module docs): a J/K that does
     /// not fit is replaced by the CPU's (its setup's record replacing the device's), with the
-    /// reason recorded.
+    /// reason recorded, or refused where the CPU's would break the memory plan
+    /// ([`CalcContext::device_declined`]: a default J/K switched to the device's `jk: exact`, or
+    /// `jk: exact`'s CPU J/K beyond the memory the calculation may hold).
     pub(crate) fn fit_scf_terms(
         &self,
         terms: ScfTerms,
@@ -325,9 +350,10 @@ impl CalcContext {
             }
             Setup::Declined(why) => why,
         };
-        self.note_setup(Family::Jk, Some(why));
-        // the device's J/K goes before the CPU's is set up
+        // the device's J/K goes before the CPU's is set up (and before a refusal counts what
+        // the other engines hold)
         drop(jk);
+        self.device_declined(Family::Jk, why)?;
         let pairs = timers.time("pairs", || {
             self.integrals
                 .pairs(&self.basis, linus_ints::DerivOrder::Zero)

@@ -113,6 +113,21 @@ pub enum PairScheme {
     Ssf { half: f64 },
 }
 
+/// What Becke's partition computes a pair's values from ([`Partitioner::pair_params`]): the atoms'
+/// positions, the size adjustment's radii (square roots for Treutler's) and their reciprocals,
+/// whether the adjustment applies, and per atom its class for TreutlerBeyondRow2's rule (0
+/// hydrogen, 1 up to neon, 2 beyond; only the pairs of classes 0 and 2 are adjusted; empty: every
+/// pair). 1/R_ij = 1 / sqrt((x_i - x_j)^2 + (y_i - y_j)^2 + (z_i - z_j)^2) and
+/// a_ij = 0.25 (rad_j inv_rad_i - rad_i inv_rad_j), clipped to [-1/2, 1/2].
+#[derive(Clone, Debug)]
+pub struct PairParams {
+    pub xyz: Vec<[f64; 3]>,
+    pub rad: Vec<f64>,
+    pub inv_rad: Vec<f64>,
+    pub adjust: bool,
+    pub light: Vec<u8>,
+}
+
 /// The atoms and per-pair factors of an unscreened partition, row-major n x n: `inv_r[i n + j]`
 /// = 1/R_ij (1/f(R_ij) for LKO), `a[i n + j]` the size adjustment a_ij (empty: none).
 #[derive(Clone, Debug)]
@@ -429,6 +444,22 @@ impl Partitioner {
     /// Whether this partitioner uses exact distance screening.
     pub fn is_screened(&self) -> bool {
         self.screened
+    }
+
+    /// What Becke's partition computes its pairs' values from when it is not screened and has
+    /// two atoms or more (None otherwise: other schemes), for an evaluation elsewhere (a device)
+    /// that computes 1/R_ij and a_ij as the partition does ([`PairParams`]).
+    pub fn pair_params(&self) -> Option<PairParams> {
+        if self.screened || self.natm() < 2 || self.kind != Kind::Becke {
+            return None;
+        }
+        Some(PairParams {
+            xyz: self.xyz.clone(),
+            rad: self.rad.clone(),
+            inv_rad: self.inv_rad.clone(),
+            adjust: self.adjust,
+            light: self.light.clone(),
+        })
     }
 
     /// What [`Self::weights_block`] computes with when it is not screened and has two atoms or

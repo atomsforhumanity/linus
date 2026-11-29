@@ -14,7 +14,7 @@ class JkSettings(TypedDict, total=False):
     """The J/K approximation."""
 
     kind: Literal["exact", "df", "rij_snk", "rij_cgk"]
-    """The approximation: `df` (density fitting of J and K with the calculation's auxiliary basis, `aux`; synonyms `ri`, `rijk`), `exact` four-center integrals, `rij_snk` (density-fitted J with seminumerical K, ORCA's RIJCOSX; synonym `rijcosx`) or `rij_cgk` (density-fitted J with compensated grid-based K: exact exchange of the SAD densities, the rest on the grid `k_grid` with a symmetric overlap fit; energies and gradients)."""
+    """The approximation: `df` (density fitting of J and K with the calculation's auxiliary basis, `aux`; synonyms `ri`, `rijk`), `exact` four-center integrals, `rij_snk` (density-fitted J with seminumerical K, ORCA's RIJCOSX; synonym `rijcosx`) or `rij_cgk` (density-fitted J with compensated grid-based K: exact exchange of the SAD densities, the rest on the grid `k_grid` with a symmetric overlap fit; energies and gradients). Unset on a GPU (no `jk` setting given), a hybrid or Hartree-Fock whose DF tensors fit neither the card (`device_memory_gib`, else 95 % of its memory) nor host memory (`memory_gib`, else the machine's) runs the device's integral-direct `exact` instead of being refused, where it fits the card and every given setting takes effect with it ([gpu.md](gpu.md); `resolved.reasons["jk.kind"]`)."""
     aux: str
     """The auxiliary basis of `df` and of the J of `rij_snk` and `rij_cgk`. `auto`: def2-universal-jkfit for energies and gradients, `cc-pvtz-jkfit|def2-universal-jkfit` for Hessians (df, rij_cgk); def2-universal-jfit (rij_snk). `"a|b"` takes each element from the first set that has it."""
     k_grid: str | int | dict[str, Any]
@@ -22,7 +22,7 @@ class JkSettings(TypedDict, total=False):
     screening: float
     """Screening threshold of the exact four-center integrals (derivatives use at most 1e-12)."""
     exact_storage: Literal["auto", "direct", "incore"]
-    """Where `exact` keeps its integrals: `direct` (recomputed in every Fock build) or `incore` (all held in memory: tiny systems and tests). `auto`: direct."""
+    """Where `exact` keeps its integrals: `direct` (recomputed in every Fock build) or `incore` (all held in memory: tiny systems and tests; on the CPU, also with a GPU). `auto`: direct."""
     df_storage: Literal["auto", "f64", "f48", "f40", "f32"]
     """Storage format of `df`'s three-index exchange tensor: `f64`, or the compressed `f48` (relative error at most 9e-13), `f40` (2e-10), `f32` (6e-8). `auto`: f64; a memory budget too small for it is a `host_memory` error that names the `memory_gib` needed (the compressed formats only when set, so memory never changes the arithmetic)."""
     df_long_range: Literal["auto", "stored", "one_sided"]
@@ -54,9 +54,9 @@ class PrecisionSettings(TypedDict, total=False):
     """The arithmetic."""
 
     fp64: Literal["auto", "native", "emulated"]
-    """How the GPU reaches FP64 accuracy in the density-fitted exchange GEMMs: `native` (the FP64 units) or `emulated` (FP64 emulation on INT8 tensor cores). `auto`: native on FP64-rich cards (A100, H100/H200) and the CPU, emulated on the others (D27)."""
+    """How the GPU reaches FP64 accuracy in the density-fitted exchange GEMMs and fit: `native` (the FP64 units) or `emulated` (FP64 emulation on INT8 tensor cores; an input error where no family on the device can emulate, as with `jk: "exact"`, whose J/K is native FP64). `auto`: native on FP64-rich cards (A100, H100/H200) and the CPU, emulated on the others (D27) where an emulation runs on the device, else native (`resolved.settings` says which ran). `native` is valid wherever a device runs."""
     fp32: Literal["auto", "off", "on"]
-    """Where FP32 arithmetic may run outside the SCF loop: `off` (nowhere: FP64 throughout, VV10's pair sums too) or `on` (also the GPU's XC gradient, CPKS kernel, Hessian XC and VV10 gradient products). `auto`: linus's validated uses (the single-precision exchange of large RI responses, the GPU's CPKS and VV10 kernels with it, VV10's pair sums in double-float)."""
+    """Where FP32 arithmetic may run outside the SCF loop: `off` (nowhere: FP64 throughout, VV10's pair sums too) or `on` (also the GPU's XC gradient, CPKS kernel, Hessian XC and VV10 gradient products; an input error where no family on the device has an FP32 path, such as a Hartree-Fock gradient). `auto`: linus's validated uses (the single-precision exchange of large RI responses, the GPU's CPKS and VV10 kernels with it, VV10's pair sums in double-float). `off` is valid wherever a device runs."""
     response: Literal["auto", "fp32", "fp64"]
     """The arithmetic of the RI response exchange (CPHF/CPKS): `fp32` or `fp64` (synonyms `single`, `double`). `auto`: as `fp32` says (with `off`, fp64; else single precision in large RI Hessians unless `response.tol` is below 1e-6; on the GPU, the card's rule, docs/gpu.md)."""
 
@@ -108,15 +108,15 @@ class ScfSettings(TypedDict, total=False):
     g_tol: Literal["auto"] | float
     """The orbital gradient max|F_ai| below which the SCF may stop (PySCF's norm with the `pyscf` preset; overrides the preset's). `auto`: the preset's."""
     max_iter: int
-    """Iterations at most: the SCF's whole budget, the escalation's included."""
+    """Iterations at most: the SCF's whole budget, the escalation's included. One Fock build each; an escalation's Newton step (`newton_window`) is one iteration with up to 20 more builds for its Hessian-vector products."""
     guess: Literal["sad", "core"]
     """The initial guess: `sad` (superposition of atomic densities) or `core`."""
     stability: Literal["auto", "off", "always"]
     """The stability of UHF/UKS determinants: `auto` (the probes below, and a full analysis with descent when one fires or the SCF looks like a saddle point), `off` (no probe or analysis) or `always` (a full analysis of every converged determinant)."""
     stability_probe: Literal["auto"] | int
-    """Davidson products of the open-shell probe of a converged UHF/UKS determinant (0: off, else at least 2; a negative mode starts the full analysis). `auto`: 2 at a session's first geometry, none at later ones unless the gap trigger fires."""
+    """Davidson products of the open-shell probe of a converged UHF/UKS determinant per irrep searched (0: off, else at least 2; a negative mode starts the full analysis), and one more for each vector of a degenerate start beyond the first (the pairs between degenerate orbitals). `auto`: 2 at a session's first geometry, none at later ones unless the gap trigger fires."""
     stability_closed_probe: Literal["auto"] | int
-    """Davidson products of the closed-shell probe of a converged RHF/RKS point whose HOMO-LUMO gap is below `stability_closed_gap` (towards a broken-symmetry UHF/UKS solution; a warning only, the result is unchanged; 0: off, else at least 2). `auto`: 2 for Kohn-Sham DFT at a session's first geometry, none for Hartree-Fock."""
+    """Davidson products of the closed-shell probe of a converged RHF/RKS point whose HOMO-LUMO gap is below `stability_closed_gap` (towards a broken-symmetry UHF/UKS solution; a warning only, the result is unchanged; 0: off, else at least 2) per irrep searched, and one more for each vector of a degenerate start beyond the first (the pairs between degenerate orbitals). `auto`: 2 for Kohn-Sham DFT at a session's first geometry, none for Hartree-Fock."""
     stability_closed_gap: float
     """The HOMO-LUMO gap below which the closed-shell probe runs."""
     stability_max: int
@@ -124,7 +124,7 @@ class ScfSettings(TypedDict, total=False):
     stability_saddle_check: float
     """A converged UHF/UKS energy this far above the lowest one the SCF visited triggers a stability analysis (0: off)."""
     stability_hessian_check: int
-    """Davidson products per irrep of the check of the lowest orbital-Hessian eigenvalue before an open-shell Hessian: the stability probe of every converged point of its SCF runs with at least these (a negative mode is followed, as the probe's is; a degenerate solution, or a negative mode no step lowers, is flagged with a warning; 0: off, else at least 2)."""
+    """Davidson products per irrep of the check of the lowest orbital-Hessian eigenvalue before an open-shell Hessian: the stability probe of every converged point of its SCF runs with at least these (a negative mode is followed, as the probe's is; a degenerate solution, or a negative mode no step lowers, is flagged with a warning; 0: off, else at least 2), and one more for each vector of its start beyond the first (from 6 products on, the start is wide: the irrep's lowest pairs, the pairs between degenerate orbitals as vectors of their own)."""
     diis_space: int
     """The size of the DIIS subspace."""
     diis_start: int
@@ -152,13 +152,15 @@ class ScfSettings(TypedDict, total=False):
     two_cycle: bool
     """When the energy cycles between two determinants, quasi-Newton steps replace DIIS (once per SCF)."""
     plateau_window: int
-    """An SCF whose energy and orbital gradient stayed on a plateau over this many iterations when its escalation comes due, or at `max_iter`, is accepted with the warning `loosely_converged`; under accuracy targets only when the estimates of its final orbital gradient meet them (0: off)."""
+    """An SCF that stayed on a plateau over this many iterations when its escalation comes due, or at `max_iter`, is accepted with the warning `loosely_converged` (`scf.outcome` `plateau`): over the window the energy's spread stays below 100 `e_tol` and the orbital gradient (max|F_ai|, PySCF's norm with the `pyscf` preset) below min(1000 `g_tol`, 1e-6); under accuracy targets only when the estimates of its final orbital gradient meet them (0: off)."""
     escalate: bool
     """An SCF whose DIIS stagnates (`stagnation_window`) or blows up (`blowup_window`), or that has spent 2/3 of `max_iter`, restarts once from the lowest-energy orbitals it visited, with quasi-Newton steps, for the rest of `max_iter`."""
     stagnation_window: int
     """Iterations without a new lowest energy after which the escalation starts (0: only at 2/3 of `max_iter`)."""
     blowup_window: int
     """Iterations in a row of a DIIS blow-up (the energy more than 1 Eh above the lowest visited, max|F_ai| more than 10 times the smallest) after which the escalation starts (0: off)."""
+    newton_window: int
+    """Iterations of the escalation without a lower max|F_ai| after which its steps are trust-region Newton steps on the exact orbital Hessian, for the rest of `max_iter` (0: off). Each such step is one iteration and takes up to 20 more Fock builds for its Hessian-vector products (counted in `scf.fock_builds`)."""
     lindep: float
     """Canonical orthogonalization: overlap eigenvalues at or below this (absolute) drop their functions; fewer orbitals left than occupied ones is an input error (in (0, 1))."""
 
@@ -231,7 +233,7 @@ class BackendSettings(TypedDict, total=False):
     df_j: Literal["auto", "stored", "direct"]
     """The engine of the SCF's density-fitted J on a GPU: `stored` (the DF engine's three-index tensor, on the device or streamed from host memory) or `direct` (no stored tensor: the integrals recomputed in every build; where J needs no tensor for anything else: jk df with a pure functional, or the J of jk rij_cgk, without an implicit solvent). `auto`: direct where the tensor would not stay on the device beside the other engines, else stored."""
     nuclear_attraction: Literal["auto", "gpu", "cpu"]
-    """Where the SCF's nuclear attraction V is computed beside a GPU's J/K setup: `gpu` (the device PCM engine's pair x point integrals) or `cpu`. `auto`: the GPU when the kept shell pairs times the point charges reach 2e8 (about a second of the host's: large molecules), else the CPU. The overlap, kinetic energy and ECPs stay on the CPU."""
+    """Where the SCF's nuclear attraction V is computed beside a GPU's J/K setup, and a gradient's nuclear-attraction term with a GPU open: `gpu` (the device PCM engine's pair x point integrals, their derivatives for the gradient) or `cpu`. `auto`: the GPU when the kept shell pairs times the point charges reach 2e8 (about a second of the host's: large molecules), else the CPU. The overlap, kinetic energy and ECPs and their derivatives stay on the CPU."""
     kernel_cache: str
     """Where a GPU backend keeps its compiled kernels between runs: a directory or `off` (memory only). `auto`: `$LINUS_GPU_CACHE`, else `$XDG_CACHE_HOME/linus/gpu-kernels`, else `~/.cache/linus/gpu-kernels`."""
 

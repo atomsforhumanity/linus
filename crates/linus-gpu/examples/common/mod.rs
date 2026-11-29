@@ -67,13 +67,66 @@ pub fn orbitals(n: usize, o: usize, seed: u64) -> Vec<f64> {
     c
 }
 
-/// f C C^T of the first `o` columns of `c` (n x n, column-major).
+/// f C C^T of the first `o` columns of `c` (n x n, column-major). Each element sums over k in
+/// order, so the bits do not depend on the threads (the rows of C are copied out contiguous
+/// first: a large system's density took minutes with C's strided columns).
 pub fn density(c: &[f64], n: usize, o: usize, f: f64) -> Vec<f64> {
-    let mut d = vec![0.0; n * n];
-    for j in 0..n {
+    use rayon::prelude::*;
+    let mut ct = vec![0.0; n * o];
+    for k in 0..o {
         for i in 0..n {
-            d[i + j * n] = f * (0..o).map(|k| c[i + k * n] * c[j + k * n]).sum::<f64>();
+            ct[i * o + k] = c[i + k * n];
         }
     }
+    let mut d = vec![0.0; n * n];
+    d.par_chunks_mut(n).enumerate().for_each(|(j, col)| {
+        let cj = &ct[j * o..(j + 1) * o];
+        for (i, x) in col.iter_mut().enumerate() {
+            let ci = &ct[i * o..(i + 1) * o];
+            *x = f * ci.iter().zip(cj).map(|(a, b)| a * b).sum::<f64>();
+        }
+    });
     d
+}
+
+/// The density of the integral-direct benchmarks (row-major, symmetric, of `basis`): with
+/// `--orbitals FILE --nocc N` on the command line, `f` C C^T of the N orbitals in FILE (nbf x N
+/// column-major f64, little endian, e.g. converged orbitals from linus's `output.orbitals`);
+/// else the overlap matrix with a small fixed random perturbation (a density's decay, steeper
+/// than a converged one's; `f` not applied).
+pub fn bench_density(
+    args: &[String],
+    basis: &linus_gpu::cpu::BasisSet,
+    f: f64,
+) -> Result<Vec<f64>, Box<dyn std::error::Error>> {
+    let n = basis.nbf;
+    if let Some(file) = arg(args, "--orbitals") {
+        let nocc: usize = arg(args, "--nocc").ok_or("--nocc N")?.parse()?;
+        let raw = std::fs::read(file)?;
+        if raw.len() != 8 * n * nocc {
+            return Err(format!("{} bytes, expected {}", raw.len(), 8 * n * nocc).into());
+        }
+        let c: Vec<f64> = raw
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|b| f64::from_le_bytes(*b))
+            .collect();
+        return Ok(density(&c, n, nocc, f));
+    }
+    let (s, _) = linus_ints::reference::oneshot::overlap_kinetic(basis);
+    let mut x = 0x9e3779b97f4a7c15u64;
+    let mut d = vec![0.0; n * n];
+    for i in 0..n {
+        for j in 0..=i {
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            let r = (x.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 11) as f64 / 9.0072e15;
+            let v = s[i * n + j] * (1.0 + 0.3 * (r - 0.5));
+            d[i * n + j] = v;
+            d[j * n + i] = v;
+        }
+    }
+    Ok(d)
 }

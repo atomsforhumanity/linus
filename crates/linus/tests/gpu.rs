@@ -108,6 +108,34 @@ fn energies_match_the_cpu() {
     }
 }
 
+/// `precision.fp64: auto` resolves from what ran, as the record's `precision` does: on
+/// any card, `emulated` in `resolved.settings` exactly where the record says an emulation ran (a
+/// pure functional's direct DF-J and `jk: exact` have no emulated path; the density-fitted
+/// exchange emulates on FP64-poor cards).
+#[test]
+fn the_settings_and_the_record_agree_on_emulation() {
+    let mut exact = base("hf");
+    exact["jk"] = json!("exact");
+    for (opts, backend) in [
+        (base("pbe"), json!({"kind": "gpu", "df_j": "direct"})),
+        (base("pbe"), json!("gpu")),
+        (base("b3lyp"), json!("gpu")),
+        (exact, json!("gpu")),
+    ] {
+        let Some(mut c) = calc_with(0, 1, opts.clone(), backend) else {
+            return;
+        };
+        let r = c.run(CalcType::Energy).unwrap();
+        let b = backend_json(&c);
+        let fp64 = &r.resolved.settings["precision"]["fp64"];
+        assert_eq!(
+            b["precision"] == "emulated",
+            fp64 == "emulated",
+            "{opts}: settings {fp64}, record {b}"
+        );
+    }
+}
+
 /// `auto` takes the device; emulated FP64 exchange (the Ozaki scheme, 7 slices, the tensor
 /// pre-sliced) and the Ozaki fit of the density-fitting setup stay within round-off of FP64
 /// with the same SCF iterations, for the SCF and the response J/K of a Hessian (its exchange on

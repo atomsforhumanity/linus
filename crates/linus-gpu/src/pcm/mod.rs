@@ -498,6 +498,73 @@ mod device {
     }
 
     impl GpuPcmInts {
+        /// The device bytes [`GpuPcmInts::new`] takes (its data and work, as `PcmIntsBytes`
+        /// counts them) for
+        /// the integrals [`PcmIntsHost::with_pairs`] would pack for `basis`, `pairs`, `points`
+        /// and `pair_thresh` (with the derivatives' arrays with `derivatives`), on a device of
+        /// `sm_count` multiprocessors: the same screening and chunking, counted without packing
+        /// (each kept pair's primitives as the pair set holds them, at linus-ints'
+        /// `PRIM_PAIR_CUT`), for a plan's device estimate.
+        pub fn bytes_for(
+            basis: &BasisSet,
+            pairs: &PairSet,
+            points: &[PcmPoint],
+            pair_thresh: f64,
+            derivatives: bool,
+            sm_count: usize,
+        ) -> usize {
+            let npts = points.len();
+            let gmax = points.iter().map(|p| p.sqrt_self()).fold(0.0, f64::max);
+            let q = pairs.schwarz();
+            let sh = &basis.shells;
+            let mut nprim = [0usize; MAX_L + 1];
+            let mut e_len = 0usize;
+            let mut d_len = 0usize;
+            for (k, &qk) in q.iter().enumerate().take(pairs.len()) {
+                let pr = pairs.pair(k);
+                if pr.nprim == 0 || qk * gmax * 2.0 < pair_thresh {
+                    continue;
+                }
+                let (l1, l2) = {
+                    let (a, b) = (sh[pr.sa].l, sh[pr.sb].l);
+                    (a.max(b), a.min(b))
+                };
+                if l1 + l2 > MAX_L {
+                    continue;
+                }
+                nprim[l1 + l2] += pr.nprim;
+                e_len += pr.nprim * e_pattern(l1, l2, None).len();
+                if derivatives {
+                    d_len += pr.nprim
+                        * (0..6)
+                            .map(|s| e_pattern(l1, l2, Some((s / 3, s % 3))).len())
+                            .sum::<usize>();
+                }
+            }
+            let f = std::mem::size_of::<f64>();
+            let target = BLOCKS_PER_SM * sm_count.max(1);
+            let t = THREADS as usize;
+            let mut data = f * (boys_table().len() + 5 * npts) + f * (e_len + d_len);
+            let mut work = 0;
+            let mut nblocks = 0;
+            for (l, &n) in nprim.iter().enumerate() {
+                if n == 0 {
+                    continue;
+                }
+                nblocks += n.div_ceil(t);
+                let (_, nch) = chunking(n.div_ceil(t), npts, target);
+                let nh = nherm(l);
+                data += f * 4 * n;
+                work += f * (n * nh + nch * n * nh + usize::from(nch > 1) * n * nh);
+                if derivatives {
+                    let nh1 = nherm(l + 1);
+                    work += f * (nch * n * nh1 + usize::from(nch > 1) * n * nh1);
+                }
+            }
+            work += f * (nblocks * npts).max(1) * if derivatives { 4 } else { 1 };
+            data + work
+        }
+
         /// Uploads `host` and compiles the kernels of its degrees.
         pub fn new(gpu: &Gpu, host: &PcmIntsHost) -> Result<GpuPcmInts, GpuError> {
             let mut bytes = PcmIntsBytes::default();

@@ -382,8 +382,37 @@ impl Solver {
         method: EighMethod,
         slots: usize,
     ) -> Result<EighPlan, GpuError> {
-        let ni = i32::try_from(n).map_err(|_| GpuError::Contract("eigh: n exceeds i32".into()))?;
-        let mut plan = EighPlan {
+        let mut plan = Self::eigh_unsized(gpu, n, method, slots)?;
+        let (work_bytes, host) = self.eigh_query(&mut plan)?;
+        plan.work = gpu.alloc_zeros::<f64>(work_bytes.div_ceil(8).max(1))?;
+        plan.work_bytes = work_bytes;
+        plan.host = vec![0u8; host];
+        Ok(plan)
+    }
+
+    /// The device bytes of [`Self::eigh_plan`]'s plan ([`EighPlan::bytes`]) from cuSOLVER's size
+    /// query alone, its workspace not allocated: for a caller that sizes the device's memory
+    /// ahead of the plan.
+    pub fn eigh_workspace_bytes(
+        &self,
+        gpu: &Gpu,
+        n: usize,
+        method: EighMethod,
+        slots: usize,
+    ) -> Result<usize, GpuError> {
+        let mut plan = Self::eigh_unsized(gpu, n, method, slots)?;
+        let (work_bytes, _) = self.eigh_query(&mut plan)?;
+        Ok(8 * work_bytes.div_ceil(8).max(1) + 4 * plan.info.len())
+    }
+
+    /// A plan without its workspace (one element).
+    fn eigh_unsized(
+        gpu: &Gpu,
+        n: usize,
+        method: EighMethod,
+        slots: usize,
+    ) -> Result<EighPlan, GpuError> {
+        Ok(EighPlan {
             n,
             method,
             work: gpu.alloc_zeros::<f64>(1)?,
@@ -392,9 +421,16 @@ impl Solver {
             info: gpu.alloc_zeros::<i32>(slots.max(1))?,
             params: std::ptr::null_mut(),
             syevj: std::ptr::null_mut(),
-        };
+        })
+    }
+
+    /// The device workspace (bytes) and host workspace (bytes) `plan`'s method needs for its n,
+    /// creating the method's parameter objects in `plan`.
+    fn eigh_query(&self, plan: &mut EighPlan) -> Result<(usize, usize), GpuError> {
+        let n = plan.n;
+        let ni = i32::try_from(n).map_err(|_| GpuError::Contract("eigh: n exceeds i32".into()))?;
         // SAFETY (the size queries): they read only the dimensions (null matrix pointers).
-        match method {
+        match plan.method {
             EighMethod::Syevd => {
                 let mut lwork = 0;
                 unsafe {
@@ -411,8 +447,7 @@ impl Solver {
                 }
                 .result()
                 .map_err(err(&self.meter, "syevd_bufferSize"))?;
-                plan.work = gpu.alloc_zeros::<f64>(lwork.max(1) as usize)?;
-                plan.work_bytes = 8 * lwork.max(1) as usize;
+                Ok((8 * lwork.max(1) as usize, 0))
             }
             EighMethod::Xsyevd => {
                 unsafe { cs::cusolverDnCreateParams(&mut plan.params) }
@@ -438,9 +473,7 @@ impl Solver {
                 }
                 .result()
                 .map_err(err(&self.meter, "Xsyevd_bufferSize"))?;
-                plan.work = gpu.alloc_zeros::<f64>(dev.div_ceil(8).max(1))?;
-                plan.work_bytes = dev;
-                plan.host = vec![0u8; host];
+                Ok((dev, host))
             }
             EighMethod::Syevj => {
                 unsafe { cs::cusolverDnCreateSyevjInfo(&mut plan.syevj) }
@@ -465,11 +498,9 @@ impl Solver {
                 }
                 .result()
                 .map_err(err(&self.meter, "syevj_bufferSize"))?;
-                plan.work = gpu.alloc_zeros::<f64>(lwork.max(1) as usize)?;
-                plan.work_bytes = 8 * lwork.max(1) as usize;
+                Ok((8 * lwork.max(1) as usize, 0))
             }
         }
-        Ok(plan)
     }
 
     /// Queues the eigendecomposition of the symmetric n x n matrix `a` (column-major; the lower

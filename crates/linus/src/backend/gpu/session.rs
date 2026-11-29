@@ -162,3 +162,65 @@ impl CalcContext {
         }
     }
 }
+
+/// The host bytes of the SCF's density-fitting data (`DfShared`) for an SCF converged for
+/// `purpose` ([`CalcContext::hand_off_df`]'s kinds), sized before any work as
+/// `DfShared::host_bytes` and `DfShared::staged_bytes` count them: the layout's stored rows (12
+/// bytes each) and its pairs' Hermite expansions and primitive data (`Pair3c`: nab
+/// nherm(la + lb) + 6 values a primitive), the packed records of each kind (`Eri3cHost`: each
+/// primitive's record, `ClassShape::rec` values, every primitive of the pair: at most what the
+/// derivative records' primitive threshold keeps) with their per-pair offsets, rows and atoms,
+/// the metric (naux^2 values), and for a derivative's hand-off the page-locked copies of the
+/// records and the metric. The kept pairs are the layout's (`linus_ints::eri3c::df_kept_pairs`
+/// at the density-fitting pair threshold).
+pub(crate) fn df_host_bytes(cx: &CalcContext, aux: &BasisSet, purpose: Purpose) -> usize {
+    use linus_gpu::kernels::eri3c_class::ClassShape;
+    use linus_ints::core::hermite::nherm;
+    use linus_ints::DerivOrder;
+    let qmax = linus_ints::eri3c::Aux3c::new(aux).qmax;
+    let cut = linus_ints::eri3c::DfThresholds::default().pair;
+    let pairs = cx.integrals.pairs(&cx.basis, DerivOrder::Zero);
+    let kept = linus_ints::eri3c::df_kept_pairs(&pairs, qmax, cut);
+    let rows = linus_ints::eri3c::DfRows::new(&cx.basis, &pairs, &kept);
+    let on = |k| cx.placement(k) == Some(crate::driver::backend::Placement::Device);
+    let mut kinds = vec![Eri3cKind::Integrals];
+    if CalcContext::keeps_handoff(purpose) && on(Family::GradientJk) {
+        kinds.push(Eri3cKind::Derivatives);
+    }
+    if purpose == Purpose::Hessian && on(Family::HessianJk) {
+        if !kinds.contains(&Eri3cKind::Derivatives) {
+            kinds.push(Eri3cKind::Derivatives);
+        }
+        kinds.push(Eri3cKind::Hessian);
+    }
+    // each kind's record length per primitive, by class (la >= lb)
+    let rec: Vec<Vec<usize>> = kinds
+        .iter()
+        .map(|&k| {
+            (0..=4)
+                .flat_map(|la| (0..=la).map(move |lb| (la, lb)))
+                .map(|(la, lb)| ClassShape::new(la, lb, 0, k).rec)
+                .collect()
+        })
+        .collect();
+    let cidx = |la: usize, lb: usize| la * (la + 1) / 2 + lb;
+    let (mut expansions, mut records) = (0usize, vec![0usize; kinds.len()]);
+    for &i in &kept {
+        let p = pairs.pair(i);
+        let (la, lb) = (cx.basis.shells[p.sa].l, cx.basis.shells[p.sb].l);
+        let (l1, l2) = (la.max(lb), la.min(lb));
+        if l1 > 4 {
+            continue;
+        }
+        let nab = cx.basis.shells[p.sa].nfunc() * cx.basis.shells[p.sb].nfunc();
+        expansions += 8 * p.nprim * (nab * nherm(l1 + l2) + 6);
+        for (r, k) in records.iter_mut().zip(&rec) {
+            // the records, then the pair's primitive offset, output rows and strides, atoms
+            *r += 8 * p.nprim * k[cidx(l1, l2)] + 4 + 32 + 8;
+        }
+    }
+    let metric = 8 * aux.nbf * aux.nbf;
+    let packed: usize = records.iter().sum();
+    let staged = if kinds.len() > 1 { packed + metric } else { 0 };
+    12 * rows.nx + expansions + packed + metric + staged
+}

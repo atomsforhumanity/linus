@@ -10,9 +10,8 @@ default; Python `grid="auto"`):
 | CPKS kernel inside Hessians | `linus:1` (meta-GGAs: `linus:2`) | The response kernel of GGAs and hybrids tolerates coarse grids (< 0.005 cm⁻¹ change); a meta-GGA's does not (r2SCAN on linus:1: frequencies up to 14 cm⁻¹ from linus:4, on linus:2 up to 9); with PySCF, ORCA and Psi4 XC grids the kernel uses the XC grid, as those programs do (`grid.kernel: auto` follows the XC grid's family); set with `grid.kernel` |
 | VV10 of wB97M-V, wB97X-V, B97M-V | `linus:1` | Sub-µEh VV10 errors at the point count of ORCA 6.0.0's DefGrid3 NL grid; see [VV10 grids](#vv10-nonlocal-correlation-grids); set with `grid.nlc` |
 
-The energy/gradient default was reviewed on 2026-11-07 and kept at PySCF level 3 (decision
-recorded in the "linus engineering log" artifact, which is AFH-internal and not part of this
-repository; the measurements are in the tables below).
+The energy/gradient default was reviewed on 2026-11-07 and kept at PySCF level 3 (the
+measurements are in the tables below).
 
 ## When to switch to `linus:2` for speed
 

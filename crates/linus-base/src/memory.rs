@@ -52,8 +52,32 @@ impl Process {
 }
 
 /// The host memory a process takes beside its baseline once it has opened a device: the CUDA
-/// context, the driver's and the libraries' (cuBLAS, cuSOLVER, NVRTC) host allocations.
-pub const DEVICE_HOST_BYTES: usize = 640 << 20;
+/// context, the driver's and the libraries' (cuBLAS, cuSOLVER, NVRTC) host allocations and
+/// code, and the small device kernels (the XC, grid, SCF-loop and solvent ones: up to 5 MiB of
+/// images). The integral kernels' modules and the kernel compiles come on top (the plan sizes
+/// them: `linus::driver::needs`'s device parts, [`KERNEL_COMPILE_BYTES`]). Measured as the least
+/// that holds every `jk: exact` gradient of the exact-J/K sweep beside its other parts (0.44 GiB
+/// on the H200s, 0.43 on an RTX PRO 6000; 18,054 runs without kernel compiles), rounded up.
+pub const DEVICE_HOST_BYTES: usize = 480 << 20;
+
+/// The host memory of one device kernel compile while it runs (NVRTC's working set, ptxas
+/// within it), the largest of `jk: exact`'s kernels': a device phase's need counts one compile
+/// of the largest of the kernel families it may compile, and the memory beside the largest need
+/// holds the rest that run at once (an engine's kernels compile several at a time,
+/// `linus_gpu::Gpu::compile_batch`, as many as fit; `linus::driver::needs` has the other
+/// families'). Measured with NVRTC 13.1 on each module of the sweep's calculations, compiled
+/// alone with CUDA's compute cache off (`CUDA_CACHE_DISABLE=1`: a cached assembly takes a
+/// fraction of the memory): at most 392 MiB (the exchange kernel of (ff|ff) for sm_90; 303 MiB
+/// for sm_120); rounded up.
+pub const KERNEL_COMPILE_BYTES: usize = 400 << 20;
+
+/// The CUDA driver's host memory per byte of a loaded device kernel's image: it keeps a copy of
+/// each module for loading its functions lazily and adds each function's data as it loads.
+/// Measured by loading a calculation's modules with the driver API alone (VmRSS): 1.08 times
+/// the images on load and 1.44 times once every function had loaded for the 278 modules (286
+/// MiB) of an f-shell range-separated `jk: exact` gradient on an RTX PRO 6000, 1.52 times for
+/// the 99 modules (61 MiB) of a def2-SVP hybrid's; rounded up.
+pub const MODULE_HOST_PER_IMAGE: f64 = 1.5;
 
 /// One part of a phase's need: what it is and its bytes (serialized in GiB as `gib`).
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]

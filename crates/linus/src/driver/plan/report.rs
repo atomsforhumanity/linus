@@ -353,6 +353,7 @@ impl Session {
             // decided at the J/K's setup, from the screened tensor's size (not before a run)
             df_j: None,
             nuclear_attraction,
+            emulated: None,
         });
         let placement = Family::ALL
             .into_iter()
@@ -397,6 +398,29 @@ impl Session {
             device_limit: device.map(|d| d.memory.limit),
             jk_on_device: self.cx.placement(Family::Jk) == Some(Placement::Device),
             gridk: self.cx.gridk_memory()?,
+            threads: self.cx.plan.threads(),
+            deriv_pairs: if calctype == CalcType::Gradient {
+                self.cx.derivative_pairs_bytes()
+            } else {
+                0
+            },
+            pcm_reserved: self
+                .cx
+                .scf_memory_reservations()?
+                .iter()
+                .filter(|r| r.what != "grid-K")
+                .map(|r| r.bytes)
+                .sum(),
+            f_shells: self.cx.basis.max_l() >= 3,
+            dft: self.is_dft(),
+            meta: self
+                .cx
+                .method
+                .functional
+                .as_ref()
+                .is_some_and(|f| f.is_meta_gga()),
+            vv10: self.cx.method.vv10,
+            sized: self.cx.device_sized(calctype == CalcType::Gradient)?,
         }
         .estimates();
         Ok(PlanReport {

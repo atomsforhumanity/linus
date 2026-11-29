@@ -108,9 +108,10 @@ pub mod state;
 #[doc(hidden)]
 pub mod trace;
 
+pub use accel::NEWTON_MAX_PRODUCTS;
 pub use result::{
-    Escalation, EscalationRun, ModeCheck, NonAufbau, Plateau, PlateauRefusal, ScfIteration,
-    ScfResult, MODE_CHECK_THRESHOLD,
+    Escalation, EscalationRun, ModeCheck, NewtonCounts, NewtonStage, NonAufbau, Plateau,
+    PlateauRefusal, ScfIteration, ScfOutcome, ScfResult, MODE_CHECK_THRESHOLD,
 };
 pub use settings::{
     DiisDrop, Guess, ScfAlgorithm, ScfConfig, CLOSED_SHELL_GAP, CLOSED_SHELL_PROBE_AUTO,
@@ -173,9 +174,10 @@ pub fn try_diagonalize(
 /// orbital energies (each block ascending). The density of `o` is kept. Where `o` spans an
 /// invariant subspace of `f` (a converged SCF's occupied orbitals) these are eigenvectors of `f`
 /// to within the orbital gradient, occupied as `o` is whether or not that is the aufbau set.
-/// The SCF's final orbitals after quasi-Newton steps or rotations (`run`) and the escalation's
-/// start, which keeps only the occupied orbitals of an earlier iteration (`accel`). None when
-/// `f` (in the orthonormal basis) has non-finite elements.
+/// The SCF's final orbitals after quasi-Newton steps or rotations, and the reference orbitals of
+/// its stability analyses and their gap gate there ([`OrbitalState::canonical_orbitals`]); the
+/// escalation's start, which keeps only the occupied orbitals of an earlier iteration (`accel`).
+/// None when `f` (in the orthonormal basis) has non-finite elements.
 pub(crate) fn try_semicanonical(
     o: &Mat<f64>,
     f: &Mat<f64>,
@@ -339,6 +341,58 @@ mod tests {
                 k_energy: None,
             })
         }
+    }
+
+    /// A level-shifted diagonalization occupies by aufbau of F + v (S - S D S), not of F. With
+    /// `level_shift_until` 0 the shift stays on to convergence, and a guess next to a non-aufbau
+    /// occupied set (the core Hamiltonian's eigenvectors 0 and 2, with 1 empty 0.1 Eh below 2)
+    /// converges there under a shift of 1 Eh. The final orbitals are that set's (they span the
+    /// density, which is recorded non-aufbau), not the aufbau eigenvectors of F, another
+    /// determinant, which a shifted step marked aufbau used to hand on.
+    #[test]
+    fn a_level_shifted_step_is_not_aufbau() {
+        let n = 4;
+        let e = [-1.0, -0.6, -0.5, 0.2];
+        let a = Mat::from_fn(n, n, |i, j| {
+            ((i * 7 + j * 3) % 5) as f64 + (i == j) as u8 as f64
+        });
+        let (_, u) = linus_base::linalg::eigh((&a + a.transpose()).as_ref(), Par::Seq);
+        let h = Mat::from_fn(n, n, |i, j| {
+            (0..n).map(|k| u[(i, k)] * e[k] * u[(j, k)]).sum()
+        });
+        let s = Mat::<f64>::identity(n, n);
+        // the guess: eigenvectors 0 and 2, the second turned 1e-7 rad towards 1 (a saddle, which
+        // the shifted steps leave slowly: the SCF converges before it does)
+        let t: f64 = 1e-7;
+        let c2 = |i: usize| t.cos() * u[(i, 2)] + t.sin() * u[(i, 1)];
+        let d = Mat::from_fn(n, n, |i, j| u[(i, 0)] * u[(j, 0)] + c2(i) * c2(j));
+        let inp = ScfInput {
+            h: h.as_ref(),
+            s: s.as_ref(),
+            e_nuc: 0.0,
+            nalpha: 2,
+            nbeta: 2,
+            exchange: None,
+            guess_density: Some((d.clone(), d)),
+            geometry: None,
+        };
+        let mut opts = ScfConfig::default();
+        (opts.algo.level_shift, opts.algo.level_shift_until) = (1.0, 0.0);
+        let r = run_scf(&inp, &mut NoJk, None, None, &opts, Par::Seq).unwrap();
+        assert!(r.converged);
+        let co = r.c_a.subcols(0, 2);
+        let dd = co * co.transpose();
+        for i in 0..n {
+            for j in 0..n {
+                assert!((dd[(i, j)] - r.d_a[(i, j)]).abs() < 1e-8, "{i} {j}");
+            }
+        }
+        assert_eq!(r.non_aufbau.len(), 1, "{:?}", r.non_aufbau);
+        assert!(
+            (r.non_aufbau[0].inversion - 0.1).abs() < 1e-6,
+            "{:?}",
+            r.non_aufbau
+        );
     }
 
     /// An environment term that fails at its `fail_at`-th call (the device PCM's failed step).

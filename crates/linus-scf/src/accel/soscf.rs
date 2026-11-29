@@ -50,23 +50,7 @@ impl Soscf {
         nocc: &[usize],
         par: Par,
     ) -> Vec<Mat<f64>> {
-        // gradient and diagonal Hessian in the current MO frame
-        let mut g = Vec::new();
-        let mut h0 = Vec::new();
-        for (s, cs) in c.iter().enumerate() {
-            let fmo = mm(
-                cs.transpose(),
-                mm(f[s].as_ref(), cs.as_ref(), par).as_ref(),
-                par,
-            );
-            let (no, nmo) = (nocc[s], cs.ncols());
-            for i in 0..no {
-                for a in no..nmo {
-                    g.push(fmo[(a, i)]);
-                    h0.push((fmo[(a, a)] - fmo[(i, i)]).max(0.05));
-                }
-            }
-        }
+        let (g, h0) = gradient_and_diagonal(c, f, nocc, par);
         if let Some((s_prev, g_prev)) = self.last.take() {
             let y: Vec<f64> = g.iter().zip(&g_prev).map(|(a, b)| a - b).collect();
             let sy: f64 = s_prev.iter().zip(&y).map(|(a, b)| a * b).sum();
@@ -117,6 +101,50 @@ impl Soscf {
         self.last = Some((step, g));
         out
     }
+}
+
+/// The floor (Eh) of the diagonal orbital-Hessian model F_aa - F_ii: it keeps the model
+/// positive where the orbital-energy difference is small or negative (a degenerate pair, a hole
+/// below an occupied orbital).
+const DIAGONAL_FLOOR: f64 = 0.05;
+
+/// The orbital gradient F_ai and the diagonal model of the orbital Hessian, max(F_aa - F_ii,
+/// [`DIAGONAL_FLOOR`]), of the orbitals `c` (per channel, `nocc` occupied) in the Fock matrices
+/// `f`, in their MO frame, flattened per channel as (a, i) blocks.
+fn gradient_and_diagonal(
+    c: &[Mat<f64>],
+    f: &[&Mat<f64>],
+    nocc: &[usize],
+    par: Par,
+) -> (Vec<f64>, Vec<f64>) {
+    let mut g = Vec::new();
+    let mut h0 = Vec::new();
+    for (s, cs) in c.iter().enumerate() {
+        let fmo = mm(
+            cs.transpose(),
+            mm(f[s].as_ref(), cs.as_ref(), par).as_ref(),
+            par,
+        );
+        let (no, nmo) = (nocc[s], cs.ncols());
+        for i in 0..no {
+            for a in no..nmo {
+                g.push(fmo[(a, i)]);
+                h0.push((fmo[(a, a)] - fmo[(i, i)]).max(DIAGONAL_FLOOR));
+            }
+        }
+    }
+    (g, h0)
+}
+
+/// The quasi-Newton steps' diagonal model of the orbital Hessian ([`gradient_and_diagonal`]): the
+/// Newton stage's preconditioner.
+pub(crate) fn diagonal_hessian(
+    c: &[Mat<f64>],
+    f: &[&Mat<f64>],
+    nocc: &[usize],
+    par: Par,
+) -> Vec<f64> {
+    gradient_and_diagonal(c, f, nocc, par).1
 }
 
 /// C exp(K) for the antisymmetric K with virtual-occupied block kappa (nv x no):

@@ -16,7 +16,7 @@ pub mod estimate;
 pub mod report;
 pub mod settings;
 
-use crate::driver::backend::{Device, Family, Placement};
+use crate::driver::backend::{Device, ExactUncovered, Family, Placement};
 use crate::driver::memory::DeviceMemoryPlan;
 use crate::driver::options::{
     Auto, BackendSettings, CalcOptions, DfLongRange, DfPrecision, ExactStorage, JkMethod,
@@ -28,6 +28,7 @@ use crate::solvent::SolventSettings;
 use crate::structure::Structure;
 use crate::two_electron::ResponseUse;
 use linus_base::convergence::Convergence;
+use linus_base::error::MemoryNeed;
 use linus_base::memory::MemoryLimit;
 use linus_ints::basis::BasisDef;
 use linus_ints::operator::Operator;
@@ -56,6 +57,24 @@ pub(crate) struct Plan {
     /// or no device): the J/K's derivatives run on the CPU, the SCF's tensor takes the CPU's
     /// integrals (decision D40).
     uncovered: Option<String>,
+    /// Why the device's `jk: exact` kernels, the SCF's and the gradient's, do not cover the basis
+    /// (each None: they do, or no device), whatever the J/K method (the default J/K may switch to
+    /// `jk: exact`): what they do not cover runs on the CPU.
+    exact_uncovered: ExactUncovered,
+    /// Why the default J/K became the device's `jk: exact` (`Plan::switch_to_exact`; None: the
+    /// J/K as set), with what density fitting's SCF would need of host memory.
+    jk_switch: Option<(String, MemoryNeed)>,
+    /// Why the device's `jk: exact` does not fit the session's device memory (its engine, the
+    /// host loop's build and the other engines' reserve: `CalcContext::plan_jk`; None: it fits,
+    /// or no device): the SCF's `jk: exact` on the CPU with the reason.
+    exact_memory: Option<String>,
+    /// `jk: exact`'s device need where the plan sized it (bytes: `CalcContext::exact_device_need`;
+    /// None: not sized, no device or another J/K): the fit's and the device estimate's.
+    exact_need: Option<usize>,
+    /// Why the default J/K, which density fitting cannot run, did not switch to the device's
+    /// `jk: exact` (`CalcContext::plan_jk`; None: the switch was not needed, or taken): the
+    /// memory refusal says so.
+    jk_kept: Option<String>,
 }
 
 /// What a response's decisions depend on ([`Plan::response_plan`]).
@@ -104,6 +123,10 @@ pub(crate) struct DevicePlan {
     pub policy: DevicePolicy,
     /// The reserves and workspaces of the device's engines, from its limit.
     pub memory: DeviceMemoryPlan,
+    /// The same at the limit an idle card gives (`Device::card_limit`: `device_memory_gib`, else
+    /// 95 % of the card's memory): what the plan decides a method from (the automatic switch to
+    /// `jk: exact`), so the method does not depend on the card's load when the device opened.
+    pub card_memory: DeviceMemoryPlan,
 }
 
 impl Plan {
@@ -119,6 +142,11 @@ impl Plan {
             device: None,
             placement: BTreeMap::new(),
             uncovered: None,
+            exact_uncovered: ExactUncovered::default(),
+            jk_switch: None,
+            exact_memory: None,
+            exact_need: None,
+            jk_kept: None,
         })
     }
 
@@ -132,6 +160,7 @@ impl Plan {
                 &d.card,
             ),
             memory: DeviceMemoryPlan::for_limit(d.limit, d.response_defaults),
+            card_memory: DeviceMemoryPlan::for_limit(d.card_limit, d.response_defaults),
         });
         self.placement = Family::ALL
             .into_iter()
@@ -175,13 +204,23 @@ impl Plan {
     /// provider's answer, `crate::backend::Backend::uncovered`: the GPU's generated integral
     /// kernels), the families that need them are placed on the CPU with the reason (decision
     /// D40's first half; `backend.kind: "gpu"` makes it an unsupported error where a declared
-    /// calctype needs them, `CalcContext::check_settings`).
-    pub(crate) fn cover(&mut self, method: &MethodInfo, uncovered: Option<String>) {
+    /// calctype needs them, `CalcContext::check_settings`). `exact_uncovered`: the same for the
+    /// device's `jk: exact` kernels (`crate::backend::Backend::exact_uncovered`), which keeps
+    /// `jk: exact` on the CPU where the SCF's kernels do not cover the basis, and its gradient
+    /// where the gradient's do not; asked whatever the J/K method, so that a switch to
+    /// `jk: exact` ([`Self::switch_to_exact`]) places by the same answers.
+    pub(crate) fn cover(
+        &mut self,
+        method: &MethodInfo,
+        uncovered: Option<String>,
+        exact_uncovered: ExactUncovered,
+    ) {
         if self.device.is_none() {
             return;
         }
         self.uncovered = uncovered;
-        if self.uncovered.is_some() {
+        self.exact_uncovered = exact_uncovered;
+        if self.uncovered.is_some() || self.exact_uncovered != ExactUncovered::default() {
             let device = true;
             self.placement = Family::ALL
                 .into_iter()
@@ -190,9 +229,86 @@ impl Plan {
         }
     }
 
+    /// The default J/K (`jk` unset) as the device's `jk: exact` instead of density fitting, for
+    /// `reason` (`CalcContext::plan_jk`; `df_need`: the SCF's need with the DF tensors in host
+    /// memory, against the host's limit): the placements again for it.
+    pub(crate) fn switch_to_exact(
+        &mut self,
+        method: &MethodInfo,
+        reason: String,
+        df_need: MemoryNeed,
+    ) {
+        self.jk = JkMethod::Exact;
+        self.jk_switch = Some((reason, df_need));
+        let device = self.device.is_some();
+        self.placement = Family::ALL
+            .into_iter()
+            .map(|k| (k, self.place(k, method, device)))
+            .collect();
+    }
+
+    /// Why the default J/K is the device's `jk: exact` (None: the J/K as set).
+    pub(crate) fn jk_switch(&self) -> Option<&str> {
+        self.jk_switch.as_ref().map(|s| s.0.as_str())
+    }
+
+    /// What density fitting's SCF would need of host memory where the default J/K switched to
+    /// the device's `jk: exact` (`Self::switch_to_exact`; None: the J/K as set).
+    pub(crate) fn switch_df_need(&self) -> Option<MemoryNeed> {
+        self.jk_switch.as_ref().map(|s| s.1)
+    }
+
+    /// `jk: exact`'s device need where the plan sized it (bytes; `Self::exact_memory`).
+    pub(crate) fn exact_need(&self) -> Option<usize> {
+        self.exact_need
+    }
+
+    /// Why the default J/K, which density fitting cannot run, did not switch to the device's
+    /// `jk: exact` (None: the switch was not needed, or taken).
+    pub(crate) fn jk_kept(&self) -> Option<&str> {
+        self.jk_kept.as_deref()
+    }
+
+    /// Records why the default J/K did not switch to the device's `jk: exact` where density
+    /// fitting cannot run (the memory refusal says so).
+    pub(crate) fn set_jk_kept(&mut self, why: String) {
+        self.jk_kept = Some(why);
+    }
+
+    /// With a device: `jk: exact`'s device need `need` (bytes; None: not sized) and why it does not
+    /// fit the session's device memory (`why`; None: it fits), from `CalcContext::plan_jk` before
+    /// any setup: the SCF's `jk: exact` (and with it the gradient's and the device loop) on the
+    /// CPU with the reason. The plan places again for it.
+    pub(crate) fn exact_memory(
+        &mut self,
+        method: &MethodInfo,
+        need: Option<usize>,
+        why: Option<String>,
+    ) {
+        if self.device.is_none() {
+            return;
+        }
+        self.exact_need = need;
+        if self.exact_memory == why {
+            return;
+        }
+        self.exact_memory = why;
+        let device = true;
+        self.placement = Family::ALL
+            .into_iter()
+            .map(|k| (k, self.place(k, method, device)))
+            .collect();
+    }
+
     /// Why the GPU's integral kernels do not cover the basis sets (None: they do).
     pub(crate) fn uncovered(&self) -> Option<&str> {
         self.uncovered.as_deref()
+    }
+
+    /// Why the device's `jk: exact` kernels do not cover the basis for the SCF's J/K (None: they
+    /// do, or no device): the default J/K switches to `jk: exact` only where it is None.
+    pub(crate) fn exact_scf_uncovered(&self) -> Option<&str> {
+        self.exact_uncovered.scf.as_deref()
     }
 
     /// The device's part (None: no device).
@@ -546,14 +662,14 @@ impl Plan {
             return Some(Placement::Cpu(None));
         }
         let cpu = |why: &str| Some(Placement::Cpu(Some(why.to_string())));
-        let no_exact =
-            "jk exact: the four-center integrals have no device kernels (jk df has them)";
+        let no_exact = "jk exact: the four-center second derivatives and the response J/K have \
+             no device kernels (jk df has them)";
         let no_snk =
             "jk rij_snk: the seminumerical exchange has no device kernels (jk df has them)";
         let no_cgk = "jk rij_cgk: compensated grid-K's derivatives have no device kernels yet";
         match k {
             Family::Jk => match self.jk() {
-                JkMethod::Exact => cpu(no_exact),
+                JkMethod::Exact => self.exact_on_device(),
                 JkMethod::RijSnk { .. } => cpu(no_snk),
                 JkMethod::RijCgk { .. } if self.solvent_df_pcm() => cpu(
                     "solvent.df: the density-fitted PCM's terms ride on the CPU's density-fitted \
@@ -567,6 +683,7 @@ impl Plan {
                 JkMethod::Df { .. } => Some(Placement::Device),
             },
             Family::GradientJk | Family::HessianJk => match self.jk() {
+                JkMethod::Exact if k == Family::GradientJk => self.exact_gradient_on_device(),
                 JkMethod::Exact => cpu(no_exact),
                 JkMethod::RijSnk { .. } => cpu(no_snk),
                 JkMethod::RijCgk { .. } => cpu(no_cgk),
@@ -601,6 +718,48 @@ impl Plan {
                     Some(Placement::Device)
                 }
             }
+        }
+    }
+
+    /// Where the SCF's `jk: exact` runs with a device open: the integral-direct J/K on the
+    /// device (`linus_gpu::direct`: J by the Hermite J-engine, K by the CPU's screened quartets),
+    /// global and range-separated hybrids, with or without an implicit solvent (the PCM's exact
+    /// SCF terms beside it); its gradient: [`Self::exact_gradient_on_device`]. It is chosen
+    /// explicitly (`jk: exact`), or for the default J/K where DF cannot run (`switch_to_exact`,
+    /// `crate::driver::needs::decide_switch`),
+    /// never instead of `jk: df` (docs/internal/h2/direct-k.md: the evidence an automatic switch
+    /// needs). Where its kernels do not cover the basis (`linus_gpu::direct::covers`: orbital
+    /// l > 3, Cartesian d or f), on the CPU with the reason; also where the session's device
+    /// memory does not hold its engine and the host loop's build beside the other engines'
+    /// reserve ([`Self::exact_memory`], before any setup). Its setup and its fit before the first
+    /// iteration still decline (recorded) where the device runs short then.
+    fn exact_on_device(&self) -> Option<Placement> {
+        let cpu = |why: &str| Some(Placement::Cpu(Some(why.to_string())));
+        if let Some(why) = &self.exact_uncovered.scf {
+            return cpu(&format!("jk exact: {why}"));
+        }
+        if self.exact_storage() == ExactStorage::Incore {
+            cpu("jk.exact_storage incore: the in-memory four-center tensor is the CPU's")
+        } else if let Some(why) = &self.exact_memory {
+            cpu(&format!("jk exact: {why}"))
+        } else {
+            // an implicit solvent's terms are the PCM's own (its exact SCF terms: jk exact has
+            // no DF fit for the predicted mode's Coulomb hook, so the mode resolves to exact)
+            Some(Placement::Device)
+        }
+    }
+
+    /// Where `jk: exact`'s gradient (its two-electron term) runs with a device open: where the
+    /// SCF's J/K would ([`Self::exact_on_device`]: HF, pure, global and range-separated hybrids,
+    /// with or without an implicit solvent, whose gradient is the PCM's own term), except a basis
+    /// the gradient's kernels do not cover where the SCF's do (`linus_gpu::direct::covers_gradient`;
+    /// today both cover s-f): on the CPU with the reason (the SCF's J/K on the device all the same).
+    fn exact_gradient_on_device(&self) -> Option<Placement> {
+        match (self.exact_on_device(), &self.exact_uncovered.gradient) {
+            (Some(Placement::Device), Some(why)) => {
+                Some(Placement::Cpu(Some(format!("jk exact's gradient: {why}"))))
+            }
+            (p, _) => p,
         }
     }
 
@@ -822,6 +981,294 @@ mod tests {
         assert!(gpu.nuclear_attraction_on_device(10, 3).0);
         let cpu = plan(json!({"backend": {"kind": "auto", "nuclear_attraction": "cpu"}}));
         assert!(!cpu.nuclear_attraction_on_device(10_000_000, 1000).0);
+    }
+
+    /// Device settings take effect where their kernels run (D41): `backend.nuclear_attraction`
+    /// beside a device J/K's setup, or for a gradient's V gradient on any device; the
+    /// arithmetic by its value: native FP64 and FP32 off wherever a device is open,
+    /// `precision.fp64: emulated` only where a family can emulate (not `jk: exact`'s J/K), and
+    /// `precision.fp32: on` only where a family has an FP32 path; `auto` resolves to native where
+    /// nothing emulable ran.
+    #[test]
+    fn device_settings_apply_where_their_kernels_run() {
+        use super::settings::{applies, auto_fp64, Applies, CalcTypes, Scope};
+        use crate::driver::backend::Family;
+        use crate::driver::report::CalcType;
+        use crate::driver::{JkMethod, MethodInfo};
+        let df = JkMethod::Df {
+            aux: crate::driver::options::AuxBasis::Auto,
+        };
+        let energy = CalcTypes::of(CalcType::Energy, false);
+        let gradient = CalcTypes::of(CalcType::Gradient, false);
+        let at = |path: &str,
+                  v: serde_json::Value,
+                  jk: &JkMethod,
+                  device: bool,
+                  on: &[Family],
+                  calctypes| {
+            let o = CalcOptions::from_json(v).unwrap();
+            let method = MethodInfo::resolve(&o).unwrap();
+            let on_device = |k: Family| on.contains(&k);
+            applies(
+                path,
+                &Scope {
+                    opts: &o,
+                    jk,
+                    method: &method,
+                    calctypes,
+                    open_shell: false,
+                    device,
+                    on_device: &on_device,
+                },
+            ) == Applies::Used
+        };
+        let b3lyp = || json!({"method": "b3lyp"});
+        let na = "backend.nuclear_attraction";
+        assert!(!at(na, b3lyp(), &df, false, &[], gradient));
+        assert!(at(na, b3lyp(), &df, true, &[Family::Jk], energy));
+        // the J/K on the CPU (rij_snk, exact incore, solvent.df): a gradient's V gradient only
+        assert!(!at(na, b3lyp(), &JkMethod::Exact, true, &[], energy));
+        assert!(at(na, b3lyp(), &JkMethod::Exact, true, &[], gradient));
+        // precision.fp64: native (the shorthand "fp64") wherever a device runs; emulated only
+        // where a family can emulate
+        let fp64 = "precision.fp64";
+        let native = || json!({"method": "b3lyp", "precision": "fp64"});
+        let emulated = || json!({"method": "b3lyp", "precision": {"fp64": "emulated"}});
+        assert!(!at(fp64, native(), &df, false, &[], energy));
+        assert!(at(
+            fp64,
+            native(),
+            &JkMethod::Exact,
+            true,
+            &[Family::Jk],
+            energy
+        ));
+        assert!(at(fp64, emulated(), &df, true, &[Family::Jk], energy));
+        assert!(!at(
+            fp64,
+            emulated(),
+            &JkMethod::Exact,
+            true,
+            &[Family::Jk],
+            energy
+        ));
+        let hess = CalcTypes::of(CalcType::Hessian, false);
+        assert!(at(
+            fp64,
+            emulated(),
+            &JkMethod::Exact,
+            true,
+            &[Family::Jk, Family::HessianJk],
+            hess
+        ));
+        // precision.fp32: off wherever a device runs; on only where a family has an FP32 path
+        let fp32 = "precision.fp32";
+        let off = json!({"method": "hf", "precision": "fp64"});
+        assert!(at(fp32, off, &JkMethod::Exact, true, &[Family::Jk], energy));
+        let on = |m: &str| json!({"method": m, "precision": {"fp32": "on"}});
+        assert!(!at(
+            fp32,
+            on("hf"),
+            &JkMethod::Exact,
+            true,
+            &[Family::Jk],
+            gradient
+        ));
+        assert!(!at(
+            fp32,
+            on("b3lyp"),
+            &JkMethod::Exact,
+            true,
+            &[Family::Jk, Family::Xc],
+            energy
+        ));
+        assert!(at(
+            fp32,
+            on("b3lyp"),
+            &JkMethod::Exact,
+            true,
+            &[Family::Jk, Family::GradientXc],
+            gradient
+        ));
+        // auto resolves to what ran
+        assert_eq!(auto_fp64("emulated", true), ("emulated", None));
+        assert_eq!(auto_fp64("native", false), ("native", None));
+        let (v, why) = auto_fp64("emulated", false);
+        assert_eq!(v, "native");
+        assert!(why.unwrap().contains("no FP64 emulation on the device"));
+    }
+
+    /// The SCF's and the gradient's nuclear-attraction rules count the same kept pairs: the pair
+    /// set's primitive screen does not depend on its derivative order.
+    #[test]
+    fn the_v_rules_count_the_same_pairs() {
+        use linus_ints::{DerivOrder, PairOptions, PairSet};
+        let s = water(CalcOptions::from_json(json!({"basis": "def2-svp"})).unwrap());
+        let kept = |o: DerivOrder| {
+            let p = PairSet::build(&s.cx.basis, PairOptions::with_order(o));
+            (0..p.len()).filter(|&k| p.pair(k).nprim > 0).count()
+        };
+        assert_eq!(kept(DerivOrder::Zero), kept(DerivOrder::One));
+    }
+
+    /// `jk: exact` with a device: the SCF's J/K and the gradient's two-electron term (the
+    /// derivative passes of `linus_gpu::direct::grad`) on the device, range-separated hybrids and
+    /// an implicit solvent too, except with `jk.exact_storage: "incore"` or a basis its kernels do
+    /// not cover, each on the CPU with its reason (placements decided before any setup); the
+    /// Hessian's terms stay on the CPU.
+    #[test]
+    fn the_exact_placements() {
+        use crate::driver::backend::{ExactUncovered, Family, Placement};
+        let place_of = |k: Family, v: serde_json::Value, exact_uncovered: Option<&str>| {
+            let plan = super::Plan::new(CalcOptions::from_json(v).unwrap()).unwrap();
+            let method = crate::driver::MethodInfo::resolve(&plan.request).unwrap();
+            let mut plan = plan;
+            // what the SCF's kernels do not cover, the gradient's do not either
+            // (`linus_gpu::direct::covers_gradient` asks `covers` first)
+            let why = exact_uncovered.map(String::from);
+            plan.exact_uncovered = ExactUncovered {
+                scf: why.clone(),
+                gradient: why,
+            };
+            plan.place(k, &method, true)
+        };
+        let on_cpu = |p: Option<Placement>, why: &str| match p {
+            Some(Placement::Cpu(Some(r))) => assert!(r.contains(why), "{r}"),
+            p => panic!("{p:?}"),
+        };
+        for k in [Family::Jk, Family::GradientJk] {
+            let place = |v: serde_json::Value, u: Option<&str>| place_of(k, v, u);
+            let base = json!({"method": "b3lyp", "jk": "exact"});
+            assert_eq!(place(base.clone(), None), Some(Placement::Device));
+            on_cpu(
+                place(
+                    json!({"method": "b3lyp", "jk": {"kind": "exact", "exact_storage": "incore"}}),
+                    None,
+                ),
+                "incore",
+            );
+            for rsh in ["wb97x-d3bj", "wb97m-v", "cam-b3lyp"] {
+                let v = json!({"method": rsh, "jk": "exact"});
+                assert_eq!(place(v, None), Some(Placement::Device), "{rsh}");
+            }
+            for v in [
+                json!({"method": "b3lyp", "jk": "exact", "solvent": "water"}),
+                json!({"method": "wb97x-d3bj", "jk": "exact", "solvent": "water"}),
+            ] {
+                assert_eq!(place(v.clone(), None), Some(Placement::Device), "{v}");
+            }
+            on_cpu(place(base, Some("orbital l <= 2")), "orbital l <= 2");
+        }
+        for m in ["hf", "pbe"] {
+            let o = json!({"method": m, "jk": "exact"});
+            assert_eq!(
+                place_of(Family::GradientJk, o, None),
+                Some(Placement::Device),
+                "{m}"
+            );
+        }
+        on_cpu(
+            place_of(
+                Family::HessianJk,
+                json!({"method": "b3lyp", "jk": "exact"}),
+                None,
+            ),
+            "second derivatives",
+        );
+    }
+
+    /// A basis the SCF's `jk: exact` kernels cover and the gradient's do not (f shells:
+    /// `linus_gpu::direct::covers` and `covers_gradient`): the SCF's J/K, the device loop and
+    /// the gradient's XC on the device, the gradient's two-electron term on the CPU with the
+    /// coverage's reason, whether `jk: exact` was set or the default J/K switched to it
+    /// (`Plan::switch_to_exact`, which places by the coverage `Plan::cover` took for `jk: df`).
+    /// Without a gradient-only gap the gradient follows the SCF to the device.
+    #[test]
+    fn the_exact_gradient_coverage() {
+        use crate::driver::backend::{Device, ExactUncovered, Family, Placement};
+        use crate::driver::JkMethod;
+        let device = Device::for_test(130 << 30);
+        // a gap of the gradient's kernels alone (as before the f-shell derivative kernels)
+        let f_gap =
+            "the integral-direct gradient's kernels have orbital l <= 2, the basis has l = 3";
+        let covered = |gradient: Option<&str>| ExactUncovered {
+            scf: None,
+            gradient: gradient.map(String::from),
+        };
+        // the plan as the session makes it: decide with the device, then cover, then (jk unset)
+        // the switch
+        let plan_of = |v: serde_json::Value, cover: ExactUncovered, switch: bool| {
+            let mut plan = super::Plan::new(CalcOptions::from_json(v).unwrap()).unwrap();
+            let method = crate::driver::MethodInfo::resolve(&plan.request).unwrap();
+            plan.decide(&method, Some(&device));
+            plan.cover(&method, None, cover);
+            if switch {
+                let df = linus_base::error::MemoryNeed::default();
+                plan.switch_to_exact(&method, "auto: a test".into(), df);
+                assert_eq!(plan.jk_switch(), Some("auto: a test"));
+            }
+            plan
+        };
+        let gradient_on_cpu = |plan: &super::Plan| match plan.placement(Family::GradientJk) {
+            Some(Placement::Cpu(Some(r))) => {
+                assert!(
+                    r.starts_with("jk exact's gradient: ") && r.contains(f_gap),
+                    "{r}"
+                )
+            }
+            p => panic!("{p:?}"),
+        };
+        for (v, switch) in [
+            (
+                json!({"method": "b3lyp", "basis": "def2-tzvp", "jk": "exact"}),
+                false,
+            ),
+            (json!({"method": "b3lyp", "basis": "def2-tzvp"}), true),
+            (
+                json!({"method": "hf", "basis": "def2-tzvp", "jk": "exact"}),
+                false,
+            ),
+        ] {
+            let plan = plan_of(v.clone(), covered(Some(f_gap)), switch);
+            assert!(matches!(plan.jk(), JkMethod::Exact), "{v}");
+            for k in [Family::Jk, Family::ScfLoop, Family::GradientXc] {
+                if k == Family::GradientXc && v["method"] == "hf" {
+                    continue;
+                }
+                assert_eq!(plan.placement(k), Some(Placement::Device), "{v}: {k:?}");
+            }
+            gradient_on_cpu(&plan);
+            // the same plan without the gradient's gap: the gradient on the device
+            let plan = plan_of(v.clone(), covered(None), switch);
+            assert_eq!(
+                plan.placement(Family::GradientJk),
+                Some(Placement::Device),
+                "{v}"
+            );
+        }
+        // the SCF's gap: everything of jk exact on the CPU with the SCF's reason
+        let gap = "the integral-direct J/K's kernels have orbital l <= 3, the basis has l = 4";
+        let plan = plan_of(
+            json!({"method": "b3lyp", "basis": "def2-qzvp", "jk": "exact"}),
+            ExactUncovered {
+                scf: Some(gap.into()),
+                gradient: Some(gap.into()),
+            },
+            false,
+        );
+        for k in [Family::Jk, Family::GradientJk] {
+            match plan.placement(k) {
+                Some(Placement::Cpu(Some(r))) => assert_eq!(r, format!("jk exact: {gap}")),
+                p => panic!("{k:?}: {p:?}"),
+            }
+        }
+        // a range-separated hybrid on an f basis: the coverage's reason first
+        let plan = plan_of(
+            json!({"method": "wb97x-d3bj", "basis": "def2-tzvp", "jk": "exact"}),
+            covered(Some(f_gap)),
+            false,
+        );
+        gradient_on_cpu(&plan);
     }
 
     /// D41's table checked by effect: for each case and every setting the table marks used or

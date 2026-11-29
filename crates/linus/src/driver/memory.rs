@@ -62,7 +62,7 @@ impl DeviceMemoryPlan {
             w_planes_reserve,
         } = defaults;
         let response_workspace = workspace.min(limit / 4);
-        let others_reserve = OTHERS_RESERVE.max(limit / 10).min(limit / 4);
+        let others_reserve = others_reserve(limit);
         DeviceMemoryPlan {
             limit,
             others_reserve,
@@ -75,9 +75,61 @@ impl DeviceMemoryPlan {
     }
 }
 
+/// [`DeviceMemoryPlan::others_reserve`] of a device limit of `limit` bytes.
+pub(crate) fn others_reserve(limit: usize) -> usize {
+    OTHERS_RESERVE.max(limit / 10).min(limit / 4)
+}
+
+/// The smallest device limit (bytes; `device_memory_gib`) at which `need` bytes fit beside the
+/// other engines' reserve ([`others_reserve`]): the limit less the reserve grows with the limit,
+/// so the smallest one is found by bisection.
+pub(crate) fn device_limit_holding(need: usize) -> usize {
+    device_limit_holding_beside(need, 0)
+}
+
+/// [`device_limit_holding`] beside other engines that hold `held` bytes now: they keep to their
+/// reserve, so only what they hold beyond it adds to the need.
+pub(crate) fn device_limit_holding_beside(need: usize, held: usize) -> usize {
+    let fits = |l: usize| need.saturating_add(others_reserve(l).max(held)) <= l;
+    // the reserve is at most a quarter of the limit
+    let (mut lo, mut hi) = (need, (need.saturating_add(held)).saturating_mul(4) / 3 + 1);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if fits(mid) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    hi
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The smallest limit holding a need beside the reserve: a quarter of it below 32 GiB, 8 GiB
+    /// up to 80 GiB, a tenth above.
+    #[test]
+    fn the_limit_that_holds_a_need() {
+        const G: usize = 1 << 30;
+        for need in [G / 2, 3 * G, 20 * G, 30 * G, 100 * G] {
+            let l = device_limit_holding(need);
+            assert!(need + others_reserve(l) <= l, "{need}");
+            assert!(need + others_reserve(l - 1) > l - 1, "{need}");
+        }
+        // a quarter: 3 GiB needs 4 GiB (to the byte of the quarter's rounding)
+        assert!(device_limit_holding(3 * G).abs_diff(4 * G) <= 4);
+        // beside holdings within the reserve, the same; beyond it, what they hold
+        assert_eq!(
+            device_limit_holding_beside(3 * G, G / 2),
+            device_limit_holding(3 * G)
+        );
+        assert_eq!(device_limit_holding_beside(3 * G, 9 * G), 12 * G);
+        assert_eq!(device_limit_holding_beside(30 * G, 9 * G), 39 * G);
+        // 8 GiB beside 30 GiB (limit 38 GiB, a tenth 3.8 GiB, a quarter 9.5 GiB)
+        assert_eq!(device_limit_holding(30 * G), 38 * G);
+    }
 
     /// A capped limit takes a quarter where the defaults would not fit; an uncapped card keeps
     /// them (the reserve for the other engines: max(8 GiB, limit / 10)).

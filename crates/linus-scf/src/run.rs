@@ -9,13 +9,16 @@
 //! `max_iter`) and at the end of the budget, the plateau rule decides first: a plateau is accepted
 //! (after the same analysis; on one more full build before the end of the budget), and a negative
 //! mode is followed as the escalation, or refuses the plateau at the end; otherwise the escalation
-//! starts, or the SCF stops at the end of the budget.
-//! A caller's stop request ends the loop after an iteration's step
-//! ([`linus_base::progress::Progress::stop_due`]): the SCF is unconverged, its last iteration's
-//! step `stopped` ([`ScfResult::stopped`]).
+//! starts, or the SCF stops at the end of the budget. Once the escalation's quasi-Newton steps
+//! stall ([`super::control::EscalationRule::newton_due`]), its steps are trust-region Newton steps
+//! on trial builds, taken only from a build of the density alone and never where no build would
+//! follow them (the budget's last iteration, a stop request).
+//! A caller's stop request ends the loop after an iteration's step (in the Newton stage instead of
+//! it) ([`linus_base::progress::Progress::stop_due`]): the SCF is unconverged, its last
+//! iteration's step `stopped` ([`ScfResult::stopped`]).
 //! After the loop come the final orbitals, the zero-mode check and the closed-shell probe.
 
-use super::accel::{Accelerators, FockStep, Restart};
+use super::accel::{Accelerators, FockStep, Restart, StepFailure};
 use super::analysis::{self, host_rotations, AnalysisInput, Outcome};
 use super::control::{AtBudget, Controls, Decision, Observation};
 use super::fock::{EnergyParts, FockEvaluator, FockTerms};
@@ -23,9 +26,8 @@ use super::result::Finished;
 use super::stability::Starts;
 use super::state::OrbitalState;
 use super::{
-    all_finite, density, diagonalize, gate_gap, trace, try_diagonalize, try_semicanonical,
-    ClosedShellProbe, ModeCheck, PlateauRefusal, ScfConfig, ScfInput, ScfIteration, ScfResult,
-    ScfResume, StabilityCheck,
+    all_finite, density, gate_gap, trace, try_diagonalize, ClosedShellProbe, ModeCheck,
+    PlateauRefusal, ScfConfig, ScfInput, ScfIteration, ScfResult, ScfResume, StabilityCheck,
 };
 use faer::{Mat, MatRef, Par};
 use linus_base::error::LinusError;
@@ -151,14 +153,14 @@ pub(super) fn run(
                     (fa, fb) = (ev.fa, ev.fb);
                 }
                 let e_above = energy - controls.lowest.energy;
+                let escalated = controls.escalation.run.is_some();
                 let analysis = wants
                     .then(|| {
-                        let x = x.as_ref();
-                        controls.stability.decide(e_above, stability.len(), || {
-                            let ga = diagonalize(fa.as_ref(), x, par).0;
-                            let gb = diagonalize(fb.as_ref(), x, par).0;
-                            gate_gap(&ga, &gb, na, nb, false)
-                        })
+                        controls
+                            .stability
+                            .decide(e_above, stability.len(), escalated, || {
+                                state_gap(&state, &fa, &fb, x.as_ref(), s, par)
+                            })
                     })
                     .flatten();
                 let mut rotated = None;
@@ -186,8 +188,8 @@ pub(super) fn run(
                             fock.settle(&state)?;
                             rotated = Some(Vec::new());
                         }
-                        Outcome::Minimum => {
-                            controls.stability.stable = true;
+                        Outcome::Minimum | Outcome::NoDescent => {
+                            controls.stability.settled = true;
                             fock.settle(&state)?;
                         }
                         Outcome::ProbeMinimum => {}
@@ -295,6 +297,7 @@ pub(super) fn run(
             };
         energy = ev.energy;
         parts = ev.parts;
+        let incremental = ev.incremental;
         non_finite = !(energy.is_finite() && all_finite(&ev.fa) && all_finite(&ev.fb));
         let de = energy - e_old;
         let fock_kind = if ev.incremental {
@@ -353,7 +356,7 @@ pub(super) fn run(
             gnorm_pyscf: ev.gnorm_pyscf,
             previous,
             rebuilt,
-            incremental: ev.incremental,
+            incremental,
             switched,
             descending: accel.descending(),
         });
@@ -385,12 +388,13 @@ pub(super) fn run(
                 continue;
             }
             Decision::Converged { e_above } => {
-                let x = x.as_ref();
-                let analysis = controls.stability.decide(e_above, stability.len(), || {
-                    let ga = diagonalize(fa.as_ref(), x, par).0;
-                    let gb = diagonalize(fb.as_ref(), x, par).0;
-                    gate_gap(&ga, &gb, na, nb, false)
-                });
+                let escalated = controls.escalation.run.is_some();
+                let analysis =
+                    controls
+                        .stability
+                        .decide(e_above, stability.len(), escalated, || {
+                            state_gap(&state, &fa, &fb, x.as_ref(), s, par)
+                        });
                 if let Some(a) = analysis {
                     let t_st = Instant::now();
                     let inp = AnalysisInput {
@@ -425,10 +429,24 @@ pub(super) fn run(
                             accel.restart(Restart::Descent);
                             rec.step = "stability";
                         }
-                        Outcome::Minimum => {
-                            // a minimum: rebuild at the converged density (the analysis' builds
-                            // changed the builders' state) and stop there
-                            controls.stability.stable = true;
+                        Outcome::Minimum | Outcome::NoDescent
+                            if controls.escalation.exhausted(it) =>
+                        {
+                            // a minimum (or a negative mode no step descends) at the budget's last
+                            // iteration, where no rebuild can follow: one build at the converged
+                            // state puts back what the analysis' builds changed (as at a
+                            // plateau), and the SCF ends converged on this iteration's full build
+                            controls.stability.settled = true;
+                            fock.settle(&state)?;
+                            converged = true;
+                            history.push(rec);
+                            break;
+                        }
+                        Outcome::Minimum | Outcome::NoDescent => {
+                            // a minimum (or a negative mode no step descends, recorded): rebuild
+                            // at the converged density (the analysis' builds changed the
+                            // builders' state) and stop there
+                            controls.stability.settled = true;
                             rec.step = "rebuild";
                         }
                     }
@@ -452,6 +470,36 @@ pub(super) fn run(
         }
         // step
         e_old = energy;
+        let newton = controls.escalation.newton_due(it, gmax);
+        if newton {
+            if let Some(n) = controls.escalation.run.and_then(|r| r.newton) {
+                if n.at == it {
+                    opts.progress.line(format_args!("          escalation: max|[F,D]| not below {:.3e} (iteration {}) for {} iterations; trust-region Newton steps from here", n.best_gmax, n.best_iter, it - n.best_iter));
+                }
+            }
+            // a Newton step's products are one-sided differences from this build, which must be of
+            // the density alone, and its trial builds leave the terms at a rotated density until
+            // the next build: none is taken that no build follows
+            let held = if controls.escalation.exhausted(it) {
+                Some("max_iter")
+            } else if opts.progress.stop_due() {
+                Some("stopped")
+            } else if incremental {
+                Some("rebuild")
+            } else {
+                None
+            };
+            if let Some(name) = held {
+                rec.step = name;
+                rec.t_step = t_step0.elapsed().as_secs_f64();
+                history.push(rec);
+                if name == "stopped" {
+                    break;
+                }
+                rebuild = name == "rebuild";
+                continue;
+            }
+        }
         let step = accel.step(
             FockStep {
                 iter: it,
@@ -462,20 +510,24 @@ pub(super) fn run(
                 ea,
                 eb,
                 gmax,
+                energy,
+                newton,
             },
             &mut state,
+            &mut fock,
             &mut timers,
         );
         rec.t_step = t_step0.elapsed().as_secs_f64();
         match step {
             Ok(name) => rec.step = name,
-            Err(name) => {
-                // the extrapolated Fock matrix is not finite
-                rec.step = name;
+            Err(StepFailure::NonFinite) => {
+                // the extrapolated Fock matrix (or a Newton step's product) is not finite
+                rec.step = "non_finite";
                 history.push(rec);
                 non_finite = true;
                 break;
             }
+            Err(StepFailure::Fock(e)) => return Err(e),
         }
         history.push(rec);
         // the caller asks to stop: the SCF ends unconverged at this iteration
@@ -489,21 +541,23 @@ pub(super) fn run(
     if tracing {
         accel.trace(&history, traced);
     }
+    controls.escalation.newton_counts(accel.newton_counts());
     let escalation = controls.escalation.finish(
         iters,
         converged,
         !non_finite && controls.escalation.exhausted(iters),
     );
     // final orbitals: the canonical orbitals of the SCF's occupied space in the converged Fock
-    // matrices (without extrapolation)
+    // matrices (without extrapolation): after rotations its semicanonical orbitals, which keep the
+    // density whether or not its occupied set is the aufbau set (docs/internal/deggrad.md)
     let fin_a = (!non_finite)
-        .then(|| final_orbitals(&state, 0, &fa, x.as_ref(), s, par))
+        .then(|| state.canonical_orbitals(0, &fa, x.as_ref(), s, par))
         .flatten();
     let fin_b = if restricted {
         fin_a.clone()
     } else {
         (!non_finite)
-            .then(|| final_orbitals(&state, 1, &fb, x.as_ref(), s, par))
+            .then(|| state.canonical_orbitals(1, &fb, x.as_ref(), s, par))
             .flatten()
     };
     let (eps_a, c_a, eps_b, c_b) = match (fin_a, fin_b) {
@@ -614,26 +668,23 @@ pub(super) fn run(
     Ok(ScfResult::finished(fin, opts))
 }
 
-/// The final orbitals and orbital energies of spin channel `ch` (0 alpha, 1 beta) of the SCF at
-/// `state` with its last Fock matrix `f`: the canonical orbitals of the occupied space of the
-/// density `f` was built from, occupied first. Where that occupied set came from a diagonalization
-/// (`OrbitalState::aufbau`) these are the eigenvectors of `f` with aufbau occupations; after
-/// rotations they are its semicanonical orbitals ([`try_semicanonical`]), which keep the density
-/// whether or not its occupied set is the aufbau set of `f` (docs/internal/deggrad.md: the
-/// eigenvectors' aufbau set was a different determinant after the escalation, and the
-/// derivatives used it). None when `f` has non-finite elements.
-fn final_orbitals(
+/// The gap the stability trigger's gate looks at ([`gate_gap`]) of the UHF/UKS state `state`
+/// with its Fock matrices `fa`, `fb`: from the orbital energies of its own occupied space
+/// ([`OrbitalState::canonical_orbitals`], the orbitals the analysis would analyse), negative where
+/// that is not the aufbau set (docs/internal/scfstab.md). None without a gap, or for a Fock
+/// matrix with non-finite elements.
+fn state_gap(
     state: &OrbitalState,
-    ch: usize,
-    f: &Mat<f64>,
+    fa: &Mat<f64>,
+    fb: &Mat<f64>,
     x: MatRef<'_, f64>,
     s: MatRef<'_, f64>,
     par: Par,
-) -> Option<(Vec<f64>, Mat<f64>)> {
-    match &state.occ {
-        Some(occ) if !state.aufbau => try_semicanonical(&occ[ch], f, x, s, par),
-        _ => try_diagonalize(f.as_ref(), x, par),
-    }
+) -> Option<f64> {
+    let [na, nb] = state.nocc;
+    let ea = state.canonical_orbitals(0, fa, x, s, par)?.0;
+    let eb = state.canonical_orbitals(1, fb, x, s, par)?.0;
+    gate_gap(&ea, &eb, na, nb, false)
 }
 
 /// The state the SCF starts from: the resumed iteration's orbitals, the guess densities of `inp`,
@@ -671,5 +722,77 @@ fn start(
             st.aufbau = true;
             st
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::trigger::StabilityTrigger;
+    use crate::stability::{ProbeTrigger, TriggerReason};
+    use linus_base::linalg::eigh;
+
+    /// A UHF state (2 alpha, 1 beta electrons) of the Fock matrix F = U diag(e) U^T (S = 1) with
+    /// the alpha electrons in its eigenvectors `alpha`, the beta one in the lowest, reached by
+    /// rotations (`OrbitalState::set_orbitals`), and F.
+    fn model(e: [f64; 4], alpha: [usize; 2]) -> (OrbitalState, Mat<f64>) {
+        let n = 4;
+        let a = Mat::from_fn(n, n, |i, j| {
+            ((i * 7 + j * 3) % 5) as f64 + (i == j) as u8 as f64
+        });
+        let (_, u) = eigh((&a + a.transpose()).as_ref(), Par::Seq);
+        let f = Mat::from_fn(n, n, |i, j| {
+            (0..n).map(|k| u[(i, k)] * e[k] * u[(j, k)]).sum()
+        });
+        let order = |occ: &[usize]| -> Mat<f64> {
+            let cols: Vec<usize> = occ
+                .iter()
+                .copied()
+                .chain((0..n).filter(|k| !occ.contains(k)))
+                .collect();
+            Mat::from_fn(n, n, |i, j| u[(i, cols[j])])
+        };
+        let mut st = OrbitalState::new(false, [2, 1], n, Mat::zeros(n, n), Mat::zeros(n, n));
+        st.set_orbitals(order(&alpha), order(&[0]), Par::Seq);
+        (st, f)
+    }
+
+    /// The stability trigger's gap is the state's own (docs/internal/scfstab.md): with alpha in
+    /// eigenvectors 0 and 2 the lowest empty alpha orbital lies 0.1 Eh below the highest occupied
+    /// one, a gap of -0.1 (the aufbau eigenvalues' gap, which the gate used to read, is +0.1); with
+    /// alpha in 0 and 1, +0.1. At a continued SCF the state's negative gap fires the stability
+    /// probe where the aufbau gap would have stayed above the gate.
+    #[test]
+    fn the_gap_gate_reads_the_states_own_gap() {
+        let e = [-1.0, -0.6, -0.5, 0.2];
+        let one = Mat::<f64>::identity(4, 4);
+        let gap = |alpha| {
+            let (st, f) = model(e, alpha);
+            state_gap(&st, &f, &f, one.as_ref(), one.as_ref(), Par::Seq).unwrap()
+        };
+        let (non_aufbau, aufbau) = (gap([0, 2]), gap([0, 1]));
+        assert!((non_aufbau + 0.1).abs() < 1e-12, "{non_aufbau}");
+        assert!((aufbau - 0.1).abs() < 1e-12, "{aufbau}");
+        // a continued SCF (the gate at 0.05 Eh, the last probe at 0.3): the state's gap fires the
+        // probe, the aufbau eigenvalues' would not have
+        let opts = ScfConfig {
+            probe_trigger: Some(ProbeTrigger {
+                last_gap: Some(0.3),
+                threshold: 0.05,
+                stability_products: 2,
+                closed_products: 0,
+            }),
+            ..ScfConfig::default()
+        };
+        let (st, f) = model(e, [0, 2]);
+        let mut trigger = StabilityTrigger::new(&opts, false);
+        let a = trigger.decide(0.0, 0, false, || {
+            state_gap(&st, &f, &f, one.as_ref(), one.as_ref(), Par::Seq)
+        });
+        assert_eq!(a.map(|a| (a.probing, a.products)), Some((true, 2)));
+        let rec = trigger.record.unwrap();
+        assert_eq!(rec.trigger, Some(TriggerReason::GapDropped), "{rec:?}");
+        assert!(rec.gap.is_some_and(|g| g < 0.0), "{rec:?}");
+        assert!(!opts.probe_trigger.unwrap().fires(Some(0.1)));
     }
 }

@@ -478,12 +478,15 @@ impl Rotations {
     }
 
     /// The Fock terms at the rotated state (`d`, `cocc`), F_s' = ((h + J) - a_x K_s) +
-    /// (V_s + V_env), and the orbital gradient of the rotated orbitals.
+    /// (V_s + V_env), of the densities alone (`FockTerms::reset_incremental` first: the PCM's
+    /// `predicted` charges would be predicted from the last state the term saw, an error the
+    /// products' differences carry), and the orbital gradient of the rotated orbitals.
     fn build_and_gradient(
         &mut self,
         gpu: &Gpu,
         terms: &mut dyn FockTerms,
     ) -> Result<Vec<f64>, GpuError> {
+        terms.reset_incremental();
         let n = self.n;
         let n2 = n * n;
         let nocc = self.nocc;

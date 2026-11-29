@@ -15,6 +15,8 @@ pub(crate) mod assembly;
 pub(crate) mod costing;
 pub(crate) mod device_jk;
 pub(crate) mod df;
+pub(crate) mod exactgrad;
+pub(crate) mod exactjk;
 pub(crate) mod gridk;
 pub(crate) mod jdirect;
 pub(crate) mod krylov;
@@ -28,7 +30,9 @@ pub(crate) mod xc;
 use super::scf::{ScfJkBuilt, ScfRun, ScfTerms, ScfXc};
 use super::{Backend, Setup};
 use crate::derivatives::terms::{GradientTerm, HessianTerm, TermInputs};
-use crate::driver::backend::{Device, DeviceInfo, Family, Placement, ResponseRecords};
+use crate::driver::backend::{
+    Device, DeviceInfo, ExactUncovered, Family, Placement, ResponseRecords,
+};
 use crate::driver::ground::{GroundState, ScfSetup};
 use crate::driver::report::EmulationUsed;
 use crate::driver::{CalcContext, JkMethod};
@@ -57,6 +61,9 @@ pub(crate) struct GpuBackend {
     pub(crate) gpu: Arc<Gpu>,
     pub(crate) session: DeviceSession,
     decisions: Mutex<DeviceDecisions>,
+    /// `jk: exact`'s host-side packing made for the plan's device fit, taken by the SCF's setup
+    /// of the same shell pairs ([`exactjk::PackedExact`]).
+    exact_packed: Mutex<Option<exactjk::PackedExact>>,
 }
 
 /// What only the device decides in its setups, for the session's record (the run record keeps
@@ -93,6 +100,11 @@ impl GpuBackend {
 
     fn decisions(&self) -> MutexGuard<'_, DeviceDecisions> {
         self.decisions.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The slot of `jk: exact`'s packing made ahead of its setup.
+    pub(crate) fn exact_packed(&self) -> MutexGuard<'_, Option<exactjk::PackedExact>> {
+        self.exact_packed.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Records where the last grid's partition weights were computed (`place`: `gpu` or `cpu`)
@@ -141,6 +153,7 @@ pub(crate) fn open(
         info,
         card,
         limit,
+        card_limit: linus_gpu::memory_limit(i.total_mem, cap),
         response_defaults: crate::driver::memory::ResponseDefaults {
             workspace: d.workspace,
             k_operator_reserve: d.k_operator_reserve,
@@ -151,6 +164,7 @@ pub(crate) fn open(
         gpu: Arc::new(gpu),
         session: DeviceSession::default(),
         decisions: Mutex::default(),
+        exact_packed: Mutex::default(),
     };
     Ok((device, Box::new(provider)))
 }
@@ -349,11 +363,20 @@ fn not_df(cx: &CalcContext) -> String {
 }
 
 impl Backend for GpuBackend {
+    /// linus-gpu's rules for the SCF's J/K and for the gradient (no device needed).
+    fn exact_uncovered(&self, basis: &linus_ints::BasisSet) -> ExactUncovered {
+        ExactUncovered {
+            scf: linus_gpu::direct::covers(basis).err(),
+            gradient: linus_gpu::direct::covers_gradient(basis).err(),
+        }
+    }
+
     fn df_on_device(
         &self,
         cx: &CalcContext,
         aux: &linus_ints::BasisSet,
         rows: linus_ints::eri3c::DfRows,
+        memory: crate::driver::memory::DeviceMemoryPlan,
     ) -> Option<bool> {
         let sizes = linus_gpu::df::plan::DfSizes {
             nbf: cx.basis.nbf,
@@ -361,11 +384,62 @@ impl Backend for GpuBackend {
             rows,
         };
         // the device alone (no streaming): the plan on any device rung
-        Some(df::scf_df_plan(cx, sizes, cx.method.omega(), 0).is_ok_and(|p| p.is_ok()))
+        Some(df::scf_df_plan(cx, sizes, cx.method.omega(), 0, memory).is_ok_and(|p| p.is_ok()))
+    }
+
+    fn exact_engine_bytes(
+        &self,
+        cx: &CalcContext,
+        pairs: &Arc<PairSet>,
+    ) -> Result<Option<usize>, LinusError> {
+        exactjk::engine_bytes(self, cx, pairs)
+    }
+
+    fn pcm_device_bytes(
+        &self,
+        cx: &CalcContext,
+        gradient: bool,
+    ) -> Result<Option<usize>, LinusError> {
+        pcm::device_bytes(cx, self.gpu.info().sm_count as usize, gradient)
+    }
+
+    fn df_host_bytes(
+        &self,
+        cx: &CalcContext,
+        aux: &linus_ints::BasisSet,
+        purpose: crate::driver::Purpose,
+    ) -> Option<usize> {
+        Some(session::df_host_bytes(cx, aux, purpose))
+    }
+
+    fn release_exact_packing(&self) {
+        self.exact_packed().take();
+    }
+
+    fn device_in_use(&self) -> usize {
+        self.gpu.budget().in_use
+    }
+
+    fn device_loop_bytes(&self, cx: &CalcContext) -> Result<Option<usize>, LinusError> {
+        scf_control::planned_loop_bytes(cx, &self.gpu).map(Some)
     }
 
     fn clear_session(&self) {
         self.session.clear();
+    }
+
+    fn set_kernel_compiles(&self, n: usize) {
+        self.gpu.set_compile_threads(n);
+    }
+
+    fn deferring_kernel_compiles(&self, f: &mut dyn FnMut()) {
+        self.gpu.deferring_compiles(f)
+    }
+
+    fn compile_deferred_kernels(&self) -> Result<usize, LinusError> {
+        self.gpu
+            .compile_deferred()
+            .map_err(|e| device_error(Family::Jk, e))
     }
 
     fn release_handoff(&self) {
@@ -415,6 +489,10 @@ impl Backend for GpuBackend {
         Some(self.gpu.peak())
     }
 
+    fn kernel_images(&self) -> Option<usize> {
+        Some(self.gpu.cache_stats().loaded_bytes)
+    }
+
     /// The GPU's generated integral kernels' coverage of the basis sets (without an auxiliary
     /// basis: the orbital basis alone).
     fn uncovered(
@@ -441,11 +519,12 @@ impl Backend for GpuBackend {
     fn scf_jk(
         &self,
         cx: &CalcContext,
-        _pairs: &PairSet,
+        pairs: &PairSet,
         setup: &ScfSetup,
         timers: &mut Timers,
     ) -> Result<Setup<ScfJkBuilt>, LinusError> {
         match cx.plan.jk() {
+            JkMethod::Exact => crate::backend::gpu::exactjk::scf_jk(cx, &self.gpu, pairs, timers),
             JkMethod::Df { aux } => {
                 let aux = cx.aux_set(aux, setup.purpose)?;
                 // the engine of the J (backend.df_j): the memory-lean device J where J alone
@@ -513,9 +592,11 @@ impl Backend for GpuBackend {
         cx: &'a CalcContext,
         xop: Option<Operator>,
     ) -> Result<Setup<Box<dyn GradientTerm + 'a>>, LinusError> {
-        Ok(Setup::Ready(Box::new(
-            crate::backend::gpu::df::GpuJkGradient::new(cx, self.gpu.clone(), xop),
-        )))
+        let gpu = self.gpu.clone();
+        Ok(Setup::Ready(match cx.plan.jk() {
+            JkMethod::Exact => Box::new(exactgrad::GpuExactGradient::new(cx, gpu, xop)),
+            _ => Box::new(crate::backend::gpu::df::GpuJkGradient::new(cx, gpu, xop)),
+        }))
     }
 
     fn solvent_gradient<'a>(
@@ -637,6 +718,20 @@ impl Backend for GpuBackend {
     ) -> Result<Setup<Box<dyn crate::backend::NuclearAttraction>>, LinusError> {
         Ok(
             match crate::backend::gpu::vnuc::device_job(&self.gpu, &cx.basis, pairs, charges)? {
+                Setup::Ready(job) => Setup::Ready(Box::new(job)),
+                Setup::Declined(why) => Setup::Declined(why),
+            },
+        )
+    }
+
+    fn nuclear_attraction_gradient(
+        &self,
+        cx: &CalcContext,
+        pairs: &PairSet,
+        charges: &[(f64, [f64; 3])],
+    ) -> Result<Setup<Box<dyn crate::backend::NuclearAttractionGradient>>, LinusError> {
+        Ok(
+            match crate::backend::gpu::vnuc::gradient_job(&self.gpu, &cx.basis, pairs, charges)? {
                 Setup::Ready(job) => Setup::Ready(Box::new(job)),
                 Setup::Declined(why) => Setup::Declined(why),
             },

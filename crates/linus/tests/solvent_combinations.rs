@@ -167,17 +167,18 @@ fn ecp_pcm_gradient_matches_finite_differences() {
 /// The dense PCM matrices count against `memory_gib`: a surface whose matrices cannot be built in
 /// it is a typed resource error before anything is allocated, not an out-of-memory kill
 /// (bench/robust/repro/pcm_memory_budget: ethanol with 5810 points per sphere was killed at a
-/// 3 GB cap with memory_gb 1). Water with 5810 points per sphere: ~1.5e4 points, C-PCM ~3.6 GB
-/// (S twice), IEF-PCM ~11 GB, so 1 GB refuses both; 110 points per sphere fit.
+/// 3 GB cap with memory_gb 1). Water with 5810 points per sphere: about 1.1e4 points, C-PCM
+/// about 1 GB (S, built in place), IEF-PCM about 5 GB, so 0.5 GB refuses both; 110 points per
+/// sphere fit in 1 GB.
 #[test]
 fn pcm_matrices_count_against_memory_gb() {
     let mol = Structure::from_xyz_str(WATER, 0, 1).unwrap();
     for model in [PcmModel::Cpcm, PcmModel::Iefpcm] {
         let mut o = opts("hf", df(), model);
-        o.memory_gib = Some(linus::driver::options::Auto::Value(1.0));
+        o.memory_gib = Some(linus::driver::options::Auto::Value(0.5));
         o.solvent.as_mut().unwrap().lebedev = Some(linus::driver::options::Auto::Value(5810));
         let mut calc = Session::new(mol.clone(), o).unwrap();
-        let err = calc.energy().expect_err("a 5810-point surface in 1 GB");
+        let err = calc.energy().expect_err("a 5810-point surface in 0.5 GB");
         assert_eq!(err.kind(), "resource", "{model:?}: {err}");
         assert!(
             err.to_string().contains("solvent.lebedev"),

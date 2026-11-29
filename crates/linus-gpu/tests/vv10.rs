@@ -229,7 +229,6 @@ fn vv10_gradient_arithmetics_and_invariance() {
                 &gpu,
                 &basis,
                 &grid,
-                &spec,
                 "b97m-v",
                 &GpuVv10GradOptions {
                     math,

@@ -133,12 +133,12 @@ def single_point(r: Mapping[str, Any], outputs: set[str] = frozenset(),
 
 def record(r: Mapping[str, Any]) -> dict[str, Any]:
     """The run record of a report: linus's ``resolved.record`` (with qcdata's shared
-    ``warm_start`` at its top), the SCF's thresholds, history and stability analyses, the
+    ``warm_start`` at its top), the SCF's outcome, thresholds, history and stability analyses, the
     report's run facts (`_REPORT_RECORD`), the sizes and, for a Hessian, what linus's harmonic
     analysis and thermochemistry have beyond qcdata's models (`linus.vib.analysis_record`)."""
     rec = dict((r.get("resolved") or {}).get("record") or {})
     scf = dict(rec.get("scf") or {})
-    for k in ("fock_builds", "incremental_builds", "convergence", "history", "stability"):
+    for k in ("outcome", "fock_builds", "incremental_builds", "convergence", "history", "stability"):
         if k in (r.get("scf") or {}):
             scf[k] = r["scf"][k]
     rec["scf"] = scf

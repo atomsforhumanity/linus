@@ -41,7 +41,8 @@ pub use grid::{
 };
 pub use orient::Orientation;
 pub use partition::{
-    PairScheme, PairTables, PartitionScheme, Partitioner, Scratch, SizeAdjust, ROW2_MAX_Z,
+    PairParams, PairScheme, PairTables, PartitionScheme, Partitioner, Scratch, SizeAdjust,
+    ROW2_MAX_Z,
 };
 pub use prune::Pruning;
 pub use radial::{ChebyshevKind, RadialGrid, RadialMapping, RadialScale, RadialScheme};

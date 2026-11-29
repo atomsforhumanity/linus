@@ -236,7 +236,8 @@ pub struct ScfFailure {
     pub gnorm_pyscf: f64,
     pub convergence: Convergence,
     /// What the SCF tried before it stopped, for the message (empty: nothing): the escalation
-    /// (`scf.escalate`) or why it did not run, a plateau it did not accept.
+    /// (`scf.escalate`) or why it did not run, a stability step after it whose descent the budget
+    /// cut short, a plateau it did not accept.
     pub notes: String,
 }
 

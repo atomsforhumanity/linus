@@ -541,8 +541,9 @@ pub enum Start {
     /// The unit vector on the lowest diagonal element (the first of equal ones) times this
     /// sign.
     LowestDiagonal(f64),
-    /// A given vector (normalized by the search).
-    Vector(Vec<f64>),
+    /// Given vectors, each orthonormalized by the search against those before it (in their
+    /// order): one, or a subspace.
+    Vectors(Vec<Vec<f64>>),
 }
 
 /// What a Davidson search ([`lowest_eigenpair`]) works with besides its products: the
@@ -569,19 +570,21 @@ pub struct Eigenpair {
 }
 
 /// The lowest eigenpair of a symmetric operator A by Davidson iterations, with
-/// `product(v)` = A v, one call per subspace vector (at most `setup.max_products`).
+/// `product(v)` = A v, one call per subspace vector (at most `setup.max_products`, and at least
+/// one per vector of the initial subspace).
 ///
-/// The subspace starts with the guess, then the start, each orthonormalized (twice) against the
-/// vectors before it and dropped when its norm falls below 1e-8. Once every vector has its product,
-/// an iteration diagonalizes the symmetrized Rayleigh matrix and adds the correction r_p /
-/// max(d_p - theta, 2e-2) of the residual r = A x - theta x (Davidson's diagonal preconditioner d,
-/// its shift floored). The search stops when `done(theta, |r|)`, when a correction is linearly
-/// dependent on the subspace, or at the product budget. A failed product (NaN, as a caller's failed
-/// Fock build returns) ends it with a NaN eigenvalue and residual instead of a panic in the
-/// eigensolver. Its dot products are the fixed-chunk reduction of the Krylov solver
-/// ([`det::dot`](fn@det::dot)) and the rest of its arithmetic is sequential, so the result does not
-/// depend on the thread count. An empty operator (no occupied-virtual rotations) gives the zero
-/// pair without a product.
+/// The subspace starts with the guess, then the start's vectors, each orthonormalized (twice)
+/// against the vectors before it and dropped when its norm falls below 1e-8. Every vector of this
+/// initial subspace gets its product, whatever the budget; then an iteration diagonalizes the
+/// symmetrized Rayleigh matrix and adds the correction r_p / max(d_p - theta, 2e-2) of the
+/// residual r = A x - theta x (Davidson's diagonal preconditioner d, its shift floored). The
+/// search stops when `done(theta, |r|)`, when a correction is linearly dependent on the subspace,
+/// or at the product budget. A failed product (NaN, as a caller's failed Fock build returns) ends
+/// it with a NaN eigenvalue and residual instead of a panic in the eigensolver, and so does an
+/// empty initial subspace (no Ritz value). Its dot products are the fixed-chunk reduction of the
+/// Krylov solver ([`det::dot`](fn@det::dot)) and the rest of its arithmetic is sequential, so the
+/// result does not depend on the thread count. An empty operator (no occupied-virtual rotations)
+/// gives the zero pair without a product.
 pub fn lowest_eigenpair(
     setup: DavidsonSetup<'_>,
     product: &mut dyn FnMut(&[f64]) -> Vec<f64>,
@@ -624,21 +627,27 @@ pub fn lowest_eigenpair(
     if let Some(g) = guess {
         add(&mut vs, g);
     }
-    let e = match start {
-        Start::Vector(v) => v,
+    match start {
+        Start::Vectors(es) => {
+            for e in es {
+                add(&mut vs, e);
+            }
+        }
         Start::LowestDiagonal(sign) => {
             let imin = (0..n)
                 .min_by(|&a, &b| diag[a].total_cmp(&diag[b]))
                 .unwrap_or(0);
             let mut e = vec![0.0; n];
             e[imin] = sign;
-            e
+            add(&mut vs, e);
         }
-    };
-    add(&mut vs, e);
-    let (mut theta, mut rnorm, mut x) = (0.0, f64::INFINITY, vec![0.0; n]);
+    }
+    // every vector of the initial subspace gets its product before the first Rayleigh-Ritz step:
+    // a budget below it would end the search without a Ritz value
+    let budget = max_products.max(vs.len());
+    let (mut theta, mut rnorm, mut x) = (f64::NAN, f64::NAN, vec![0.0; n]);
     let mut iters = 0;
-    while hvs.len() < vs.len() && hvs.len() < max_products {
+    while hvs.len() < vs.len() && hvs.len() < budget {
         let hv = product(&vs[hvs.len()]);
         hvs.push(hv);
         if hvs.len() < vs.len() {
@@ -849,6 +858,44 @@ mod tests {
             |_, _| true,
         );
         assert_eq!((e.value, e.products, e.vector.len()), (0.0, 0, 0));
+    }
+
+    /// Every vector of the initial subspace gets its product whatever the budget, so the search
+    /// ends with a Ritz value of it: on a diagonal operator, a guess and three start vectors with
+    /// two products allowed take four and find the subspace's lowest value (a budget that ended
+    /// the search before its first Rayleigh-Ritz step returned 0 with an infinite residual, read
+    /// as no negative mode). An empty start ends without a Ritz value (NaN).
+    #[test]
+    fn davidson_evaluates_its_whole_initial_subspace() {
+        let d = [0.5, 0.2, 0.3, -0.4, 1.0];
+        let unit =
+            |k: usize| -> Vec<f64> { (0..5).map(|q| if q == k { 1.0 } else { 0.0 }).collect() };
+        let mut product =
+            |v: &[f64]| -> Vec<f64> { v.iter().zip(&d).map(|(x, y)| x * y).collect() };
+        let e = lowest_eigenpair(
+            DavidsonSetup {
+                diag: &d,
+                guess: Some(unit(0)),
+                start: Start::Vectors(vec![unit(1), unit(2), unit(3)]),
+                max_products: 2,
+            },
+            &mut product,
+            |_, _| false,
+        );
+        assert!((e.value + 0.4).abs() < 1e-14 && e.residual < 1e-14, "{e:?}");
+        assert_eq!((e.products, e.iterations), (4, 1));
+        let e = lowest_eigenpair(
+            DavidsonSetup {
+                diag: &d,
+                guess: None,
+                start: Start::Vectors(Vec::new()),
+                max_products: 2,
+            },
+            &mut |_| unreachable!("no product without a start"),
+            |_, _| false,
+        );
+        assert!(e.value.is_nan() && e.residual.is_nan());
+        assert_eq!((e.products, e.iterations), (0, 0));
     }
 
     fn same(a: &Mat<f64>, b: &Mat<f64>) -> bool {

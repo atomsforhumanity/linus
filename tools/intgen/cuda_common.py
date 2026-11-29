@@ -1,13 +1,15 @@
-"""Pieces shared by the CUDA emitters (layer c: cuda_eri3c.py, cuda_pcm.py, cuda_jengine.py): exact C
-literals, the printer of IR nodes as C, and the Boys stage, which turns one pair of primitives into
-the inputs of the Hermite R recursion,
+"""Pieces shared by the CUDA emitters (layer c: cuda_eri3c.py, cuda_pcm.py, cuda_jengine.py,
+cuda_directk.py, cuda_directk_grad.py): exact C literals, the printer of IR nodes as C and the
+statements of the R recursion's nodes, the T step of the exchange kernels' straight-line quartets,
+and the Boys stage, which turns one pair of primitives into the inputs of the Hermite R recursion,
 
     s_n = pref (-2 alpha)^n F_n(alpha rr),  n = 0..lt,
 
 by linus-ints' eri3c scheme (mdmath: the Boys table, an 8-term Taylor sum of the top order, exp(-T)
 by a 9-term series, downward recursion; the asymptotic form from a cutoff on). The emitters differ
 only in how they form alpha and the prefactor, in the cutoff, in the asymptotic branch's form and in
-whether the s_n accumulate; those are the stage's parameters.
+whether the s_n accumulate; those are the stage's parameters. The erf(omega r)/r operator changes
+alpha and the prefactor (erf_step), the one formula of the three-center and the exchange kernels.
 """
 import math
 
@@ -50,6 +52,48 @@ class CPrinter:
         if n.op == "fma":
             return f"fma({self.ref(a[0])}, {self.ref(a[1])}, {self.ref(a[2])})"
         raise ValueError(n.op)
+
+
+def emit_r_nodes(nodes, pr, ind):
+    """`const double r{n}_{t}_{u}_{v} = ...;` statements of the R recursion's nodes (ir.r_graph's,
+    level by level: the graph is already reduced to what its targets need), each bound to its name
+    in `pr`; the inputs, the constants and the nodes `pr` already names are not stated."""
+    o = []
+    for key, node in nodes.items():
+        if node.op in ("in", "const") or node.id in pr.names:
+            continue
+        name = "r{}_{}_{}_{}".format(*key)
+        o.append(f"{ind}const double {name} = {pr.defn(node)};")
+        pr.bind(node, name)
+    return o
+
+
+def t_step(cds, stride, tb, tk, ket_by_cd, r_of, ind):
+    """The T step of a straight-line exchange quartet (cuda_directk, cuda_directk_grad) for the ket
+    function pairs `cds` of a thread's chunk: T[r][c] += sum_s (-1)^|s| R_{r+s} E[s][cd] for the
+    bra's Hermite indices `tb` into T{r * stride + c}, the chunk's ket nonzeros (`ket_by_cd`: per
+    cd its (s, k) of the ket's E pattern, Hermite indices `tk`) loaded once from `ek`; `r_of(t)`
+    names R_t."""
+    out = [f"{ind}const double e{k} = ek[{k}];"
+           for k in sorted({k for cd in cds for _, k in ket_by_cd.get(cd, [])})]
+    for c, cd in enumerate(cds):
+        for ri, r in enumerate(tb):
+            acc = f"T{ri * stride + c}"
+            for s, k in ket_by_cd.get(cd, []):
+                rv = r_of(tuple(r[q] + tk[s][q] for q in range(3)))
+                neg = sum(tk[s]) % 2 == 1
+                out.append(f"{ind}{acc} = fma({'-' if neg else ''}{rv}, e{k}, {acc});")
+    return out
+
+
+def erf_step(w2, al, kw, pref):
+    """The erf(omega r)/r operator's step of a Boys stage (Neese, SHARK, eq. 51-54): with
+    k = omega^2 / (omega^2 + alpha), alpha -> alpha k in the Boys argument and in (-2 alpha)^n,
+    and the prefactor times sqrt(k). The C expressions of k, alpha k and pref sqrt(k) from the
+    expressions `w2` (omega^2), `al` (alpha) and `pref` and the name `kw` of k: one formula for
+    cuda_eri3c's ERI3C_OPERATOR and the attenuated Boys stage of the exchange kernels
+    (cuda_directk.boys_lines)."""
+    return f"{w2} / ({w2} + {al})", f"{al} * {kw}", f"{pref} * sqrt({kw})"
 
 
 def boys_tstar(m):

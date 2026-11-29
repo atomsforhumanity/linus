@@ -5,6 +5,384 @@ and result (`schema_version`) and the Python package; before 1.0 any minor relea
 them, and every change is listed here. The Rust crates are unstable and not published. Versions follow [Semantic Versioning](https://semver.org); the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.4] - 2026-11-29
+
+A feature release: integral-direct exact exchange on the GPU (SCF and gradients, s to f shells,
+range-separated hybrids, an implicit solvent); stability searches corrected for molecules with
+degenerate orbitals and for SCFs that escalated, whose converged point now gets the full stability
+analysis and reaches lower states the probe missed; and a second stage for SCFs that stall. Update
+if you run Hartree-Fock or hybrid DFT on a GPU, above all for molecules whose density-fitting
+tensors do not fit in memory; if you rely on the stability analysis or probes of open shells or of
+symmetric molecules, above all on a GPU, or on open-shell results whose SCF escalated; or if SCFs
+of open-shell atoms, linear radicals or other hard cases end at `max_iter`. Results can differ
+from 0.1.3's where an entry below says so (numerics epoch 17).
+
+### Added
+
+- **`jk: "exact"` on the GPU: integral-direct J and K without a density-fitting tensor.** With
+  `backend: "gpu"` the SCF's exact J/K now runs on the device (it ran on the CPU): J from a Hermite
+  J-engine, K from screened shell quartets (the CPU's pairs, quartet rule and `jk.screening`
+  threshold, with the GPU's own primitive cut) and the CPU's incremental Fock builds, in the host
+  and the device SCF loops, bitwise reproducible run to run. Covered: Hartree-Fock, pure, global
+  and range-separated hybrids (the attenuated exchange operator: ωB97X-D3BJ, ωB97M-V, CAM-B3LYP),
+  closed and open shells, spherical s, p, d and f shells (def2-SVP, def2-TZVP), and an implicit
+  solvent (the PCM's exact SCF terms beside the device J/K). `jk.exact_storage: "incore"`, g and
+  higher shells, Cartesian d and f, and the Hessians and responses of `jk: "exact"` stay on the
+  CPU, with the reason in `resolved.record.backend.fallbacks`. Energies agree with the CPU's `jk:
+  "exact"` with the same iteration counts: within 5e-11 Eh in the validation (up to 39 atoms), and
+  within 1e-11 Eh up to 113 atoms with `jk.screening: 1e-14` on both sides. At the default
+  screening the difference grows with the molecule (1.4e-9 Eh for a 376-atom urea cluster): the
+  CPU's J, screened with the exchange's quartet rule, is the less accurate side (docs/gpu.md). On
+  one H200 the B3LYP/def2-TZVP SCF of a 376-atom urea cluster (6956 basis functions) takes 1216 s,
+  against 1176 s for gpu4pyscf 1.9.2's direct SCF at the same energy tolerance (`conv_tol` 1e-8,
+  with a looser gradient test than linus's default; linus at PySCF's default criteria,
+  `scf.convergence: "pyscf"`: 1183 s). A full J and K build at the converged density takes 111 s
+  (gpu4pyscf: 138 s).
+  K's f-shell kernels take the geometry of the card's class (decision D27: 256-thread blocks with
+  register tiles on FP64-rich cards such as the H200, 128-thread blocks on the others), with the
+  same K bit for bit either way; `resolved.record.backend.jk_kernels` reports which and why.
+  The exact J/K is placed by its device memory before any work: its engine (sized from its
+  host-side packing, which the setup then takes), a host-loop build and the other engines'
+  reserve must fit the device's limit, else it runs on the CPU with the reason; its host packing
+  counts in `memory.required_gib`. Where its setup or its fit before the first iteration gives way,
+  the CPU's exact J/K (or gradient) takes over only where its threads' blocks fit `memory_gib`
+  (else the machine's memory); otherwise the calculation is refused with code `host_memory`.
+  `backend.df_j` with `jk: "exact"` is an input error. New timings `jk_setup_direct_pack` (the
+  host's packing) and `jk_setup_direct_device`.
+- **With `jk` unset, a GPU runs the exact J/K where density fitting does not fit.** A Hartree-Fock
+  or hybrid calculation whose density-fitting tensors fit neither the card (`device_memory_gib`,
+  else 95 % of its memory) nor host memory (`memory_gib`, else the machine's) now runs the
+  device's `jk: "exact"` instead of being refused for its memory: exact J/K, the more accurate
+  method, with no tensor. `resolved.settings.jk` is then that of `jk: "exact"` set, and
+  `resolved.reasons["jk.kind"]` gives the two needs and limits. The decision reads only those
+  limits, never the memory free when the run starts, so one input gets one method on a busy and an
+  idle machine. It switches only where the exact J/K can take the calculation: its kernels cover
+  the basis, it fits the card, and every given setting still takes effect with it (decision D41:
+  not with `precision.response`, `response.iteration_aux` or `backend.df_j` given, nor with
+  `solvent.scf_terms: "predicted"`, which needs density-fitted J); otherwise the calculation is
+  refused for its memory as before, saying why the exact J/K could not take it. A switched
+  calculation never runs its J/K on the CPU, which at these sizes would take hours: one the device
+  does not hold after all (its limit when it opened, its setup, its fit before the first
+  iteration) is refused with code `device_memory` and the device limit that would hold it, and a
+  Hessian, a polarizability or a gradient the device's gradient kernels do not cover is refused
+  with code `host_memory` and density fitting's need (`jk: "exact"` set explicitly runs them on the
+  CPU). An explicit `jk: "df"` is never switched.
+- **`jk: "exact"` gradients on the GPU.** Where the SCF's exact J/K runs on the device, the
+  gradient's two-electron term does too (it ran on the CPU), with the same coverage: Hartree-Fock,
+  pure, global and range-separated hybrids, an implicit solvent (the PCM's gradient terms on the
+  device beside it), s, p, d and f shells. J comes from the J-engine's derivative pass, K from
+  derivative shell quartets with the CPU gradient's screening (the same quartets), summed per atom
+  in fixed point, bitwise reproducible run to run. With `jk.screening: 1e-14` on both sides the
+  device's and the CPU's gradients agree within 1e-10 Eh/bohr (the validation; 2.1e-11 with f
+  shells). At the default `jk.screening` the CPU's gradient is the less accurate side (its Coulomb
+  quartets screened at 1e-12, about 1.5e-11 Eh/bohr per atom; the device's J-engine at 1e-14): the
+  two differ by up to max(1e-9, 3e-11 natoms) Eh/bohr with s, p and d shells (more in dense
+  systems: 4.7e-11 natoms for a 768-atom water cluster) and up to about 4e-9 with f shells
+  (def2-TZVP transition-metal complexes of 20-30 atoms; the CPU's J screening at its 1e-12
+  threshold). On one H200 (def2-SVP), like for like
+  with gpu4pyscf 1.9.2's default (direct SCF, no XC grid response: linus with `grid.response:
+  false`), the whole gradient phase takes 20 s for B3LYP on a 376-atom urea cluster and 33 s on 256
+  water molecules (768 atoms; gpu4pyscf: 18 and 26 s; 21 and 36 s with linus's default grid
+  response), 21 s for ωB97X-D3BJ on the urea cluster (24 s) and 67 s for B3LYP on crambin (642
+  atoms) in C-PCM water (121 s); with def2-TZVP (f shells), 196 s for B3LYP on the urea cluster
+  (205 s) and 10.8 s for a 39-atom anion (6.1 s). New timings `grad_2e_setup_pack`,
+  `grad_2e_setup_device`, `grad_2e_direct_j` and `grad_2e_direct_k`.
+- **A gradient's nuclear-attraction term on the GPU for large molecules.** By the rule of the
+  SCF's device V (`backend.nuclear_attraction`), the gradient's sum_ab D_ab dV_ab/dX runs on the
+  device with the same engine's derivative pass, the nuclei as its points (it ran on the host:
+  129 s for 256 water molecules, 768 atoms, on 16 cores), within 1e-15 of the CPU's, relative. It
+  is recorded as `resolved.record.backend.nuclear_attraction_gradient` and timed as
+  `grad_1e_v_pack` and `grad_1e_v_device`.
+- **`scf.outcome`: how the SCF ended**, `converged` (the thresholds met), `plateau` (accepted by the
+  plateau rule, with the warning `loosely_converged`), `max_iter`, `stopped` or `non_finite`.
+  `scf.converged` stays true for a plateau acceptance; `outcome` tells the two apart. The plateau
+  rule's bounds are now documented (`scf.plateau_window`).
+- **The warning `stability_unresolved` and `no_descent` in `scf.stability`.** When a stability
+  analysis finds a negative orbital-Hessian eigenvalue at a converged UHF/UKS state but no rotation
+  along the mode lowers the energy (the smallest trial step is 1/64 of the unit mode), the state is
+  no longer counted as a minimum. The result is that stationary point's (`scf.outcome` stays
+  `converged`), and it may be a saddle point with a lower solution nearby: rerun from another
+  guess (`scf.guess`) or other starting orbitals and keep the lower energy. With the analysis's
+  fix below, none of the 3,927 open-shell jobs of our sweeps that we reran (every one whose SCF
+  rotated its orbitals, and 200 controls) ends this way.
+
+### Changed
+
+- **Numerics epoch 17** (0.1.3 was 13). Results of the same input can differ from 0.1.3's only
+  where an entry below says so:
+  - SCFs whose escalation stalls (the Newton stage);
+  - SCFs that converge after an escalation: their stability check is the full analysis instead of
+    the probe, which finds a lower state where the probe missed a mode (Fixed), and adds analysis
+    builds and an iteration to their records otherwise;
+  - open-shell SCFs whose stability analysis runs at a state reached by quasi-Newton steps (after
+    the escalation, a stability step, a two-cycle or with `scf.soscf`), and SCFs that converge with
+    the level shift still on (expert settings);
+  - stability searches that start from orbital pairs between degenerate orbitals (molecules whose
+    point group has degenerate irreducible representations): the open-shell analyses and probes,
+    the zero-mode check and the closed-shell probe;
+  - stability probes (open- and closed-shell) and Hessian zero-mode checks in a cavity with
+    density-fitted J, and a stability step taken from them;
+  - with a GPU: `jk: "exact"`, which now runs on the device with its gradient's two-electron term
+    (tolerances in Added); a large molecule's nuclear-attraction gradient (within 1e-15 of the
+    CPU's, relative); gradients with the XC grid response (at round-off: the weight derivatives'
+    new kernel); on a small or capped card, an SCF whose device loop the fit now finds too
+    large (the host loop instead, at round-off); and an SCF on the device loop of a molecule
+    whose overlap has degenerate eigenvalues (the CPU's path now, Fixed).
+
+  Within epoch 17 a result is again bitwise the same at any thread count and per device.
+- **The SCF escalation's second stage: trust-region Newton steps** (`scf.newton_window`, new expert
+  setting, default 60; 0: off). When the escalation's quasi-Newton steps stall (their lowest max
+  |F_ai| not improved for 60 iterations), its steps become trust-region Newton steps on the exact
+  orbital Hessian, whose Hessian-vector products are Fock builds of rotated orbitals. The
+  quasi-Newton steps' diagonal model gets the soft rotation of a degenerate open shell's hole
+  (open-shell atoms, linear radicals, in a cavity or with an XC grid) wrong, and those SCFs crept
+  or wandered until `max_iter`. Of the 125 such SCFs that failed in our 2026-11-25 robustness
+  rerun, at the sweep's extreme thresholds 80 converge instead of 19, and at linus's default
+  thresholds 116 instead of 93 (14 plateau acceptances down to 6). Each Newton step is one
+  iteration of `max_iter`, with up to 20 more Fock builds, counted in `scf.fock_builds` and timed
+  as `newton`; `resolved.record.scf.escalation.newton` says when the stage started, why, and what
+  it did. Results change only for SCFs whose escalation stalls; every other SCF is unchanged, to
+  the bit.
+- **GPU gradients of large molecules: the XC grid response in O(N^2).** The Becke weight
+  derivatives of the XC gradient's grid response (`grid.response`, on by default) took time
+  growing as the cube of the atom count on the GPU above about 110 atoms (7.9 s of the
+  B3LYP/def2-SVP gradient of a 376-atom urea cluster and 104 s of 256 water molecules, 768 atoms,
+  on one H200), and ran on the host above 1000 atoms. Per group of grid points they now take only
+  the atoms whose cell functions can matter there (a rigorous bound: each left-out term within the
+  guarantee of the screen it replaces), each against every atom, on the device at any size:
+  0.63 s instead of 7.9 s for the urea cluster and 2.9 s instead of 104 s for the water cluster on
+  the H200 (the water cluster's whole gradient calculation, with `scf.stability_closed_probe: 0`,
+  195 s instead of 299 s), 23 s instead of 495 s for the water cluster on an RTX PRO 6000, and
+  faster at every size measured (39 atoms: 6.4 against 10.8 ms on the H200). Gradients move at
+  round-off (within 9.1e-15 Eh/bohr end to end in the GPU A/B comparison; the validation's
+  tolerance is 5e-12) and stay bitwise reproducible run to run on one device.
+- **GPU backend: a first run compiles its device kernels in parallel.** The kernels a calculation
+  needs are compiled once and kept in the kernel cache (`backend.kernel_cache`); an engine's
+  kernels now compile together on the calculation's `threads` instead of one after another (at
+  most that many at once in all, fewer when `memory_gib` leaves less than 320 MiB per compile
+  beside the calculation's need), and the J-engine compiles one module per kernel, only those its
+  basis needs. The compiled code is the same, so no result changes. The SCF's device J/K setup,
+  which runs beside the host's setup on half the threads, compiles its kernels after both, on all
+  of them (the new timing `jk_setup_kernels`). First runs of a 39-atom molecule, B3LYP, on an RTX
+  PRO 6000 host: def2-TZVP with `jk: "exact"` about 300 s before, now 152 s at 4 threads, 128 s at
+  8 and 119 s at 16 (89 s with the cache warm); the def2-SVP exact gradient about 130 s before,
+  now 48, 40 and 38 s; a def2-SVP `jk: "df"` energy 8 s before, now 5 s at 16 threads. A
+  def2-TZVP exact gradient's first run adds its f-shell derivative kernels: 33 s at 16 threads,
+  4.9 minutes one at a time (the whole first run 175 s at 16 threads, 112 s with the cache warm).
+  On an H200 pod's 16 cores the def2-TZVP exact energy's first run takes 72 s (444 s before;
+  24 s with the cache warm). With `threads: 1` (the command line's default, and
+  qccompute's for a GPU calculation) the kernels still compile one at a time: set `threads`, or
+  warm the cache with a small calculation of the same kind (docs/gpu.md).
+- **The gradient's memory model** (`memory.required_gib` and the `host_memory` refusal of gradients,
+  CPU and GPU). The derivative pairs are counted from the geometry's own (twice the pair set: the
+  set and an engine's layout of it), and the rest per basis-function matrix is 40 instead of 340, a
+  per-nbf² model fitted on caffeine-size molecules that also covered the pairs: for 256 water
+  molecules on a GPU (768 atoms, def2-SVP) it required 97 GiB against a measured peak of 17.5 GiB,
+  now about 22 GiB. The CPU's integral-direct `jk: "exact"` now counts what its threads hold: the
+  J/K's per-thread accumulators as the J/K sizes them, for the SCF's densities and, where the
+  closed-shell probe may run (KS-DFT by default), its two spin densities beside them, and each
+  thread's allocator arena, which keeps the blocks a thread freed (128 KiB a basis function a
+  thread: a 61-atom gradient at 8 threads held 0.92 GiB, 0.63 GiB with a single arena), linear in
+  the basis. That fixed part a thread missed larger bases (a 113-atom transition state's CPU
+  gradient, B3LYP/def2-SVP on 8 threads: 2.17 GiB, 1.30 required before); every run of our 9079-run
+  exact-exchange sweep now peaks within 0.91 of its requirement, and at 32 threads crambin (642
+  atoms, def2-SVP, whose probe ran) peaked at 61.8 GiB of a 76 GiB requirement, 256 waters at 32.0
+  of 75 GiB. Large gradients need less `memory_gib` than in 0.1.3; CPU `jk: "exact"` runs from about
+  400 basis functions need more.
+- **An implicit solvent on the GPU no longer reserves its dense matrices in host memory** (the
+  `host_memory` refusal, `memory.required_gib` and `resolved.record.memory.reservations`, which no
+  longer lists them): the device builds them, and the device estimate counts them with the solvent's
+  surface integrals. Crambin in C-PCM water (62,486 surface points)
+  was refused in a 48 GiB pod for 58.2 GiB of matrices the host never held (its peak: 24 GB). On the
+  CPU the matrices are now built in their own storage, half the memory while they are built: n²
+  doubles for C-PCM and COSMO (2n² before), 5n² for IEF-PCM, SS(V)PE and SMD (6n²), for n surface
+  points.
+- **The plan's estimates** (`estimates.device_memory_gib`, `estimates.memory_gib`). The device
+  estimate now counts the card's memory beyond the pool (the CUDA context, the libraries, the kernel
+  modules and their local memory, measured per card class with 0.1.4's kernels: 0.7 GiB on an RTX
+  PRO 6000, 1.0 GiB on an H200, more with the exact exchange's gradient kernels or f-shell exact
+  kernels, stated in the model; it was 0.54), the XC engines growing with the basis, an implicit
+  solvent's device matrices and integrals; VV10's and a meta-GGA's gradient
+  workspaces (an ωB97M-V gradient was up to 2.1 times the old estimate); the exchange's Ozaki planes
+  on FP64-poor cards (density fitting: 0.86-1.18 times the peak of 12 energies and gradients on an
+  idle RTX PRO 6000, up to 67.6 GiB for a 113-atom molecule with def2-SVP; on an H200 0.96-2.64 of
+  18, its grid term counting more than those runs hold); and, with `jk: "exact"` on the device, its
+  engine, the device loop and a gradient's engine on the derivative pairs (1.04-1.39 times the
+  measured peak over 34 runs of 10 atoms or more on an RTX PRO 6000, 1.04-1.49 over 38 on an H200).
+  The host estimate of the CPU's exact gradient (it used the energy's formula) is refit on our
+  sweep's CPU runs.
+- **The device SCF loop's fit counts what the loop holds** (its state, the DIIS subspace at its
+  fullest, the eigensolver's workspace, the end's orbitals; it counted about 40 % of it): on a
+  small card or under `device_memory_gib`, a loop that would run out of device memory in its DIIS
+  steps takes the host loop from the start (`scf_loop` in the fallbacks, with the numbers).
+- **The device's arithmetic settings by value (decision D41).** `precision.fp64: "emulated"` given
+  is an input error (`no_effect`) where no family on the device can emulate (with `jk: "exact"`,
+  whose J/K is native FP64), and `precision.fp32: "on"` where no family on the device has an FP32
+  path. `"native"`, `"off"` and the shorthand `precision: "fp64"` stay valid wherever a device
+  runs. `resolved.settings.precision.fp64` resolves `auto` to `native` where no FP64 emulation ran
+  on the device, and `resolved.record.backend.precision` says `emulated` exactly where one ran (it
+  followed the card's policy: `jk: "exact"` on an FP64-poor card reported `emulated`; a pure
+  functional's direct DF-J, or a DF run whose emulated tiers all gave way to native, now report
+  `double` in both). `backend.nuclear_attraction` is accepted for a gradient whose SCF J/K runs on
+  the CPU (its V gradient goes to the device by it; it was refused as `no_effect`).
+
+### Fixed
+
+- **The GPU's device SCF loop could take another path than the CPU on molecules whose overlap has
+  degenerate eigenvalues (0.1.0 to 0.1.3).** The SCF's switches (`scf.g_tol`,
+  `scf.level_shift_until`, the blow-up and two-cycle detectors) compare max |F_ai|, the largest
+  element of the orbital gradient in the orthonormal basis of the overlap's eigenvectors. Where the
+  overlap has degenerate eigenvalues (atoms, linear molecules, any point group with degenerate
+  irreducible representations), that basis is fixed only up to a rotation within each degenerate
+  set, which the GPU's eigensolver chooses otherwise than the CPU's, so near a threshold the device
+  loop switched an iteration earlier or later (N2O r2SCAN/def2-SVP: it dropped the level shift one
+  iteration before the CPU; energies within 1e-12 Eh, gradients 5.6e-7 Eh/bohr apart). The device
+  loop now takes the CPU's basis there and follows its path (N2O: gradients within 8e-12 Eh/bohr).
+  CPU results and device runs of other molecules are unchanged, bit for bit. The basis costs one
+  eigendecomposition of the overlap on the CPU (about 0.1 s at 1000 basis functions, a minute at
+  10000). On the 65 hard cases of our exact-J/K sweep, the 6 closed shells with such an overlap took
+  the CPU's path in 5 (before 1); open shells with a partly filled degenerate set still differ at
+  their convergence level, their device loop choosing its own member of the degenerate family.
+  Rerun on an H200 over the sweep's 3520 such cases: closed shells agree with the CPU within the
+  SCF convergence tolerance (the same state at `scf.g_tol` 1e-9); a partly filled degenerate set
+  (open shells, and closed-shell solutions in a half-filled degenerate pair such as square H4's)
+  can end on another member of that set (up to 1.1e-6 Eh apart here, or a symmetry image at equal
+  energy), as before.
+- **Stability searches of molecules with degenerate orbitals depended on how those orbitals were
+  rotated (0.1.0 to 0.1.3).** The stability probe and analysis of an open-shell SCF, the zero-mode
+  check of open-shell Hessians and the closed-shell probe start from the lowest orbital pairs. When
+  a pair's orbitals are degenerate (any molecule whose point group has degenerate irreducible
+  representations: an atom's p or d sets, a linear molecule's pi sets, the e and t sets of
+  symmetric tops and complexes such as NH3+, CH3, BF3, benzene, ferrocene or an octahedral
+  complex), its start depended on the basis the eigensolver chose within the degenerate sets,
+  which differs between the CPU and the GPU and with rounding. A two-product probe could then start
+  almost orthogonal to a negative mode, miss it and accept a saddle point: Te2 (triplet,
+  HF/def2-SVP, `scf.g_tol` 1e-9) on an RTX PRO 6000 was returned 2.1e-3 Eh above the minimum the CPU
+  reaches. The searches now start from all of the pairs between the two degenerate sets, which no
+  choice of basis changes, and the full analysis and the zero-mode check, which start from the
+  lowest few pairs, take each such set whole. Each vector of such a start beyond the first costs
+  one more Fock build per search and irrep searched; a set's vectors are at most its pairs (6
+  between an octahedral complex's t2g and eg sets). In the 8,394 jobs of our robustness sweep with
+  such searches (286 molecules): 62 % are identical, 35 % change only the searches' records
+  (`scf.stability`, `scf.fock_builds`, `resolved.record.scf.closed_shell_probe` and
+  `resolved.record.response.mode_check`: their eigenvalues and Fock builds), 205 move by at most
+  2.5e-10 Eh (the Jahn-Teller complexes VCl4, V(CO)6 and CuCl4 2- end at symmetry images of their
+  states), and 5 reach a lower state, 3.1e-6 to 5.2e-5 Eh lower (the O atom and F+ triplets, FeH,
+  the V atom); none ends higher. Where an SCF goes after a stability step depends on the last
+  bits, so the moved results and the lower states show where those paths went, not a systematic
+  gain (FeH reaches the lower state without the fix too, with one coordinate changed by 1 ulp). The
+  zero-mode check of FeH's ωB97X-D3BJ Hessian now reaches its soft mode (2.3e-4 instead of 1.2e-2
+  Eh) and warns `mode_check_flagged`. Of the SCFs that end near `max_iter` after a stability step
+  (degenerate open shells: the Co atom, Fe2+), 3 that failed converge and 2 that converged fail; 2
+  more and 5 fewer are accepted by the plateau rule. A job's searches take a median of 2 more Fock
+  builds where they change, at most 42 more (a Cr atom's analyses, a ReCl6 2- Hessian); the
+  closed-shell probe of W(CO)6 takes 50 builds instead of 16, its whole SCF 68 instead of 34; all
+  SCF builds of the set grow by 1.5 %.
+  **How to tell:** with 0.1.3, a search of such a molecule that found no negative mode may have
+  missed one, above all on a GPU: an open-shell result whose last `scf.stability` entry took no step
+  (`step` 0), an RHF/RKS result whose closed-shell probe ran without the warning
+  `closed_shell_unstable` (`resolved.record.scf.closed_shell_probe.eigenvalue` at or above -1e-4
+  Eh), an open-shell Hessian without the warning `mode_check_flagged`. Rerun such results with
+  0.1.4.
+- **The open-shell stability analysis after the SCF escalation checked another state (0.1.0 to
+  0.1.3).** When DIIS stagnates or blows up, the escalation's quasi-Newton steps can converge a
+  UHF/UKS SCF to a state that leaves an orbital empty below an occupied one (with 0.1.3, the
+  warning `non_aufbau`). The stability analysis that then checks the state built its orbitals by
+  aufbau from the converged Fock matrices, which describe another state, so its verdict was about
+  that one:
+  - Mostly it reported a negative eigenvalue that the converged state does not have. In our
+    sweeps, 124 open-shell results on 26 molecules (transition-metal complexes, heavy atoms,
+    radical cations of drug molecules) ended with a `scf.stability` eigenvalue below -1e-4 Eh and
+    no step (`step` 0). All but one were in fact at a local minimum: their energies, gradients and
+    Hessians were right, but the record claimed a saddle, and a Hessian's zero-mode check could be
+    flagged for it.
+  - Sometimes the state was a saddle point, returned as converged without a step to the lower
+    state: IrCl6 2- (PBE/def2-SVP, `jk: "exact"`) 4.7e-4 Eh above the minimum the GPU reaches, and
+    LiF at 4.0 Å as a UKS singlet 6.3e-3 Eh above a broken-symmetry minimum.
+
+  The analysis now checks the state the SCF converged to, and follows its negative mode when it
+  has one. Results change only for open-shell SCFs whose analysis ran after quasi-Newton steps.
+  Where the state is a minimum, the energy, gradient and Hessian stay the same and only the record
+  moves: `scf.stability`, `scf.iterations`, `scf.history` and `scf.fock_builds`, and for Hessians
+  `resolved.record.response.mode_check` and the `mode_check_flagged` warning (2 of the 4 flagged
+  Hessians among those 124 are no longer flagged).
+  A point the escalation converged now gets the full analysis (eight central-difference products
+  per irrep from its lowest pairs), not the two-product probe: the escalation's quasi-Newton steps
+  can stop at a saddle whose mode the probe does not reach. Of the 2,169 open-shell jobs of our
+  sweeps whose escalation ran, three end clearly lower than with the probe alone: Ni(H2O)6 2+
+  (triplet, HF/def2-SVP, `jk: "exact"`) by 2.26e-2 Eh (where 0.1.3 ended: its analysis found the
+  mode by chance), FeH (B3LYP, SMD toluene) by 7.9e-3 Eh and ferrocenium (HF, `jk: "exact"`) by
+  4.0e-3 Eh (and chromocene by 1.2e-6 Eh). Ni2 (PBE), which the probe returned at a saddle, now
+  fails at `max_iter` in both sweeps: the analysis finds the saddle late in the budget, and the
+  descent from its step does not finish in the iterations left. The failure says so, and a larger
+  `scf.max_iter` lets it finish (twice the budget: 6.0e-3 Eh below the saddle). The rest keep
+  their results, and their records move (`scf.stability`, one more iteration for the analysis'
+  rebuild, `scf.fock_builds`). The full analysis costs these jobs about 5.0 times the stability
+  analyses' Fock builds, 13 % more Fock builds in all; SCFs without an escalation are unchanged.
+  **How to tell:** with 0.1.3, any open-shell result with the warning `non_aufbau` and a
+  `scf.stability` entry was analyzed at another determinant, so its verdict says nothing about the
+  state, even when its eigenvalue is positive. It may be a saddle point when the last entry's
+  `eigenvalue` is below -1e-4 Eh with `step` 0. With earlier releases, the same holds for any
+  open-shell result whose SCF escalated (`resolved.record.scf.escalation.ran`). Rerun such results
+  with 0.1.4.
+- **SCFs that converge with the level shift still on** (expert: `scf.level_shift_until` below the
+  orbital-gradient threshold). A level-shifted diagonalization occupies the lowest orbitals of F +
+  shift (S - S D S), not of F, so the converged occupied set need not be the aufbau set of the final
+  Fock matrix. The derivatives and the stability analysis used the aufbau eigenvectors of F there
+  (0.1.0 to 0.1.3), which can be another determinant; they now use the state's own orbitals, as
+  after quasi-Newton steps. The defaults turn the shift off at max |F_ai| = 1e-2 and are not
+  affected.
+- **UHF/UKS stability probes and the zero-mode check of open-shell Hessians in a cavity with
+  density-fitted J.** Their Hessian-vector products build Fock matrices of rotated orbitals; the
+  PCM's default `predicted` mode took those builds' surface charges predicted from the previous
+  build instead of the density's own, so the probes' eigenvalues were off by up to about 7e-5 Eh (an
+  eigenvalue near zero could change sign). These builds are now of the density alone, on the CPU and
+  the GPU. No probe decision changed on the robustness sets; a stability step taken along a negative
+  mode moves with the mode (the L-lactide cation, ωB97M-V/C-PCM: gradient 6e-10 Eh/bohr), and the
+  closed-shell probe moves by less than 1e-9 Eh.
+- **A missing CUDA library no longer panics.** `backend: "gpu"` or `"auto"` on a machine without
+  the CUDA driver printed a Rust panic before going on, and with the driver present but NVRTC
+  missing `"auto"` failed as an internal error instead of running on the CPU; a missing cuBLAS or
+  cuSOLVER failed only at an engine's setup. The device now checks the driver, NVRTC, cuBLAS and
+  cuSOLVER before opening and reports the first one missing (`backend` error; `"auto"` runs on the
+  CPU, the reason in `resolved.record.backend.no_device`).
+- **A GPU newer than the CUDA toolkit's NVRTC.** linus compiles its kernels as PTX for the newest
+  architecture NVRTC knows there, for the driver to finish; loading that PTX panicked (the text
+  kept NVRTC's terminating NUL, also in the kernel cache's .ptx files). It now loads.
+- **The plan's host memory estimate of a GPU gradient missed its band.** `estimates.memory_gib`
+  of a gradient whose J/K runs on the GPU (`0.75 + 330 S`, band 0.15, fitted on 10 cases) was
+  above its band on 407 of the exact-J/K sweep's 18,332 GPU runs: def2-TZVP and heavy-element
+  molecules, whose derivative pairs it did not count, by up to 1.5 times, and on the RTX PRO 6000,
+  whose processes hold 0.12-0.25 GiB more than an H200's. It is now `0.5 + 10 S + 2.8 P`, 0.17 GiB
+  more with f shells and 0.19 GiB more on an FP64-poor card (P the derivative pair set), band 0.2:
+  the measured peaks are 0.84-1.19 times it on all those runs but the 8 that compiled device
+  kernels (a cold kernel cache, up to 1.5 GiB more while compiling), and density-fitting gradients
+  lie within it too. An advisory estimate; the enforced need, `memory.required_gib`, is the next
+  entry's.
+- **`memory.required_gib` did not hold some GPU calculations.** A GPU calculation given `memory_gib`
+  equal to its plan's requirement could be killed for its memory. The requirement counted the
+  device's host part as a constant 640 MiB, but the CUDA driver keeps a host copy of every device
+  kernel a run loads (about 1.5 times their images: up to 0.4 GiB for an f-shell range-separated
+  `jk: "exact"` gradient on an RTX PRO 6000, whose kernels are larger than an H200's), the device's
+  density fitting keeps its three-center records, metric and their page-locked copies in host
+  memory, and a first run's kernel compile takes up to 600 MiB (NVRTC; a density-fitting Hessian
+  kernel, 400 MiB for `jk: "exact"`'s). Of the exact-J/K sweep's 18,054 GPU gradients that compiled
+  nothing, 10 were above their requirement (f-shell bases, up to 10 %), as were 10 of 80 device
+  density-fitting runs (heavy-element def2-TZVP gradients, up to 12 %); a hafnium complex's
+  ωB97X-D3BJ/def2-TZVP gradient at `memory_gib` = `required_gib` under a cgroup limit was killed,
+  with its kernels cached and without. The requirement now counts the device's own part (480 MiB),
+  its loaded kernels (by family and the basis's highest angular momentum, for the card class),
+  density fitting's host data (sized from its layout: within 1 % of what the run holds) and one
+  compile of the largest kernel the phase may compile (120-600 MiB); more compiles run at once only
+  where `memory_gib` leaves room for them, so at the requirement they run one at a time, and at the
+  default memory a first run's compile time is unchanged. None of those runs is above its
+  requirement now (the smallest margins 0.42 and 0.32 GiB), and the cgroup-limited runs finish, with
+  a warm kernel cache and an empty one. GPU requirements rise by 0.24-0.65 GiB with `jk: "exact"`
+  (median 0.29 over the sweep) and 0.11-1.04 GiB with density fitting (median 0.24 over the sample;
+  more for large molecules, whose records and metric grow with them); CPU ones are unchanged. New
+  `resources.kernel_images_gib` and `resources.df_host_gib` report what the plan's device parts
+  count.
+
 ## [0.1.3] - 2026-11-26
 
 A bug-fix release. Update if you compute gradients, Hessians or IR spectra. Results can differ
@@ -1712,6 +2090,7 @@ was the SCF's; the SCF stage is `timings.energy`, and `timings.calculation` is g
 `df_store_gib`, `df_bytes_per_elem`, `df_one_sided`, `mem_hwm_gb_*` and the block counts moved
 from `timings` to `resources`; the result gained `success`, `molecule` and `resolved`.
 
+[0.1.4]: https://github.com/atomsforhumanity/linus/releases/tag/v0.1.4
 [0.1.3]: https://github.com/atomsforhumanity/linus/releases/tag/v0.1.3
 [0.1.2]: https://github.com/atomsforhumanity/linus/releases/tag/v0.1.2
 [0.1.1]: https://github.com/atomsforhumanity/linus/releases/tag/v0.1.1

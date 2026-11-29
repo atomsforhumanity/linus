@@ -126,7 +126,7 @@ pub use device::*;
 #[cfg(feature = "gpu")]
 mod device {
     use super::*;
-    use crate::cpu::{BasisSet, GridSpec, MolecularGrid};
+    use crate::cpu::{BasisSet, MolecularGrid};
     use crate::error::GpuError;
     use crate::grad::xc::GpuXcGrad;
     use crate::kernels::registry::KernelModule;
@@ -705,17 +705,16 @@ mod device {
     }
 
     impl GpuVv10Grad {
-        /// The VV10 term of the functional `name` on the NLC grid `grid` (built with `spec`).
+        /// The VV10 term of the functional `name` on the NLC grid `grid`.
         pub fn new(
             gpu: &Gpu,
             basis: &BasisSet,
             grid: &MolecularGrid,
-            spec: &GridSpec,
             name: &str,
             opts: &GpuVv10GradOptions,
         ) -> Result<GpuVv10Grad, GpuError> {
             let p = params(name)?;
-            let g = GpuXcGrad::with_kind(gpu, basis, grid, spec, name, Some(GGA), &opts.grad)?;
+            let g = GpuXcGrad::with_kind(gpu, basis, grid, name, Some(GGA), &opts.grad)?;
             Ok(GpuVv10Grad {
                 g,
                 pairs: Pairs::new(gpu, p, opts.rho_thresh, grid)?,

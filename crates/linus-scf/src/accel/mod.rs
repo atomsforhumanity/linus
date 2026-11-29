@@ -14,24 +14,31 @@
 //!
 //! `Accelerators::restart` answers the controls' restarts: a new DIIS subspace, no ADIIS history,
 //! a new SOSCF history and no damping, and quasi-Newton steps from then on (descent, which lowers the
-//! energy where DIIS converges to any stationary point).
+//! energy where DIIS converges to any stationary point). The escalation's restart has a second
+//! stage, trust-region Newton steps (`newton`), whose start the controls decide
+//! ([`crate::control::EscalationRule::newton_due`]).
 
 mod adiis;
 mod diis;
+mod newton;
 pub mod soscf;
 
 pub(crate) use adiis::Adiis;
 pub use diis::{err_norm, Diis, DiisRule};
+pub use newton::MAX_PRODUCTS as NEWTON_MAX_PRODUCTS;
 
 pub(crate) use soscf::{rotate, Soscf};
 
+use super::fock::FockEvaluator;
 use super::settings::{DiisDrop, ScfAlgorithm};
 use super::state::OrbitalState;
-use super::{trace, try_diagonalize, try_semicanonical, ScfIteration};
+use super::{trace, try_diagonalize, try_semicanonical, NewtonCounts, ScfIteration};
 use faer::{Mat, MatRef, Par};
+use linus_base::error::LinusError;
 use linus_base::linalg::mm;
 use linus_base::progress::Progress;
 use linus_core::timing::Timers;
+use newton::TrustNewton;
 
 /// The accelerators' restarts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +53,15 @@ pub(crate) enum Restart {
 
 /// How an iteration made the next orbitals (`ScfIteration::step`).
 pub(crate) type StepName = &'static str;
+
+/// Why a step made no orbitals.
+#[derive(Debug)]
+pub(crate) enum StepFailure {
+    /// A Fock matrix it needed (the extrapolated one, a Newton step's product) is not finite.
+    NonFinite,
+    /// A trial Fock build of a Newton step failed.
+    Fock(LinusError),
+}
 
 /// The accelerators' settings and state, in the SCF's basis (the overlap S and the orthonormal
 /// basis X).
@@ -69,6 +85,8 @@ pub(crate) struct Accelerators<'m> {
     f_damp: Option<(Mat<f64>, Mat<f64>)>,
     /// The next SOSCF step first completes the orbitals from the occupied ones (the escalation).
     complete: bool,
+    /// The escalation's second stage.
+    newton: TrustNewton,
 }
 
 impl<'m> Accelerators<'m> {
@@ -94,7 +112,13 @@ impl<'m> Accelerators<'m> {
             escalated: false,
             f_damp: None,
             complete: false,
+            newton: TrustNewton::new(),
         }
+    }
+
+    /// What the escalation's Newton steps did.
+    pub fn newton_counts(&self) -> NewtonCounts {
+        self.newton.counts
     }
 
     /// The steps are quasi-Newton since a restart.
@@ -130,6 +154,10 @@ impl<'m> Accelerators<'m> {
         if r == Restart::Escalation {
             self.escalated = true;
             self.complete = true;
+            self.newton = TrustNewton::new();
+        } else {
+            // a stability step in the Newton stage: its next step is not compared with the last
+            self.newton.forget_last_step();
         }
     }
 
@@ -149,6 +177,7 @@ impl<'m> Accelerators<'m> {
         }
         self.soscf.hist.clear();
         self.soscf.last = None;
+        self.newton.forget_last_step();
     }
 
     /// The loop rebuilds at the same density (the confirmation of an incremental build): SOSCF's
@@ -157,16 +186,17 @@ impl<'m> Accelerators<'m> {
         self.soscf.last = None;
     }
 
-    /// The step of an iteration from its evaluation `ev`: the ADIIS history and the DIIS subspace
-    /// take its Fock matrices, then SOSCF, or an extrapolation with the level shift and a
-    /// diagonalization, makes the new orbitals of `st`. Returns the step's name, or Err with
-    /// "non_finite" when the extrapolated Fock matrix could not be diagonalized.
+    /// The step of an iteration from its evaluation `ev`: in the escalation's second stage a
+    /// trust-region Newton step on the trial builds of `fock`; else the ADIIS history and the DIIS
+    /// subspace take its Fock matrices, then SOSCF, or an extrapolation with the level shift and a
+    /// diagonalization, makes the new orbitals of `st`. Returns the step's name.
     pub fn step(
         &mut self,
         ev: FockStep<'_>,
         st: &mut OrbitalState,
+        fock: &mut FockEvaluator<'_, '_>,
         timers: &mut Timers,
-    ) -> Result<StepName, StepName> {
+    ) -> Result<StepName, StepFailure> {
         let FockStep {
             iter: it,
             usable,
@@ -176,8 +206,15 @@ impl<'m> Accelerators<'m> {
             ea,
             eb,
             gmax,
+            energy,
+            newton,
         } = ev;
         let (restricted, par, s, x) = (st.restricted, self.par, self.s, self.x);
+        if newton {
+            let f = if restricted { vec![fa] } else { vec![fa, fb] };
+            let tn = &mut self.newton;
+            return timers.time("newton", || tn.step(fock, st, &f, energy, par));
+        }
         let a = &self.algo;
         if a.adiis && usable {
             let f = if restricted {
@@ -223,13 +260,13 @@ impl<'m> Accelerators<'m> {
                 // the escalation's start: full orbitals from its occupied ones
                 let o = st.occ.as_ref().expect("occupied orbitals");
                 let Some((_, c_a)) = try_semicanonical(&o[0], fa, x, s, par) else {
-                    return Err("non_finite");
+                    return Err(StepFailure::NonFinite);
                 };
                 st.c_b = if restricted {
                     c_a.clone()
                 } else {
                     let Some((_, c_b)) = try_semicanonical(&o[1], fb, x, s, par) else {
-                        return Err("non_finite");
+                        return Err(StepFailure::NonFinite);
                     };
                     c_b
                 };
@@ -297,20 +334,27 @@ impl<'m> Accelerators<'m> {
                 };
                 (st.eps_b, st.c_b) = (e, c);
             }
-            st.refresh_aufbau(par);
+            // a shifted diagonalization's occupied set is aufbau of the shifted matrix, not of F
+            // (`scf.level_shift_until` below g_tol converges with the shift on)
+            if shift.is_some() {
+                st.refresh_shifted(par);
+            } else {
+                st.refresh_aufbau(par);
+            }
             true
         });
         if ok {
             Ok(name)
         } else {
-            Err("non_finite")
+            Err(StepFailure::NonFinite)
         }
     }
 }
 
 /// What a step reads of an iteration: its number, whether its Fock matrix may be extrapolated
 /// (not a guess density's), its Fock matrices, their orbital gradients (moved into the DIIS
-/// subspace) and max |F_ai|.
+/// subspace), max |F_ai|, the energy, and whether the step is one of the escalation's Newton
+/// steps (then the build was of the density alone).
 pub(crate) struct FockStep<'a> {
     pub iter: usize,
     pub usable: bool,
@@ -322,6 +366,8 @@ pub(crate) struct FockStep<'a> {
     pub ea: Mat<f64>,
     pub eb: Mat<f64>,
     pub gmax: f64,
+    pub energy: f64,
+    pub newton: bool,
 }
 
 /// The level shift of the virtual orbitals (Eh) of an iteration with max |F_ai| `gmax`, applied as

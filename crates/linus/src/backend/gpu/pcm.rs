@@ -125,6 +125,48 @@ impl std::fmt::Debug for GpuPcmScf {
     }
 }
 
+/// The device bytes of the PCM engine for `cx`'s solvent on a device of `sm_count`
+/// multiprocessors (the plan's device estimate): the surface matrices
+/// ([`GpuPcmSolver::matrix_bytes`] and the solve's vectors) and the surface-charge integrals
+/// ([`GpuPcmInts::bytes_for`]; a gradient builds them again with the derivatives' arrays while
+/// the SCF's are held); None without a solvent.
+pub(crate) fn device_bytes(
+    cx: &CalcContext,
+    sm_count: usize,
+    gradient: bool,
+) -> Result<Option<usize>, LinusError> {
+    let Some(so) = cx.plan.solvent() else {
+        return Ok(None);
+    };
+    let resolved = so.resolve(&cx.mol.z).map_err(LinusError::Input)?;
+    let op = surface_operator(
+        &resolved,
+        &cx.mol.z,
+        &cx.mol.positions,
+        &mut Timers::default(),
+    )?;
+    let n = op.surf.len();
+    let kind = match op.model {
+        PcmModel::Cpcm | PcmModel::Cosmo => PcmKind::Conductor,
+        PcmModel::Ssvpe => PcmKind::Ssvpe,
+        PcmModel::Iefpcm | PcmModel::Smd => PcmKind::Ief,
+    };
+    let pts: Vec<PcmPoint> = op
+        .surf
+        .pts
+        .iter()
+        .zip(&op.pot_zeta)
+        .map(|(p, &z)| PcmPoint { r: p.r, zeta: z })
+        .collect();
+    let pairs = cx.integrals.pairs(&cx.basis, linus_ints::DerivOrder::Zero);
+    let thresh = resolved.int_thresh * 1e-3;
+    let ints = |d| GpuPcmInts::bytes_for(&cx.basis, &pairs, &pts, thresh, d, sm_count);
+    let matrices = GpuPcmSolver::matrix_bytes(kind, n) + 8 * 10 * n;
+    Ok(Some(
+        matrices + ints(false) + if gradient { ints(true) } else { 0 },
+    ))
+}
+
 /// The host side of a PCM term at the geometry: the surface and its operator without K
 /// (the CPU's `PcmScf::new` up to the matrices), with the nuclear potential of `z`.
 pub(crate) fn surface_operator(

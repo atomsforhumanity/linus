@@ -1,12 +1,26 @@
 # The GPU backend
 
 linus can run its density-fitted SCF, gradients and the response equations of Hessians and
-polarizabilities on an NVIDIA GPU, an implicit solvent's (PCM, SMD) surface terms included.
-Everything else runs on the CPU as before, and every part that has no device kernels falls back
-to the CPU on its own, with the reason in the result. The
-GPU results agree with the CPU's to round-off (energies within 4e-12 Eh, gradients within
-5e-12 Eh/bohr, Hessians within 5e-11 Eh/bohr² in the validation below) and are bitwise
-reproducible run to run on one device.
+polarizabilities, and its integral-direct (`jk: "exact"`) SCF and gradients, on an NVIDIA GPU, an
+implicit solvent's (PCM, SMD) surface terms included. Everything else runs on the CPU as before,
+and every part that has no device kernels falls back to the CPU on its own, with the reason in
+the result. The GPU results are bitwise reproducible run to run on one device, and they agree with
+the CPU's ([Validating](#validating) has the measurements):
+
+- density fitting, to round-off: energies within 4e-12 Eh, gradients within 5e-12 Eh/bohr,
+  Hessians within 5e-11 Eh/bohr²;
+- exact J/K (`jk: "exact"`, which screens primitive quartets on its own): with the same screening
+  on both sides (`jk.screening: 1e-14`) energies within 1e-11 Eh and gradients within 1e-10
+  Eh/bohr up to 113 atoms (gradients 1.3e-11 at 113 atoms); in larger molecules the energies agree
+  to about 1e-13 of their value (2.0e-9 Eh for a 376-atom urea cluster, 1.0e-9 Eh for 256 water
+  molecules, whose gradients agree within 3.8e-10 Eh/bohr). At the default
+  `jk.screening` (1e-12) the CPU is the less accurate side: it screens its Coulomb quartets with the
+  exchange's rule at 1e-12, the device's J-engine at 1e-14, so the difference grows with the
+  molecule. Energies agree within about 1e-10 Eh up to 113 atoms in our tests (1.4e-10 Eh for
+  hexacene; 1.4e-9 Eh for the urea cluster, 2.2e-8 Eh for the water cluster); gradients within
+  max(1e-9, 3e-11 natoms) Eh/bohr with s, p and d shells (about 1.5e-11 Eh/bohr per atom; more in
+  dense systems: 4.7e-11 per atom for the water cluster), up to about 4e-9 Eh/bohr with f shells (def2-TZVP
+  transition-metal complexes of 20-30 atoms, about 1.5e-10 Eh/bohr per atom).
 
 ## Building
 
@@ -32,17 +46,45 @@ GPU:
 A machine without them still runs every calculation with `backend: "cpu"` (the default) or
 `"auto"`; `backend: "gpu"` then fails with a `backend` error that says what is missing.
 
-The device kernels are compiled at run time (NVRTC) for the card at hand and cached on disk in
-the directory of `backend.kernel_cache` (`off`: memory only), by default (`auto`)
-`$LINUS_GPU_CACHE` if set (`off` disables the disk cache), else
-`$XDG_CACHE_HOME/linus/gpu-kernels` or `~/.cache/linus/gpu-kernels`. A cached kernel is keyed by
-its source, the compile options, the GPU architecture and the NVRTC version, so the first
-calculation on a new GPU architecture or CUDA toolkit, or with a linus version that changed its
-kernels, compiles them (seconds to a minute); later ones, in any process, load them. A calculation
-compiles only the kernels it needs: the integral classes of its basis sets, plus the derivative
-kernels for gradients and Hessians. For debugging, `LINUS_GPU_KERNEL_DUMP=<directory>` also writes
-each module's full source as the compiler sees it (`<key>.cu`) and its name and compile options
-(`<key>.json`) there, `<key>` being the cache key.
+The device kernels are compiled at run time (NVRTC) for the card at hand and cached on disk in the
+directory of `backend.kernel_cache` (`off`: memory only), by default (`auto`) `$LINUS_GPU_CACHE`
+if set (`off` disables the disk cache), else `$XDG_CACHE_HOME/linus/gpu-kernels` or
+`~/.cache/linus/gpu-kernels`. A cached kernel is keyed by its source, the compile options, the GPU
+architecture and the NVRTC version, so the first calculation on a new GPU architecture or CUDA
+toolkit, or with a linus version that changed its kernels, compiles them; later ones, in any
+process, load them. A calculation compiles only the kernels it needs: the integral classes of its
+basis sets, plus the derivative kernels for gradients and Hessians. Each engine's kernels compile
+together on the calculation's `threads`, at most that many at once in all (fewer when `memory_gib`
+leaves less than the largest compile it may run, 120-600 MiB, per further compile beside the
+calculation's own need, which counts one: at `memory_gib` equal to `memory.required_gib` they
+compile one at a time), so a first run's wait shrinks with `threads`; with `threads: 1` (the
+command line's default, and qccompute's for a GPU calculation) they compile one at a time. Nearly all of the time is NVIDIA's assembler (ptxas), and
+it grows with the angular momentum. First runs, B3LYP on a 39-atom molecule (C, H, N, O, F), the
+kernel caches empty, an RTX PRO 6000 with a Zen 5 host (linus 0.1.3 compiled one at a time: about
+the `threads: 1` column at every thread count; at 16 threads the median of three runs, which agreed
+within 3 %):
+
+| first run (s) | `threads` 1 | 4 | 8 | 16 | cache warm |
+|---|---|---|---|---|---|
+| def2-SVP, `jk: "df"`, energy | 9.3 | 6.2 | 5.2 | 5.3 | 2.4 |
+| def2-SVP, `jk: "exact"`, energy | 49.0 | 21.8 | 21.3 | 21.9 | 8.9 |
+| def2-SVP, `jk: "exact"`, gradient | 134.8 | 47.6 | 39.8 | 37.6 | 11.0 |
+| def2-TZVP, `jk: "exact"`, energy | 300.4 | 152.5 | 128.5 | 118.7 | 89.0 |
+
+What remains at 16 threads is the longest single kernels (10-25 s each). A gradient's first run
+adds its derivative kernels: 13 s at 16 threads for def2-SVP and 33 s for def2-TZVP (1.4 and 4.9
+minutes one at a time); the def2-TZVP exact gradient's whole first run took 175 s at 16 threads,
+628 s at 1 and 112 s with the cache warm. On an H200 with 16 cores of a Xeon 8470 host the
+def2-TZVP exact energy's first run took 444 s with 0.1.3 and 72 s now (84 s at 8 threads, 24 s
+with the cache warm). The modules depend on the elements, the basis sets, the method and the
+derivative order, not on the molecule's size: a small calculation of the same kind (water for a molecule of first-row
+elements and def2-TZVP) compiles the same kernels and warms the cache for the real ones. NVRTC 13
+also keeps its assembler's output in CUDA's compute cache (`~/.nv/ComputeCache`,
+`CUDA_CACHE_PATH`; `CUDA_CACHE_DISABLE=1` turns it off), so a source compiled before in any
+process assembles in a fraction of the time even when linus's own cache was emptied. For
+debugging, `LINUS_GPU_KERNEL_DUMP=<directory>` also writes each module's full source as the
+compiler sees it (`<key>.cu`) and its name and compile options (`<key>.json`) there, `<key>` being
+the cache key.
 
 One compile option depends on the card: on H100/H200 (compute capability 9.x) the three-center
 second-derivative kernels of Hessians are built with ptxas `-O1`, because ptxas's default `-O3`
@@ -85,6 +127,17 @@ the same in every front end:
   PCIe once per iteration. `device`: the whole loop on the GPU, with orbitals, densities, Fock
   matrices and the DIIS subspace on the device (CLI: `--set backend.scf_loop=device`). `auto`
   (the default): `device`, closed and open shells, on every card (decisions D27 and D31).
+- `df_j` (expert): the engine of the SCF's density-fitted J. `stored`: the DF engine's tensor (on
+  the device or streamed from host memory). `direct`: no stored tensor, J recomputed in every
+  build (J-engine contractions on FP64-rich cards, three-center integrals elsewhere), where J
+  needs no tensor for anything else (`jk: "df"` with a pure functional, or the J of `jk:
+  "rij_cgk"`, without an implicit solvent). `auto` (the default): `direct` where the tensor would
+  not stay on the device beside the other engines, else `stored`; `resolved.record.backend.j`
+  says when `direct` ran. With `jk: "exact"` it is an input error.
+- `nuclear_attraction` (expert): where the SCF's nuclear attraction V, and a gradient's
+  nuclear-attraction term, are computed with a device open: `gpu`, `cpu`, or `auto` (the default:
+  the GPU when the kept shell pairs times the point charges reach 2e8, large molecules; What runs
+  where, below).
 - `kernel_cache`: where the compiled kernels are kept (above): a directory, `off` (memory only)
   or `auto` (the default: `$LINUS_GPU_CACHE`, else `$XDG_CACHE_HOME/linus/gpu-kernels`, else
   `~/.cache/linus/gpu-kernels`).
@@ -97,14 +150,19 @@ the same in every front end:
   much faster on cards with little native FP64 throughput. `auto` (the default): the card's
   faster of the two, by its compute capability: `native` on FP64-rich cards (A100, H100/H200,
   V100, P100) and on the CPU, `emulated` on the others (RTX and RTX PRO, L40/L4, A40/A10, T4,
-  B200, B300); `resolved.settings.precision.fp64` says which and
-  `resolved.reasons["precision.fp64"]` why.
+  B200, B300) where an emulation runs: with `jk: "exact"` (native FP64 J/K) or a pure
+  functional's direct DF-J no family on the device emulates, and `auto` is `native`;
+  `resolved.settings.precision.fp64` says what ran (as `resolved.record.backend.precision` does)
+  and `resolved.reasons["precision.fp64"]` why. `native` is valid wherever a device runs;
+  `emulated` set where no family on the device can emulate is an input error (decision D41).
 - `fp32`: where FP32 may run outside the SCF loop. `off`: nowhere, FP64 throughout (VV10's pair
   sums in FP64 too, and `precision.response: auto` FP64). `auto` (the default): linus's validated
   uses: the single-precision response exchange of large RI Hessians (CPU and GPU), the GPU's CPKS
   and VV10 kernels in FP32 with it, and VV10's pair sums in double-float on FP64-poor cards (FP64
   on FP64-rich ones). `on` (opt-in): also the GPU's XC gradient, CPKS XC kernel, Hessian XC and
-  VV10 gradient products in FP32, and the stored FP32 response exchange operator where it pays.
+  VV10 gradient products in FP32, and the stored FP32 response exchange operator where it pays;
+  an input error where no family on the device has an FP32 path (a Hartree-Fock gradient, say),
+  as is the shorthand `"mixed"` there. `off` is valid wherever a device runs.
 - `response`: the arithmetic of the RI response exchange of Hessians: `fp32` (synonym
   `single`), `fp64` (synonym `double`) or `auto` (the default: as `fp32` says; with `fp32: off`
   FP64, else the CPU's single-precision rule, and on the GPU the card's rule, below).
@@ -120,8 +178,22 @@ The CPU computes in FP64 except the response exchange (`precision.response`): wi
 "cpu"`, `precision.fp64: "emulated"` and `precision.fp32: "on"` are refused. `device_memory_gib`
 (top level) caps the device memory a process uses (Sharing a GPU, below).
 
-The GPU backend's J/K kernels are density fitting's (`jk: "df"`, the default). With `jk:
-"exact"` or `"rij_snk"` the J/K terms stay on the CPU and only the XC terms move.
+The GPU backend's J/K kernels are density fitting's (`jk: "df"`, the default), `jk:
+"rij_cgk"`'s for the SCF (its density-fitted J and the per-build part of its grid-based
+exchange; its gradient runs on the CPU) and, for the SCF and its gradient, the integral-direct
+`jk: "exact"`: J from a Hermite J-engine and K from
+screened shell quartets (the CPU's pairs, quartet rule and threshold, `jk.screening`, with the
+GPU's own primitive cut), without a density-fitting tensor, for spherical s, p, d and f shells
+(def2-SVP, def2-TZVP), with the exchange of global and range-separated hybrids (the attenuated
+operator as the CPU's) and with an implicit solvent (the PCM's exact SCF terms on the device
+beside it); the gradient by the J-engine's derivative pass and the derivative quartets with the
+CPU gradient's screening (the CPU's quartets), for global and range-separated hybrids (the
+attenuated operator) with or without an implicit solvent (the PCM's gradient terms on the device
+beside it) and s, p, d and f shells. `jk: "rij_snk"`, and the Hessians and responses of `jk:
+"exact"`, stay on the CPU, and only the XC terms move. The exchange's f-shell kernels take the geometry
+of the card's class (decision D27: 256-thread blocks with register tiles on FP64-rich cards such
+as the H200, 128-thread blocks on the others), with the same K bit for bit;
+`resolved.record.backend.jk_kernels` reports which and why.
 
 A session opens its device once and keeps it for all its calculations (geometry steps,
 frequencies). Each calculation sets its engines up again (the density-fitting tensor, the
@@ -134,10 +206,10 @@ the fit with the metric's factor.
 
 | part | on the GPU | on the CPU |
 |---|---|---|
-| SCF J/K (`jk`) | `jk: "df"`: HF, pure, global and range-separated hybrids (the long-range exchange in Psi4's wK scheme, as the CPU) | `jk` exact or rij_snk; `solvent.df: true` (the density-fitted PCM's terms ride on the CPU's density-fitted J) |
+| SCF J/K (`jk`) | `jk: "df"`: HF, pure, global and range-separated hybrids (the long-range exchange in Psi4's wK scheme, as the CPU; a pure functional's J without a stored tensor where it would not fit, `backend.df_j`); `jk: "rij_cgk"`: the density-fitted J and the compensated grid-based K's builds; `jk: "exact"`: HF, pure, global and range-separated hybrids with s, p, d, f shells, with or without an implicit solvent (the J-engine and screened quartets, incremental builds as the CPU's; the PCM's exact SCF terms beside them) | `jk: "rij_snk"`; `jk: "exact"` with `jk.exact_storage: "incore"`, g and higher shells or Cartesian d and f; `solvent.df: true` (the density-fitted PCM's terms ride on the CPU's density-fitted J) |
 | SCF XC (`xc`) | LDA, GGA, meta-GGA, closed and open shells | - |
 | VV10 nonlocal correlation of -V functionals (`vv10`): its energy, SCF potential and gradient (grid response included), on the NLC grid | always (ωB97M-V, ωB97X-V, B97M-V) | - |
-| gradient, two-electron term (`gradient_jk`) | `jk: "df"`, range-separated hybrids included | `jk` exact or rij_snk |
+| gradient, two-electron term (`gradient_jk`) | `jk: "df"`, range-separated hybrids included; `jk: "exact"` where its SCF runs on the device (HF, pure, global and range-separated hybrids, with or without an implicit solvent, s, p, d, f shells) | `jk: "rij_snk"`, `jk: "rij_cgk"`; `jk: "exact"` where its SCF's J/K stays on the CPU |
 | gradient, XC term (`gradient_xc`) | always (grid response included) | - |
 | Hessian, explicit two-electron terms (`hessian_jk`): the second derivatives at fixed orbitals (three- and two-center integrals, the RI cross terms) and the derivative Fock matrices of the CPHF right-hand sides | `jk: "df"`, range-separated hybrids included (the two-center second derivatives' contraction on the host) | `jk: "exact"` |
 | Hessian, explicit XC terms (`hessian_xc`): the XC potential's derivatives, the XC energy's second derivative, the grid response | LDA, GGA and meta-GGA functionals (hybrids and range-separated hybrids included), closed and open shells; the grid response on any partition (the weight derivatives from linus-grid, as the CPU) | - |
@@ -146,16 +218,29 @@ the fit with the metric's factor.
 | VV10 in Hessians and polarizabilities (-V functionals, `vv10`): the CPKS kernel and the explicit terms, on the NLC grid | the pair sums (the O(n^2) part per perturbation; in the SCF VV10's arithmetic: by default FP64 on FP64-rich cards and double-float on the others, FP64 with `precision.fp32: "off"`; the CPKS kernel's in FP32 when the device's semilocal CPKS kernel runs FP32, `response` `xc: "fp32"`) | the NLC grid's passes (first-order densities, contractions) and the potential's own terms |
 | implicit solvent: the surface terms of the SCF and of gradients (`pcm`) | `solvent.scf_terms` exact or predicted (the default with density fitting): the surface charges' integrals, the charge solve, the reaction field's Fock matrix and the gradient's integral derivatives | `solvent.df: true` |
 | the SCF's nuclear attraction V (`nuclear_attraction`) | large molecules beside a device J/K: kept shell pairs x point charges at least 2e8 (ubiquitin, 1231 atoms; the device PCM engine's pair x point integrals; within 1e-15 of the CPU's, relative to its largest element) | below that, and on any device failure |
-| one-electron integrals (overlap, kinetic energy; the nuclear attraction of smaller molecules) and their derivatives, ECPs, the cavity and SMD's CDS term (`solvent`), the PCM's Hessian terms (`solvent`), dispersion | - | always |
+| a gradient's nuclear-attraction term (`nuclear_attraction_gradient`) | V's rule (`backend.nuclear_attraction`, the same work) with a device open: the same engine's derivative pass with the nuclei as its points (within 1e-15 of the CPU's, relative) | below that, and on any device failure |
+| one-electron integrals (overlap, kinetic energy; the nuclear attraction of smaller molecules) and their derivatives (the nuclear attraction's of smaller molecules), ECPs, the cavity and SMD's CDS term (`solvent`), the PCM's Hessian terms (`solvent`), dispersion | - | always |
 
 The SCF loop itself (DIIS, diagonalization) runs on the GPU by default, closed and open shells
 (`backend.scf_loop: "auto"`, decisions D27 and D31); `"host"` keeps it on the CPU, the matrices
 going to the device and back once per iteration. The device loop runs when its Fock terms do
-(`jk: "df"`; VV10 included) and the algorithm is the default one (no `scf.adiis`,
+(the SCF's J/K on the device: `jk: "df"`, `"exact"` or `"rij_cgk"`; VV10 included) and the algorithm is the default one (no `scf.adiis`,
 `scf.soscf` or `scf.damping`); otherwise the host loop runs, with the reason (`scf_loop` in
 the fallbacks). An implicit solvent's reaction field runs on the device's own
 buffers in the device loop (with `pcm` on the CPU, its terms come from the CPU each iteration).
-Open shells (UHF/UKS) on the device loop take the host loop's decisions. The default stability
+Where the overlap has degenerate eigenvalues (atoms, linear molecules, any point group with
+degenerate irreducible representations), the device loop takes the host loop's orthogonal basis,
+so that its orbital gradient, on which the SCF's switches decide (`scf.g_tol`,
+`scf.level_shift_until`, ...), is the CPU's to rounding: a device eigensolver chooses another basis
+within the degenerate sets. Closed shells then agree with the CPU within the SCF's convergence
+tolerance (the same state at `scf.g_tol` 1e-9), though not always along its iterations; where a
+degenerate set is partly filled (an open shell, or a closed-shell solution in a half-filled degenerate
+pair such as square H4's) the device's own diagonalization still picks the member of the degenerate
+family, so it can end at another member (up to 1.1e-6 Eh apart in our sweep, or at equal energies
+with permuted forces where the members are symmetry images: IrCl6 2-, 8.7e-4 Eh/bohr; square H4,
+0.2 Eh/bohr). That basis costs one eigendecomposition of the overlap on the CPU (0.05 s at 1000 basis
+functions, 40 s at 10000 on 8 threads; `timings.orthogonalizer`). Open shells (UHF/UKS) on the
+device loop take the host loop's decisions. The default stability
 probe (`scf.stability_probe`) and the zero-mode check of open-shell Hessians
 (`scf.stability_hessian_check`) run on the device: their Hessian-vector products rotate the orbitals,
 build the Fock matrices on the loop's own engines and form the orbital gradient there, and the
@@ -170,7 +255,8 @@ loop redoes it from the device's state (its orbitals, the lowest-energy iterate,
 and goes on as it would have from the start. When the escalation comes due on the device (DIIS
 stagnated or blew up, or 2/3 of `max_iter` spent), the device loop hands the state after that step to the
 host loop, which escalates (`scf.escalate`) from the lowest-energy iterate the device kept, for
-the rest of the same `max_iter`. The stability decisions, the records in
+the rest of the same `max_iter` (the escalation's Newton steps, `scf.newton_window`, build their
+Hessian-vector products with the same engines). The stability decisions, the records in
 `scf.stability` and the iteration counts are then those of the host loop.
 
 The implicit solvent on the GPU keeps the CPU's SCF modes (docs/solvation.md): `predicted`
@@ -215,6 +301,39 @@ result at round-off, as the storage choice can (u1an39/def2-TZVP: the energies o
 to 1e-12 Eh). (At a 6 GB cap (5.59 GiB) the tensor fits the device on no rung: streamed with a K
 block of 216, 12.3 s against 36.1 s with the CPU's J/K it fell back to before.)
 
+`jk: "exact"` is placed by its device memory before any setup: its engine (the packed pairs and
+the exchange's accumulator, sized from the host-side packing, which the setup then takes), a host-loop
+build (a density, its J and K) and the other engines' reserve must fit the device's limit, else the
+SCF's exact J/K runs on the CPU (`jk` in the fallbacks, with the sizes and the `device_memory_gib`
+that would hold it). Its setup and its fit before the first iteration can still give way when the
+device runs short then: the CPU's exact J/K (or gradient) takes over where its threads' blocks fit
+`memory_gib` (else the machine's memory), else the calculation is refused with code `host_memory`
+and the memory it needs. Its host packing counts in `memory.required_gib`: a calculation whose packing
+does not fit is refused before any work, with the memory it needs (the packing is made once, when the
+session opens, `--plan` too; the setup's `jk_setup_direct_pack` reports its seconds).
+
+With `jk` unset (its default, `df`), a hybrid or Hartree-Fock whose density-fitting tensors fit
+neither the device (the DF engine's storage plan, any rung) nor host memory (the SCF's need with them
+in host memory) runs the device's `jk: "exact"` instead of being refused: exact J/K, the more accurate
+method, without a tensor. `resolved.settings.jk` is then that of `jk: "exact"` set (`kind`,
+`exact_storage`, the incremental builds, the screening), and `resolved.reasons["jk.kind"]` gives the
+two needs and limits. The switch reads only what does not change with the machine's load: the card's
+limit (`device_memory_gib`, else 95 % of the card's memory) and `memory_gib` (else the machine's
+memory); one input gets one method on a busy card and an idle one. It switches only where the exact
+J/K can take the calculation: its kernels cover the basis, it fits the card's limit as above, every
+given setting still takes effect with it (`precision.response`, `response.iteration_aux`,
+`backend.df_j` do not; decision D41) and `solvent.scf_terms` is not `predicted` (which needs
+density-fitted J). Otherwise the calculation is refused for its memory as before, and the refusal says
+why the exact J/K could not take it. A switched calculation the device does not hold after all (its
+limit when it opened, 95 % of the memory free then; its setup; its fit before the first iteration)
+is refused with code `device_memory` (`required_gib`: the device limit that holds it beside what the
+other engines hold; `available_gib`: the session's limit), never run as the CPU's exact J/K, which at
+sizes density fitting could not hold would take hours. For the same reason a switched calculation
+whose request has a J/K on the CPU is refused with code `host_memory` and density fitting's need: a
+Hessian or polarizability (the exact integrals' second derivatives and response J/K are the CPU's), a
+gradient whose basis the device's gradient kernels do not cover. Set `jk: "exact"` explicitly to run
+those on the CPU. An explicit `jk: "df"` is never switched.
+
 Two cases fall back at setup time instead of by rule: a density-fitting tensor that fits
 neither the device on any rung nor, streamed from page-locked host memory, 75 % of `memory_gib`
 (the CPU's own storage plans take over), and a range-separated response whose tensor does not
@@ -238,27 +357,32 @@ kind `resource`, code `device_memory`.
 ```json
 {"kind": "gpu", "device": {"id": 0, "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
   "memory_gib": 95.0, "compute_capability": "12.0"}, "precision": "double",
- "jk": "cpu", "xc": "gpu", "vv10": null, "gradient_jk": "cpu", "gradient_xc": "gpu",
- "hessian_jk": "cpu", "hessian_xc": "gpu", "response_jk": "cpu", "response_xc": "gpu", "scf_loop": "host",
+ "jk": "gpu", "xc": "gpu", "vv10": null, "gradient_jk": "gpu", "gradient_xc": "gpu",
+ "hessian_jk": "cpu", "hessian_xc": "gpu", "response_jk": "cpu", "response_xc": "gpu", "scf_loop": "device",
  "one_electron": "cpu", "pcm": null, "solvent": null, "dispersion": null,
  "fallbacks": [
-  {"kernel": "jk", "reason": "jk exact: the four-center integrals have no device kernels (jk df has them)"},
-  {"kernel": "gradient_jk", "reason": "jk exact: the four-center integrals have no device kernels (jk df has them)"},
-  {"kernel": "hessian_jk", "reason": "jk exact: the four-center integrals have no device kernels (jk df has them)"},
-  {"kernel": "response_jk", "reason": "jk exact: the four-center integrals have no device kernels (jk df has them)"}]}
+  {"kernel": "hessian_jk", "reason": "jk exact: the four-center second derivatives and the response J/K have no device kernels (jk df has them)"},
+  {"kernel": "response_jk", "reason": "jk exact: the four-center second derivatives and the response J/K have no device kernels (jk df has them)"}]}
 ```
 
-(r2SCAN frequencies with `jk: "exact"`, `backend: "gpu"` and `precision: "fp64"`: the XC
-families on the device, the exact integrals on the CPU; with `jk: "df"` every family runs on the
+(r2SCAN frequencies with `jk: "exact"`, `backend: "gpu"` and `precision: "fp64"`: the SCF's J/K
+and the XC families on the device, the exact integrals' second derivatives and responses on the CPU; with `jk: "df"` every family runs on the
 device and `fallbacks` is empty; a -V functional's energy or gradient reports `vv10: "gpu"`;
-`precision` is the device's arithmetic: `emulated` where the exchange runs in FP64 emulation,
-else `mixed` with `precision.fp32: "on"`, else `double`. At the default `precision.fp64:
-"auto"`, `resolved.settings.precision.fp64` reports the choice for the card and
-`resolved.reasons["precision.fp64"]` why.)
+`precision` is the device's arithmetic: `emulated` where an FP64 emulation ran (the exchange or
+the fit; not `jk: "exact"`'s J/K), else `mixed` with `precision.fp32: "on"`, else `double`. At
+the default `precision.fp64: "auto"`, `resolved.settings.precision.fp64` reports what ran, the
+same as `precision`, and `resolved.reasons["precision.fp64"]` why.)
 `resolved.record.df` describes the SCF's density-fitting tensor:
 `storage` is `device` or `host_streamed` on the GPU. The timings keep their names (`jk`, `xc`,
 `grad_2e`, `grad_xc`, `hess_cphf`, `vv10`, `grad_vv10`, ...); the GPU adds its setups (`jk_setup`,
-`xc_setup`, `vv10_setup`, `grad_2e_setup`, `grad_xc_setup`, `cphf_xc_setup`). A Hessian's explicit two-electron terms are
+`jk_setup_kernels` (the SCF's J/K setup's kernels compiled after the host's setup, with `threads` 2 or
+more: a first run's compile, about 0 with the kernel cache warm; their count is the resource
+`jk_setup_kernels_compiled`), `xc_setup`, `vv10_setup`, `grad_2e_setup`, `grad_xc_setup`, `cphf_xc_setup`), and with
+`jk: "exact"` its own: `jk_setup_direct_pack` and `jk_setup_direct_device` (the host's packing of
+the pairs; the engine's device setup, with the resource `jk_setup_direct_device_gib`), the
+gradient's `grad_2e_setup_pack` and `grad_2e_setup_device` (resource `grad_2e_setup_device_gib`)
+and its passes `grad_2e_direct_j` and `grad_2e_direct_k`; a large molecule's nuclear-attraction
+gradient on the device adds `grad_1e_v_pack` and `grad_1e_v_device`. A Hessian's explicit two-electron terms are
 `hess_2e` on the device (with `hess_2e_setup` and its phases `hess_2e_*`) in place of the CPU's
 `hess_df_*`. With the grid's partition weights on the device (PySCF's Becke grids), `grid` has
 the parts `grid_partition` (the device's weights) and `grid_batches` (the batching).
@@ -285,7 +409,9 @@ where FP32 may run outside the SCF loop (`off`, linus's validated uses at `auto`
   - `resolved.settings.precision.fp64` reports the choice and `resolved.reasons["precision.fp64"]`
     why, e.g. `"auto: emulated (compute capability 12.0: INT8 tensor cores about 500x FP64; FP64
     emulation on INT8 tensor cores is faster than native FP64 here, at FP64 accuracy)"`.
-    `native` and `emulated` set explicitly are used as set on every card. Energies of
+    `native` set explicitly is used on every card, `emulated` on every card where a family that
+    can emulate runs on the device (the density-fitted exchange and fit; elsewhere it is an input
+    error, D41), and `auto` resolves to `native` where none ran there. Energies of
     `emulated` stay within about 3e-12 Eh of `native` with the same iterations, so the defaults
     of two cards agree to round-off.
 - **VV10's pair sums** (-V functionals) follow the card class, as the exchange does
@@ -491,7 +617,11 @@ storage against 95 % of the device memory free when it opens the device, so set
 `resolved.record.backend.device` reports `memory_limit_gib` (what the process plans against) and
 `memory_cap_gib`. A setup that does not fit the cap falls back to the CPU with its reason in
 `resolved.record.backend.fallbacks`, as any out-of-memory setup does (an implicit solvent in the
-predicted mode then follows the J/K to the CPU); results do not change. The explicit XC terms of
+predicted mode then follows the J/K to the CPU); the result then agrees with the device's to
+round-off, as the CPU's does. With `jk` unset the cap also enters the automatic switch (above): a
+hybrid or Hartree-Fock whose density-fitting tensors fit neither the cap nor host memory runs the
+device's `jk: "exact"` instead of density fitting, another method's result; set `jk` where results
+must not depend on the cap. The explicit XC terms of
 Hessians size their accumulators to the memory left instead (more passes over the grid, the same
 bits). The engines' device
 reserves take at most a quarter of the limit each (the response's exchange workspace, the memory
@@ -517,33 +647,44 @@ The grid is the CPU's: the device computes the partition weights of PySCF's (Bec
 the CPU's operations, but per point only for the atoms whose cell function can matter. The
 others, each below 2^-100 (8e-31) of the sum of the cell functions by a rigorous bound, are left
 out of that sum. A weight can therefore differ from the CPU's only where those terms change the
-sum's last bit (none did in the tests, up to 376 atoms); far inside every tolerance below.
+sum's last bit (none did in the tests, up to 376 atoms); far inside every tolerance below. The
+gradient's weight derivatives (the grid response) likewise leave out, per group of points, the
+atoms whose cell functions are negligible there: each left-out term is below 3.4e-18 |f w| / N
+(f the XC energy density, w the point's atomic quadrature weight before partitioning, N the
+atoms) by a rigorous bound, the guarantee of the screen it replaced; gradients agree with the
+CPU's to round-off.
 
 Across cards, the defaults (`precision: "auto"`) are chosen per card class, so bits are shared
 only within a class: FP64-rich cards (H100, H200, A100) run the exchange in native FP64 and
 VV10's pair sums in FP64, FP64-poor cards (RTX, RTX PRO, L40) the exchange in FP64 emulation
 and VV10 in double-float. Two cards of different classes agree to round-off (energies within
 about 3e-12 Eh with the same iterations), not bitwise. Within a class, two cards give the same
-bits only with the same architecture, driver and libraries (cuBLAS chooses its kernels per
-architecture; the generated kernels are compiled per architecture). `precision: "fp64"`
+bits only with the same architecture, multiprocessor count, driver and libraries (cuBLAS chooses
+its kernels per architecture; the generated kernels are compiled per architecture; the XC
+gradient's weight derivatives group their sums by the multiprocessor count, and `jk: "exact"`'s
+exchange gradient splits its launches by it). `precision: "fp64"`
 (native FP64 everywhere) removes the class difference but not the architecture's.
 
 ## Validating
 
 ```bash
 cargo build --release -p linus-cli --features gpu
-python3 reference/validate_gpu.py --linus-bin target/release/linus            # the whole matrix (291 cases)
+python3 reference/validate_gpu.py --linus-bin target/release/linus            # the whole matrix (468 cases)
 python3 reference/validate_gpu.py --cases 'la18.*' --prefix 'taskset -c 0-7'    # a subset, pinned
 LINUS_GPU_REQUIRED=1 cargo test --profile test-fast -p linus --features gpu --test gpu   # the Rust tests
 LINUS_GPU_REQUIRED=1 cargo test --profile test-fast -p linus-gpu --features gpu          # the engines
 ```
 
 `reference/validate_gpu.py` runs each case with `--backend cpu` and `--backend gpu` of the same
-binary and checks energies (1e-10 Eh, same SCF iterations), gradients (1e-9 Eh/bohr), Hessians
+binary and checks energies (1e-10 Eh, same SCF iterations), gradients (1e-9 Eh/bohr; `jk: "exact"`'s
+with `jk.screening` 1e-14 on both sides, 1e-10, the device's arithmetic alone), Hessians
 (1e-10 Eh/bohr², same CPHF iterations; one slow UHF case, la18 HF UKS, 2e-10), frequencies (1e-6
 cm⁻¹), polarizabilities (1e-8 au), dipole derivatives (1e-8 au) and IR intensities (1e-8 of the
 largest), `resolved.record.backend` (placement and fallbacks) and, for marked cases, bitwise
-reproducibility of a second GPU run. Without a device the Rust tests skip unless
+reproducibility of a second GPU run. With f shells (def2-TZVP) the default 1e-12 would be the
+larger error: the CPU's own J screening (it takes the exchange's quartet rule) moves its gradient
+by about 2e-9 Eh/bohr (u1an39 B3LYP: 2.0e-9 from its own at 1e-14, the device's 3.1e-10 from its
+own), while the two at 1e-14 agree to 1.8e-11. Without a device the Rust tests skip unless
 `LINUS_GPU_REQUIRED=1`. The GPU side pins `precision: "fp64"` and `scf_loop: "host"` unless a
 case names another (the `*.emu.*` cases `precision.fp64: "emulated"`, the `*.dloop.*` cases the
 device loop; the `*.default.freq` cases pin only `precision.fp64: "native"`, so that their
@@ -579,6 +720,15 @@ with the same SCF iterations; gradients within 4.3e-12 Eh/bohr; Hessians (B3LYP,
 ωB97X-D3BJ, CAM-B3LYP; response in FP64) within 4.5e-11 Eh/bohr², frequencies within 1.1e-7
 cm⁻¹, with the same CPHF iterations; a polarizability within 1.1e-11 au; the device SCF loop,
 an implicit solvent included; every repeated run bitwise identical.
+
+The integral-direct cases (105, `--cases '*.exact.*'`: water, la18 and u1an39 with HF, B3LYP,
+PBE, ωB97X-D3BJ, ωB97M-V and CAM-B3LYP, closed and open shells, the host and device loops, C-PCM
+water, and u1an39 with def2-TZVP's f shells; energies and 42 gradients) pass on the RTX PRO 6000:
+energies within 5e-11 Eh of the CPU's exact J/K at the default screening, with the same SCF
+iterations (range-separated hybrids 3.9e-11, C-PCM 7.3e-12, def2-TZVP 6.4e-12); gradients at
+matched screening within 2.1e-11 Eh/bohr (def2-TZVP; in a sweep of 13 molecules up to 113 atoms,
+B3LYP and PBE with def2-SVP, within 1.3e-11 Eh/bohr, the energies within 9e-12 Eh); repeated
+runs bitwise identical.
 
 The implicit-solvent cases (67, `--cases '*pcm*'`, THF): C-PCM, IEF-PCM and SMD at the `pyscf`
 and `orca` presets, the `predicted` and `exact` SCF modes, the host and device loops, water,

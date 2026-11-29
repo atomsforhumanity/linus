@@ -6,11 +6,12 @@
 //! once at the end).
 //!
 //! The device loop is the mechanism of linus's [`linus_scf::run_scf`] for what that runs with a
-//! density-fitted J/K builder and the default algorithm (DIIS, the level shift, canonical
-//! orthogonalization; no ADIIS, SOSCF, damping or incremental J/K builds). Its decisions are the
-//! host loop's, from the same code: it asks [`DeviceControls`] after every Fock build, which
-//! answers with `linus_scf::control`'s units and the accelerators' DIIS and level-shift rules
-//! (a converged iterate of the PCM's predicted charges is confirmed by an exact build, as on the
+//! device J/K builder (density-fitted, compensated grid-K, or integral-direct) and the default
+//! algorithm (DIIS, the level shift, canonical orthogonalization; no ADIIS, SOSCF or damping).
+//! Its decisions are the host loop's, from the same code: it asks [`DeviceControls`] after every
+//! Fock build, which answers with `linus_scf::control`'s units and the accelerators' DIIS and
+//! level-shift rules (a converged iterate of an incremental build, the integral-direct J/K's of a
+//! difference density or the PCM's predicted charges, is confirmed by a full build, as on the
 //! host). It
 //! agrees with the host loop to round-off (a different eigensolver and GEMM order) with the
 //! same iteration counts, and is bitwise reproducible run to run.
@@ -45,7 +46,7 @@
 
 use faer::{Mat, Par};
 use linus_base::error::LinusError;
-use linus_base::linalg::{mat_from_colmajor, mat_to_colmajor};
+use linus_base::linalg::{canonical_orthogonalizer, mat_from_colmajor, mat_to_colmajor};
 use linus_base::terms::{exchange_parts, EnvironmentTerm, XcDensity};
 use linus_core::timing::Timers;
 use linus_gpu::scf as dev;
@@ -80,7 +81,78 @@ fn loop_config(o: &ScfConfig, controls: &Controls) -> dev::LoopConfig {
         handover_at_max_iter: o.algo.plateau_window > 0,
         // the build at the converged state after the closed-shell probe or the mode check
         keep_occupied: o.algo.closed_shell_probe.unwrap_or(0) > 0 || o.mode_check > 0,
+        // with an incremental-capable J/K (the integral-direct one), as the CPU's evaluator
+        incremental_reset: o.algo.incremental.then_some(o.algo.incremental_reset),
     }
+}
+
+/// The device loop's shape for an SCF of `n` basis functions with the settings `o`, `(nalpha,
+/// nbeta)` electrons, exact exchange or not (`want_k`) and a J/K that builds incrementally or not
+/// (`incremental`), with its eigensolver: the configuration [`run`] gives the loop
+/// ([`loop_config`]), at most `n` orbitals. A fit sizes the loop with it before it starts
+/// (`linus_gpu::scf::loop_bytes`).
+pub(crate) fn loop_shape(
+    n: usize,
+    o: &ScfConfig,
+    (nalpha, nbeta): (usize, usize),
+    want_k: bool,
+    incremental: bool,
+) -> (dev::LoopShape, dev::Eigensolver) {
+    let restricted = o.restricted.unwrap_or(nalpha == nbeta);
+    let cfg = loop_config(o, &Controls::new(o, restricted));
+    let shape = shape(
+        n,
+        &o.algo,
+        (nalpha, nbeta, restricted),
+        (want_k, incremental, cfg.keep_lowest),
+    );
+    (shape, cfg.eigensolver)
+}
+
+/// The device loop's buffers for `n` basis functions, `(nalpha, nbeta)` electrons in a
+/// restricted determinant or not, the SCF's algorithm settings `algo` ([`loop_config`]'s DIIS
+/// subspace and incremental builds), exact exchange (`want_k`), a J/K that builds incrementally
+/// (`incremental`) and the lowest iterate's orbitals kept (`keep_lowest`): [`loop_shape`]'s and
+/// [`planned_loop_bytes`]'s.
+fn shape(
+    n: usize,
+    algo: &ScfAlgorithm,
+    (nalpha, nbeta, restricted): (usize, usize, bool),
+    (want_k, incremental, keep_lowest): (bool, bool, bool),
+) -> dev::LoopShape {
+    dev::LoopShape {
+        n,
+        nmo: n,
+        nsp: if restricted { 1 } else { 2 },
+        ncol: if restricted { nalpha } else { nalpha + nbeta },
+        want_k,
+        incremental: incremental && algo.incremental,
+        keep_lowest,
+        diis_space: algo.diis_space,
+    }
+}
+
+/// The device loop's memory for `cx`'s SCF settings before any SCF (the plan's device estimate):
+/// [`loop_shape`]'s buffers with the lowest iterate's orbitals counted (the stability analysis'
+/// and the escalation's choice comes with the run), the incremental J/K of `jk: exact`, the
+/// eigensolver the loop runs.
+pub(crate) fn planned_loop_bytes(
+    cx: &crate::driver::CalcContext,
+    gpu: &Gpu,
+) -> Result<usize, LinusError> {
+    let (na, nb) = cx.mol.nalpha_nbeta().map_err(LinusError::Input)?;
+    let shape = shape(
+        cx.basis.nbf,
+        cx.plan.scf_algorithm(),
+        (na, nb, cx.plan.restricted_for(na, nb)),
+        (
+            exchange_parts(cx.method.exchange).0 != 0.0,
+            *cx.plan.jk() == crate::driver::JkMethod::Exact,
+            true,
+        ),
+    );
+    dev::loop_bytes(gpu, &shape, dev::Eigensolver::DivideConquer)
+        .map_err(|e| crate::backend::gpu::device_error(crate::driver::backend::Family::ScfLoop, e))
 }
 
 /// The device loop's controller: the host loop's controls ([`Controls`]) and the accelerators'
@@ -312,15 +384,35 @@ impl dev::FockTerms for DeviceFock<'_> {
         match &mut self.env {
             Some(DeviceEnv::Host(e)) => e.environment(gpu, st, v),
             Some(DeviceEnv::Device(t)) => {
-                let d = device_env(&mut **t).expect("a device environment term");
+                let d = device_env(&mut **t).ok_or_else(|| {
+                    GpuError::Contract(
+                        "the device loop's environment term has no device form".into(),
+                    )
+                })?;
                 Ok(Some((d.compute_device(gpu, st, v)?, true)))
             }
             None => Ok(None),
         }
     }
 
-    /// The environment term's (the PCM's predicted charges); the device's J/K and XC always
-    /// build of the density alone.
+    /// The integral-direct J/K's builds of difference densities (the loop keeps the last
+    /// accepted build for them).
+    fn incremental_capable(&self) -> bool {
+        self.dev.incremental_capable()
+    }
+
+    fn coulomb_exchange_delta(
+        &mut self,
+        gpu: &Gpu,
+        st: &dev::FockState<'_>,
+        j: &mut DeviceBuf<f64>,
+        k: Option<&mut DeviceBuf<f64>>,
+    ) -> Result<(), GpuError> {
+        self.dev.coulomb_exchange_delta(gpu, st, j, k)
+    }
+
+    /// The environment term's (the PCM's predicted charges); the J/K's incremental builds are
+    /// the loop's own, and the XC term always builds of the density alone.
     fn built_incrementally(&self) -> bool {
         match &self.env {
             Some(DeviceEnv::Host(e)) => e.terms.term.built_incrementally(),
@@ -415,6 +507,17 @@ pub(crate) fn run(
         .map(|(a, b)| (mat_to_colmajor(a.as_ref()), mat_to_colmajor(b.as_ref())));
     let a_x = exchange_parts(inp.exchange).0;
     let restricted = opts.restricted.unwrap_or(inp.nalpha == inp.nbeta);
+    // the host loop's orthogonalizer (linus_scf's run: the same function of the same overlap and
+    // `scf.lindep`, so the same bits), which the device loop takes where the overlap has
+    // degenerate eigenvalues (`dev::ScfInput::host_orthogonalizer`); its eigendecomposition of S
+    // runs on the host, about 0.1 s at 1000 functions and a minute at 10000 (8 threads)
+    let host_seconds = std::cell::Cell::new(0.0);
+    let host_x = || {
+        let t = std::time::Instant::now();
+        let x = canonical_orthogonalizer(inp.s, opts.algo.lindep, par);
+        host_seconds.set(t.elapsed().as_secs_f64());
+        mat_to_colmajor(x.as_ref())
+    };
     let dinp = dev::ScfInput {
         nbf: n,
         h: &h,
@@ -425,6 +528,7 @@ pub(crate) fn run(
         restricted,
         exchange_fraction: a_x,
         guess: guess.as_ref().map(|(a, b)| (a.as_slice(), b.as_slice())),
+        host_orthogonalizer: Some(&host_x),
     };
     let mut ctl = DeviceControls::new(opts, restricted);
     let cfg = loop_config(opts, &ctl.controls);
@@ -450,6 +554,10 @@ pub(crate) fn run(
     timers.add("diis", seconds(|t| t.evaluate + t.diis));
     timers.add("diag", seconds(|t| t.diag + t.density));
     timers.add("scf_setup", r.setup_seconds);
+    if r.host_orthogonalizer {
+        // within scf_setup: the host's eigendecomposition of S (a degenerate overlap)
+        timers.add("orthogonalizer", host_seconds.get());
+    }
     timers.resource(
         "scf_loop_device_mib",
         r.memory.loop_bytes as f64 / 1048576.0,
@@ -501,9 +609,9 @@ pub(crate) fn run(
             .as_ref()
             .expect("the loop's state at a stability check");
         let e_above = r.energy - controls.lowest.energy;
-        let analysis = controls
-            .stability
-            .decide(e_above, 0, || gate_gap(&r.eps_a, &r.eps_b, na, nb, false));
+        let analysis = controls.stability.decide(e_above, 0, false, || {
+            gate_gap(&r.eps_a, &r.eps_b, na, nb, false)
+        });
         probe_trigger = controls.stability.record;
         match analysis {
             // the full analysis and its steps: on the host
@@ -579,6 +687,7 @@ pub(crate) fn run(
                         step: 0.0,
                         de: 0.0,
                         probe: true,
+                        no_descent: false,
                         irreps: starts.record(m.irrep, m.searched),
                     };
                     point_check = Some(analysis::point_check(&chk, secs));

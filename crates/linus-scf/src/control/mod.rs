@@ -10,7 +10,7 @@
 //! | [`TwoCycle`] | a two-cycle, answered with quasi-Newton steps |
 //! | [`PlateauRule`] | an SCF accepted on a soft-mode plateau when the escalation comes due or at `max_iter`, or refused by the accuracy targets |
 //! | [`BlowUp`] | a DIIS blow-up: the energy and the orbital gradient far above their lowest, iteration after iteration |
-//! | [`EscalationRule`] | the iteration budget (`max_iter`, hard) and the restart within it when DIIS stagnates or blows up, or at 2/3 of it |
+//! | [`EscalationRule`] | the iteration budget (`max_iter`, hard), the restart within it when DIIS stagnates or blows up, or at 2/3 of it, and the restart's second stage (Newton steps) when its quasi-Newton steps stall |
 //! | [`StabilityTrigger`] | which converged UHF/UKS points are analysed, and how |
 //!
 //! Each iteration the loop reports an [`Observation`]; [`Controls::observe`] answers with a
@@ -124,6 +124,7 @@ impl Controls {
                 opts.algo.escalate,
                 opts.max_iter,
                 opts.algo.stagnation_window,
+                opts.algo.newton_window,
             ),
             stability: StabilityTrigger::new(opts, restricted),
             grid_switch: opts.algo.grid_switch,

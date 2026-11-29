@@ -17,7 +17,7 @@ pub mod pool;
 pub mod solver;
 pub mod stream;
 
-pub use device::{kernel_source, Arg, DeviceInfo, Gpu, Kernel, Launch, Mark};
+pub use device::{kernel_source, memory_limit, Arg, DeviceInfo, Gpu, Kernel, Launch, Mark};
 pub use host::HostBuf;
 pub use pool::{DevPtr, DeviceBuf, PoolUsage};
 pub use stream::{Copies, Fence, StreamedStore};

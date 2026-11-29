@@ -47,6 +47,50 @@ pub fn value(h: u64, m: u64, q: u64) -> f64 {
     linus_num::det::value_of(t)
 }
 
+/// Device source of the two-word accumulator of the integral-direct exchange (`dk_add`,
+/// `dk_value`, `dk_put`; `device/detsum2.h`): an element is two 64-bit integer words and the
+/// format is the device's own, not the CPU's (no CPU sum needs its bits). A value v is split
+/// exactly into h 2^-20 + r, h = rint(v 2^20), |r| <= 2^-21, and r is rounded once to
+/// l = rint(r 2^56) (one rounding of 2^-57 at most per addition); the element is
+/// (H 2^36 + L) 2^-56 of the word sums H and L. Most exchange contributions are below 2^-21
+/// (h = 0), so an addition is usually one atomic. A NaN, infinite or |v| >= 2^42 value sets the
+/// flag word after the elements: every element then reads NaN. [`split2`] and [`value2`] are its
+/// host halves; [`words2`] sizes a buffer; [`MAX_ADDITIONS2`] bounds the additions to one element.
+pub const DEVICE_SRC2: &str = include_str!("../device/detsum2.h");
+
+/// The u64 words of a two-word accumulator of `n` elements: H of every element, L of every
+/// element, then the flag (index 2 n).
+#[inline]
+pub const fn words2(n: usize) -> usize {
+    2 * n + 1
+}
+
+/// The most additions to one element of a two-word accumulator: |l| <= 2^35, so the low word's
+/// sum stays below 2^63 for 2^28 - 1 of them (and H below 2^63 while |element| < 2^42).
+pub const MAX_ADDITIONS2: u64 = (1 << 28) - 1;
+
+/// The words (h, l) one addition of `v` contributes to a two-word accumulator, as `dk_add`
+/// splits it; None for a value that poisons it (NaN, infinite, |v| >= 2^42).
+#[inline]
+pub fn split2(v: f64) -> Option<(i64, i64)> {
+    // NaN fails the comparison
+    if v.is_nan() || v.abs() >= 4398046511104.0 {
+        return None;
+    }
+    let hs = (v * 1048576.0).round_ties_even();
+    let r = (-hs).mul_add(9.5367431640625e-07, v);
+    Some((
+        hs as i64,
+        (r * 72057594037927936.0).round_ties_even() as i64,
+    ))
+}
+
+/// The value of a two-word element from its (wrapping) word sums, as `dk_value` reads it.
+#[inline]
+pub fn value2(h: u64, l: u64) -> f64 {
+    (h as i64) as f64 * 9.5367431640625e-07 + (l as i64) as f64 * 1.3877787807814457e-17
+}
+
 #[cfg(feature = "gpu")]
 pub use device::*;
 

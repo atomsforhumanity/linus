@@ -4,7 +4,8 @@ use super::diis::{DiisBook, DiisStore};
 use super::kernels::{Ops, Task};
 use super::{
     next_generation, Eigensolver, FockState, FockTerms, HandOver, Iteration, LoopConfig,
-    LoopMemory, Observation, PhaseTimes, ScfDecide, ScfInput, ScfResult, Step, Stop, Verdict,
+    LoopMemory, LoopShape, Observation, PhaseTimes, ScfDecide, ScfInput, ScfResult, Step, Stop,
+    Verdict, BASE_TASKS,
 };
 use crate::blas::{GemmDims, MatMut, MatRef, Op};
 use crate::error::GpuError;
@@ -13,8 +14,34 @@ use crate::solver::{EighMethod, EighPlan, Solver};
 use crate::{DeviceBuf, Gpu};
 use std::time::Instant;
 
-/// Reductions per batch: 8 per iteration plus one per DIIS entry.
-const BASE_TASKS: usize = 8;
+/// cuSOLVER's method of the loop's eigensolver.
+fn eigh_method(e: Eigensolver) -> EighMethod {
+    match e {
+        Eigensolver::DivideConquer => EighMethod::Syevd,
+        Eigensolver::DivideConquer64 => EighMethod::Xsyevd,
+        Eigensolver::Jacobi => EighMethod::Syevj,
+    }
+}
+
+/// The device bytes a loop of `shape` with `eigensolver` holds at its fullest beside its Fock
+/// terms, from the list it allocates from ([`LoopShape`]): its state, the DIIS store at
+/// `diis_space` entries, its end's results (a hand-over's), its reduction workspace and the
+/// eigensolver's (cuSOLVER's size query; none allocated). What a caller sizes the loop with before
+/// it starts (linus's fit of the device loop); the loop's own measure is `LoopMemory::loop_bytes`.
+pub fn loop_bytes(
+    gpu: &Gpu,
+    shape: &LoopShape,
+    eigensolver: Eigensolver,
+) -> Result<usize, GpuError> {
+    let work = Solver::new(gpu)?.eigh_workspace_bytes(
+        gpu,
+        shape.nmo,
+        eigh_method(eigensolver),
+        shape.nsp,
+    )?;
+    let ops = Ops::bytes_for(BASE_TASKS + shape.diis_space, shape.diis_space.max(1));
+    Ok(8 * (shape.state_len() + shape.diis_len() + shape.results_len()) + work + ops)
+}
 
 /// The device's linear algebra for the loop: cuBLAS, cuSOLVER and the loop's kernels.
 struct Dense<'g> {
@@ -245,17 +272,36 @@ pub fn run_scf(
     let s = gpu.upload(inp.s)?;
 
     // canonical orthogonalization: X = U s^-1/2 over the eigenvalues above lindep (ascending,
-    // so the kept columns are the last nmo)
+    // so the kept columns are the last nmo). Where the kept eigenvalues have degenerate groups,
+    // X is fixed only up to a rotation within each, which cuSOLVER chooses otherwise than the
+    // host's eigensolver, and the gradient's largest element (the controller's measure) with it:
+    // the host's X then (`ScfInput::host_orthogonalizer`), so the loop decides as the host loop
+    // does
     let solver = Solver::new(gpu)?;
-    let (x, nmo) = {
+    let (x, nmo, host_orthogonalizer) = {
         let mut u = gpu.upload(inp.s)?;
         let mut w = gpu.alloc_zeros::<f64>(n.max(1))?;
         solver.syevd(gpu, &mut u, n, &mut w)?;
         let wh = gpu.download(&w)?;
         let nmo = wh[..n].iter().filter(|&&v| v > cfg.lindep).count();
-        let mut x = gpu.alloc_zeros::<f64>((n * nmo).max(1))?;
-        ops.orth_columns(gpu, n, nmo, n - nmo, &u, &w, &mut x)?;
-        (x, nmo)
+        let degenerate = linus_num::degenerate::groups(&wh[n - nmo..n]).is_some();
+        match inp.host_orthogonalizer.filter(|_| degenerate) {
+            Some(host) => {
+                let xh = host();
+                if n == 0 || xh.len() % n != 0 {
+                    return Err(GpuError::Contract(format!(
+                        "SCF: the host's orthogonalizer has {} elements, not a multiple of {n}",
+                        xh.len()
+                    )));
+                }
+                (gpu.upload(&xh)?, xh.len() / n, true)
+            }
+            None => {
+                let mut x = gpu.alloc_zeros::<f64>((n * nmo).max(1))?;
+                ops.orth_columns(gpu, n, nmo, n - nmo, &u, &w, &mut x)?;
+                (x, nmo, false)
+            }
+        }
     };
     if nmo < na.max(nb) {
         return Err(GpuError::Input(format!(
@@ -272,71 +318,54 @@ pub fn run_scf(
         nmo,
     };
     let nmo2 = nmo * nmo;
-    let method = match cfg.eigensolver {
-        Eigensolver::DivideConquer => EighMethod::Syevd,
-        Eigensolver::DivideConquer64 => EighMethod::Xsyevd,
-        Eigensolver::Jacobi => EighMethod::Syevj,
-    };
+    let method = eigh_method(cfg.eigensolver);
     let mut plan = dense.solver.eigh_plan(gpu, nmo, method, nsp)?;
 
-    // state and scratch
+    // state and scratch, of the shape's lengths (the one list `loop_bytes` sizes the loop by)
+    // incremental J/K builds (an incremental-capable J/K): the last accepted build's J and K
+    let incremental_reset = cfg
+        .incremental_reset
+        .filter(|_| terms.incremental_capable());
+    let shape = LoopShape {
+        n,
+        nmo,
+        nsp,
+        ncol,
+        want_k,
+        incremental: incremental_reset.is_some(),
+        keep_lowest: cfg.keep_lowest,
+        diis_space: cfg.diis_space,
+    };
+    let lens = shape.buffers();
     let z = |len: usize| gpu.alloc_zeros::<f64>(len.max(1));
-    let mut d = z(nsp * n2)?;
-    let mut d_prev = z(nsp * n2)?;
-    let mut dd = z(nsp * n2)?;
-    let mut cocc = z(n * ncol)?;
-    let mut j = z(nsp * n2)?;
-    let mut jt = z(n2)?;
-    let mut k = if want_k { Some(z(nsp * n2)?) } else { None };
-    let mut vxc = z(nsp * n2)?;
-    let mut venv = z(n2)?;
-    let mut f = z(nsp * n2)?;
-    let mut fx = z(nsp * n2)?;
-    let mut sds = z(nsp * n2)?;
-    let mut dt = z(n2)?;
-    let mut e = z(nsp * nmo2)?;
-    let mut t1 = z(n2)?;
-    let mut t2 = z(n2)?;
-    let mut tx = z(n * nmo)?;
+    let zs = |len: Option<usize>| len.map(z).transpose();
+    let mut d = z(lens.d)?;
+    let mut d_prev = z(lens.d_prev)?;
+    let mut dd = z(lens.dd)?;
+    let mut cocc = z(lens.cocc)?;
+    let mut j = z(lens.j)?;
+    let mut jt = z(lens.jt)?;
+    let mut k = zs(lens.k)?;
+    let (mut j_last, mut k_last) = (zs(lens.j_last)?, zs(lens.k_last)?);
+    let mut vxc = z(lens.vxc)?;
+    let mut venv = z(lens.venv)?;
+    let mut f = z(lens.f)?;
+    let mut fx = z(lens.fx)?;
+    let mut sds = z(lens.sds)?;
+    let mut dt = z(lens.dt)?;
+    let mut e = z(lens.e)?;
+    let mut t1 = z(lens.t1)?;
+    let mut t2 = z(lens.t2)?;
+    let mut tx = z(lens.tx)?;
     // the eigenvectors of each channel's last diagonalization (the orbitals of D_n in the
     // basis X, kept for a hand-over)
-    let mut cps: Vec<DeviceBuf<f64>> = (0..nsp).map(|_| z(nmo2)).collect::<Result<_, _>>()?;
+    let mut cps: Vec<DeviceBuf<f64>> = (0..nsp).map(|_| z(lens.cps)).collect::<Result<_, _>>()?;
     // the occupied orbitals of the lowest-energy iterate before the current one (for a
     // hand-over: the stability analysis' first trial direction, the escalation's start)
-    let mut cocc_min = if cfg.keep_lowest {
-        Some(z(n * ncol)?)
-    } else {
-        None
-    };
-    let mut eps: Vec<DeviceBuf<f64>> = (0..nsp).map(|_| z(nmo)).collect::<Result<_, _>>()?;
-    let mut scal = z(BASE_TASKS + cfg.diis_space)?;
-    let state_bytes = 8
-        * (h.len()
-            + s.len()
-            + x.len()
-            + d.len()
-            + d_prev.len()
-            + dd.len()
-            + cocc.len()
-            + j.len()
-            + jt.len()
-            + k.as_ref().map_or(0, |b| b.len())
-            + vxc.len()
-            + venv.len()
-            + f.len()
-            + fx.len()
-            + sds.len()
-            + dt.len()
-            + e.len()
-            + t1.len()
-            + t2.len()
-            + tx.len()
-            + nsp * nmo2
-            + cocc_min.as_ref().map_or(0, |b| b.len())
-            + nsp * nmo
-            + scal.len())
-        + plan.bytes()
-        + ops.bytes();
+    let mut cocc_min = zs(lens.cocc_min)?;
+    let mut eps: Vec<DeviceBuf<f64>> = (0..nsp).map(|_| z(lens.eps)).collect::<Result<_, _>>()?;
+    let mut scal = z(lens.scal)?;
+    let state_bytes = 8 * shape.state_len() + plan.bytes() + ops.bytes();
 
     // the step's checks: non-finite orbital energies or orbitals, and the eigensolver's status
     let check_step = |ops: &mut Ops,
@@ -415,6 +444,8 @@ pub fn run_scf(
     let mut has_prev = false;
     // the build is at the same state, of the densities alone ([`Verdict::Confirm`])
     let mut rebuild = false;
+    // incremental builds since the last full one (None: no accepted build kept yet)
+    let mut since_full: Option<usize> = None;
 
     for it in 1..=cfg.max_iter {
         iters = it;
@@ -438,7 +469,44 @@ pub fn run_scf(
             generation,
         };
         let t = Instant::now();
-        terms.coulomb_exchange(gpu, &st, &mut j, k.as_mut())?;
+        // incremental (the CPU's Fock evaluator's rule): J and K of D_n - D_n-1 added to the
+        // last accepted build's, whose density is d_prev; a full build when the budget of
+        // incremental ones is spent, at a confirming build and at the last iteration
+        let use_incr = match (incremental_reset, since_full) {
+            (Some(reset), Some(n)) => has_prev && !rebuilt && it < cfg.max_iter && n < reset,
+            _ => false,
+        };
+        if use_incr {
+            ops.add(gpu, nsp * n2, (&d, 0), (&d_prev, 0), -1.0, (&mut dd, 0))?;
+            let sd = FockState {
+                densities: &dd,
+                orbitals: None,
+                generation: next_generation(),
+                ..st
+            };
+            terms.coulomb_exchange_delta(gpu, &sd, &mut j, k.as_mut())?;
+            // the last build's added, through dd (free until the evaluation's D_n - D_n-1)
+            if let Some(jl) = j_last.as_ref() {
+                ops.add(gpu, nsp * n2, (&j, 0), (jl, 0), 1.0, (&mut dd, 0))?;
+                std::mem::swap(&mut j, &mut dd);
+            }
+            if let (Some(k), Some(kl)) = (k.as_mut(), k_last.as_ref()) {
+                ops.add(gpu, nsp * n2, (&*k, 0), (kl, 0), 1.0, (&mut dd, 0))?;
+                std::mem::swap(k, &mut dd);
+            }
+            since_full = since_full.map(|n| n + 1);
+        } else {
+            terms.coulomb_exchange(gpu, &st, &mut j, k.as_mut())?;
+            if incremental_reset.is_some() {
+                since_full = Some(0);
+            }
+        }
+        if let Some(jl) = j_last.as_mut() {
+            gpu.copy(&j, jl)?;
+        }
+        if let (Some(k), Some(kl)) = (k.as_ref(), k_last.as_mut()) {
+            gpu.copy(k, kl)?;
+        }
         gpu.synchronize()?;
         times.jk = seconds_since(t);
         let t = Instant::now();
@@ -449,7 +517,7 @@ pub fn run_scf(
         let env = terms.environment(gpu, &st, &mut venv)?;
         gpu.synchronize()?;
         times.environment = seconds_since(t);
-        let incremental = terms.built_incrementally();
+        let incremental = use_incr || terms.built_incrementally();
 
         // Fock matrices, energy terms, orbital gradients, and the scalars the host decides on
         let mut sl = Slots::default();
@@ -836,6 +904,7 @@ pub fn run_scf(
         nbeta: nb,
         nmo,
         dropped_functions: n - nmo,
+        host_orthogonalizer,
         eps_a,
         eps_b,
         s2,

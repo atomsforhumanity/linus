@@ -60,6 +60,10 @@ jobs:
       # the crate graph against ARCHITECTURE.md's (tools/check_layering.py)
       - name: layering
         run: python3 tools/check_layering.py
+      # the generated integral kernels against their generators (tools/intgen, pure Python): each
+      # file as its generator writes it, and none in a generator's directory that it no longer writes
+      - name: generated kernels
+        run: for cmd in rust cuda pcm jengine directk directk_grad; do python3 tools/intgen/intgen.py --check "$cmd" || exit 1; done
 
   test:
     runs-on: ubuntu-26.04

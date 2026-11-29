@@ -14,7 +14,7 @@
 //! host's bits exactly) serves molecules too large for the screened kernel's shared memory.
 
 use crate::cpu::{DevicePartition, PairScheme, PairTables};
-use crate::kernels::registry::{KernelModule, COMMON_H};
+use crate::kernels::registry::{KernelModule, COMMON_H, TILE_H};
 use crate::{Arg, Gpu, Launch};
 use std::borrow::Cow;
 
@@ -23,7 +23,7 @@ const KERNELS: &str = include_str!("../../device/xc/partition.cu");
 /// The partition's module (compiled without contraction: `--fmad=false`).
 pub(crate) const MODULE: KernelModule = KernelModule::new(
     "xc_partition",
-    || Cow::Owned(format!("{COMMON_H}\n{KERNELS}")),
+    || Cow::Owned(format!("{COMMON_H}\n{TILE_H}\n{KERNELS}")),
     &["grid_partition", "grid_partition_tiled"],
 );
 
@@ -155,26 +155,7 @@ impl GpuPartition<'_> {
         let ms = mirror(&t.inv_r);
         let am = if adjust { mirror(&t.a) } else { vec![0.0] };
         // per atom, the BOUND_ATOMS atoms nearest it (itself first; ties by index)
-        let nbr: Vec<i32> = {
-            use rayon::prelude::*;
-            (0..n)
-                .into_par_iter()
-                .flat_map_iter(|a| {
-                    let r2 = |c: usize| {
-                        let (p, q) = (t.xyz[a], t.xyz[c]);
-                        (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)
-                    };
-                    let cmp = |b: &usize, c: &usize| r2(*b).total_cmp(&r2(*c)).then(b.cmp(c));
-                    let mut ord: Vec<usize> = (0..n).collect();
-                    if kn < n {
-                        ord.select_nth_unstable_by(kn - 1, cmp);
-                    }
-                    ord.truncate(kn);
-                    ord.sort_by(cmp);
-                    ord.into_iter().map(|c| c as i32)
-                })
-                .collect()
-        };
+        let nbr = nearest_atoms(&t.xyz, kn);
         let axyz: Vec<f64> = t.xyz.iter().flatten().copied().collect();
         let dx = gpu.upload_granted(g, x)?;
         let dy = gpu.upload_granted(g, y)?;
@@ -189,7 +170,7 @@ impl GpuPartition<'_> {
         let mut stats = gpu.alloc_zeros_granted::<u64>(g, 1)?;
         // the order: the points along a Morton curve of the atoms' box (spatially compact tiles
         // share most of their kept atoms), ties by index
-        let perm = gpu.upload_granted(g, &morton_order(t, x, y, z))?;
+        let perm = gpu.upload_granted(g, &morton_order(&t.xyz, x, y, z))?;
         let kt = gpu.kernel_with(
             MODULE.name,
             &MODULE.source(),
@@ -324,11 +305,12 @@ impl GpuPartition<'_> {
 }
 
 /// The points' indices along a 30-bit Morton curve of the atoms' bounding box (8 bohr of
-/// margin; points beyond it clamped to its faces), ties by index: the tiled kernel's order.
-fn morton_order(t: &PairTables, x: &[f64], y: &[f64], z: &[f64]) -> Vec<u32> {
+/// margin; points beyond it clamped to its faces), ties by index: the tiled kernels' order (the
+/// partition's, and the XC gradient's weight derivatives').
+pub(crate) fn morton_order(xyz: &[[f64; 3]], x: &[f64], y: &[f64], z: &[f64]) -> Vec<u32> {
     use rayon::prelude::*;
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for p in &t.xyz {
+    for p in xyz {
         for a in 0..3 {
             lo[a] = lo[a].min(p[a] - 8.0);
             hi[a] = hi[a].max(p[a] + 8.0);
@@ -353,6 +335,30 @@ fn morton_order(t: &PairTables, x: &[f64], y: &[f64], z: &[f64]) -> Vec<u32> {
         .collect();
     keys.par_sort_unstable();
     keys.into_par_iter().map(|key| key as u32).collect()
+}
+
+/// Per atom of `xyz`, the `kn` atoms nearest it (itself first; ties by index), `kn` per atom.
+pub(crate) fn nearest_atoms(xyz: &[[f64; 3]], kn: usize) -> Vec<i32> {
+    use rayon::prelude::*;
+    let n = xyz.len();
+    let kn = kn.min(n);
+    (0..n)
+        .into_par_iter()
+        .flat_map_iter(|a| {
+            let r2 = |c: usize| {
+                let (p, q) = (xyz[a], xyz[c]);
+                (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)
+            };
+            let cmp = |b: &usize, c: &usize| r2(*b).total_cmp(&r2(*c)).then(b.cmp(c));
+            let mut ord: Vec<usize> = (0..n).collect();
+            if kn > 0 && kn < n {
+                ord.select_nth_unstable_by(kn - 1, cmp);
+            }
+            ord.truncate(kn);
+            ord.sort_by(cmp);
+            ord.into_iter().map(|c| c as i32)
+        })
+        .collect()
 }
 
 /// Ok when the evaluation's buffers stayed within its grant (the byte counts above are the

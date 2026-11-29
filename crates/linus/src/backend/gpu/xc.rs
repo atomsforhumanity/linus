@@ -172,7 +172,8 @@ impl linus_grid::DevicePartition for GridPartition<'_> {
     }
 }
 
-/// The device XC engine of `name` on the grid and screening of `xc`, `block_points` per block.
+/// The device XC engine of `name` on the grid and screening of `xc`, `block_points` per block,
+/// its kernels compiled together (`Gpu::compile_batch`).
 fn engine(
     gpu: &Gpu,
     xc: &XcIntegrator,
@@ -180,20 +181,22 @@ fn engine(
     block_points: usize,
     (screen, math, products): (XcScreen, XcMath, ProductEngine),
 ) -> Result<GpuXc, linus_gpu::GpuError> {
-    GpuXc::new(
-        gpu,
-        &xc.basis,
-        &xc.grid,
-        name,
-        &GpuXcOptions {
-            func_thresh: xc.func_thresh,
-            block_points,
-            screen,
-            math,
-            products,
-            ..GpuXcOptions::default()
-        },
-    )
+    gpu.compile_batch(|| {
+        GpuXc::new(
+            gpu,
+            &xc.basis,
+            &xc.grid,
+            name,
+            &GpuXcOptions {
+                func_thresh: xc.func_thresh,
+                block_points,
+                screen,
+                math,
+                products,
+                ..GpuXcOptions::default()
+            },
+        )
+    })
 }
 
 /// The SCF's XC term on the device: the semilocal part and, for -V functionals, VV10 (on the
@@ -646,7 +649,6 @@ impl GradientTerm for GpuXcGradient<'_> {
                 self.calc,
                 &self.gpu,
                 &x,
-                grid,
                 if inputs.ground.scf.restricted { 1 } else { 2 },
                 timers,
             )? {
@@ -672,34 +674,33 @@ impl GradientTerm for GpuXcGradient<'_> {
     }
 }
 
-/// The device engine of the XC gradient for the CPU integrator `xc` of the SCF grid `grid`,
-/// declined (the integrator's, VV10 with it) when its setup does not fit; timed as
-/// `grad_xc_setup` (and `grad_xc`).
+/// The device engine of the XC gradient for the CPU integrator `xc` of the SCF grid, its kernels
+/// compiled together (`Gpu::compile_batch`), declined (the integrator's, VV10 with it) when its
+/// setup does not fit; timed as `grad_xc_setup` (and `grad_xc`).
 fn gradient_engine(
     calc: &CalcContext,
     gpu: &Arc<Gpu>,
     xc: &XcIntegrator,
-    grid: &crate::driver::GridChoice,
     nsp: usize,
     timers: &mut Timers,
 ) -> Result<Setup<linus_gpu::grad::xc::GpuXcGrad>, LinusError> {
     use linus_gpu::grad::xc::{GpuXcGrad, GpuXcGradOptions};
-    let spec = grid.spec();
     let t0 = std::time::Instant::now();
     let p = device_policy(calc)?;
-    let built = GpuXcGrad::new(
-        gpu,
-        &xc.basis,
-        &xc.grid,
-        &spec,
-        calc.plan.method(),
-        &GpuXcGradOptions {
-            screen: XcScreen::Batch,
-            math: xc_math(p.grad_xc),
-            products: products(p),
-            ..GpuXcGradOptions::default()
-        },
-    );
+    let built = gpu.compile_batch(|| {
+        GpuXcGrad::new(
+            gpu,
+            &xc.basis,
+            &xc.grid,
+            calc.plan.method(),
+            &GpuXcGradOptions {
+                screen: XcScreen::Batch,
+                math: xc_math(p.grad_xc),
+                products: products(p),
+                ..GpuXcGradOptions::default()
+            },
+        )
+    });
     if let Ok(g) = &built {
         let t = std::time::Instant::now();
         calc.note_functional(Family::GradientXc, g.prepare_functional(gpu, nsp));
@@ -764,6 +765,18 @@ impl GpuXcGradient<'_> {
             }
             Err(e) => return Err(device_error(Family::GradientXc, e)),
         };
+        // the call's phases (device events; the functional's wall clock)
+        let p = &g.last;
+        for (name, v) in [
+            ("colloc", p.colloc),
+            ("density", p.density),
+            ("functional", p.functional),
+            ("gemm", p.gemm),
+            ("contract", p.contract),
+            ("grid_response", p.grid_response),
+        ] {
+            timers.add(&format!("grad_xc_{name}"), v);
+        }
         if let Some(nl) = xc.vv10() {
             let t = std::time::Instant::now();
             let gv = match vv10_gradient(calc, xc, &(da + db), grid_response)? {
@@ -795,12 +808,10 @@ pub(crate) fn vv10_gradient(
         return Ok(None);
     };
     let math = vv10_math(device_policy(calc)?.vv10_grad);
-    let spec = calc.plan.nlc_grid().spec();
     let built = GpuVv10Grad::new(
         gpu,
         &xc.basis,
         nl.grid(),
-        &spec,
         calc.plan.method(),
         &GpuVv10GradOptions {
             rho_thresh: nl.rho_thresh,
@@ -1119,7 +1130,6 @@ mod tests {
                         occ: o,
                     })
                     .collect();
-                let spec = c.cx.plan.nlc_grid().spec();
                 let gmax = g_cpu[0]
                     .iter()
                     .flatten()
@@ -1157,7 +1167,6 @@ mod tests {
                             &gpu,
                             &xc.basis,
                             nl.grid(),
-                            &spec,
                             method,
                             &GpuVv10GradOptions {
                                 rho_thresh: nl.rho_thresh,

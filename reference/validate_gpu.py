@@ -5,7 +5,8 @@ Every case runs twice, ``--backend cpu`` and ``--backend gpu`` (a build with the
 feature), and the results are compared at the tolerances of docs/gpu.md:
 
 - energies within 1e-10 Eh, with the same SCF iteration counts;
-- gradients within 1e-9 Eh/bohr;
+- gradients within 1e-9 Eh/bohr; ``jk: exact``'s at matched screening (``jk.screening`` 1e-14 on
+  both sides) within 1e-10 (``exact_gradients_matched``);
 - Hessians within 1e-10 Eh/bohr^2, harmonic frequencies within 1e-6 cm^-1, the same CPHF/CPKS
   iteration counts (one exception below); with ``--ir`` polarizabilities within 1e-8 au, dipole
   derivatives within 1e-8 au and IR intensities within 1e-8 of the largest: all three are
@@ -408,6 +409,138 @@ def rijcgk_cases() -> list[dict]:
     return out
 
 
+def exact_cases() -> list[dict]:
+    """``jk: exact`` on the device (``linus_gpu::direct``: J by the Hermite J-engine, K by the CPU
+    FastJk's own screened quartets, fixed-point digestion): energies against the CPU's FastJk at
+    the usual tolerances, HF, B3LYP and PBE (J alone), closed and open shells, on the host loop
+    (the host loop's incremental builds) and (``*.exact.dloop.*``) the device loop (the same
+    incremental builds on the device); gradients with the two-electron term on the device
+    (``linus_gpu::direct::grad``: the J-engine's derivative pass and the derivative quartets with
+    the CPU gradient's screening) against the CPU's exact gradient, la18 B3LYP's repeated."""
+    out = []
+    place = {"hf": HF, "b3lyp": GLOBAL, "pbe": GLOBAL}
+    for mol in ("water", "la18", "u1an39"):
+        for method in ("hf", "b3lyp", "pbe"):
+            for shell in (0, 1):
+                charge, mult = SPINS[mol][shell]
+                spin = "uks" if shell else "rks"
+                e_place = {k: v for k, v in place[method].items() if k in ("jk", "xc")}
+                out.append(dict(name=f"{mol}.{method}.{spin}.exact.energy", mol=mol, charge=charge,
+                                mult=mult, method=method, basis="def2-svp", calc="energy", jk="exact",
+                                place=e_place))
+                out.append(dict(name=f"{mol}.{method}.{spin}.exact.dloop.energy", mol=mol, charge=charge,
+                                mult=mult, method=method, basis="def2-svp", calc="energy", jk="exact",
+                                place=dict(e_place, scf_loop="device"), scf_loop="device",
+                                repeat=(mol, method, shell) == ("la18", "b3lyp", 0)))
+    for mol in ("water", "la18", "u1an39"):
+        for method in ("hf", "b3lyp", "pbe"):
+            for shell in (0, 1):
+                charge, mult = SPINS[mol][shell]
+                spin = "uks" if shell else "rks"
+                g_place = {k: v for k, v in place[method].items()
+                           if k in ("jk", "xc", "gradient_jk", "gradient_xc")}
+                out.append(dict(name=f"{mol}.{method}.{spin}.exact.gradient", mol=mol, charge=charge,
+                                mult=mult, method=method, basis="def2-svp", calc="gradient", jk="exact",
+                                place=g_place, repeat=(mol, method, shell) == ("la18", "b3lyp", 0)))
+    charge, mult = SPINS["u1an39"][0]
+    out.append(dict(name="u1an39.b3lyp.rks.exact.dloop.gradient", mol="u1an39", charge=charge, mult=mult,
+                    method="b3lyp", basis="def2-svp", calc="gradient", jk="exact",
+                    place=dict(jk="gpu", xc="gpu", gradient_jk="gpu", gradient_xc="gpu", scf_loop="device"),
+                    scf_loop="device"))
+    return out
+
+
+def exact_parity_cases() -> list[dict]:
+    """``jk: exact`` on the device beyond global hybrids: range-separated hybrids (the attenuated
+    exchange operator in the exchange kernels: wB97X-D3BJ and wB97M-V, closed and open shells,
+    host and device loop) and an implicit solvent (C-PCM water with the PCM's exact SCF terms on
+    the device beside the device J/K, host and device loop), energies against the CPU's FastJk;
+    their gradients (``exact_parity_gradient_cases``)."""
+    out = []
+    for mol in ("la18", "u1an39"):
+        for method in ("wb97x-d3bj", "wb97m-v"):
+            for shell in (0, 1):
+                charge, mult = SPINS[mol][shell]
+                spin = "uks" if shell else "rks"
+                e_place = {k: v for k, v in RSH.items() if k in ("jk", "xc")}
+                # the global bar, also for wB97M-V: the -V cases' tighter bar (TOL_VV10) tests VV10
+                # beside a J/K equal to the CPU's to round-off, while the device's exact K takes its
+                # own primitive cut (the B3LYP exact cases differ by up to 4e-11 at u1an39)
+                tol = dict(energy_tol=TOL["energy"])
+                out.append(dict(name=f"{mol}.{method}.{spin}.exact.energy", mol=mol, charge=charge,
+                                mult=mult, method=method, basis="def2-svp", calc="energy", jk="exact",
+                                place=e_place, **tol))
+                out.append(dict(name=f"{mol}.{method}.{spin}.exact.dloop.energy", mol=mol, charge=charge,
+                                mult=mult, method=method, basis="def2-svp", calc="energy", jk="exact",
+                                place=dict(e_place, scf_loop="device"), scf_loop="device",
+                                repeat=(mol, method, shell) == ("la18", "wb97x-d3bj", 0), **tol))
+    for mol in ("water", "la18"):
+        for shell in (0, 1):
+            charge, mult = SPINS[mol][shell]
+            spin = "uks" if shell else "rks"
+            e_place = {k: v for k, v in GLOBAL.items() if k in ("jk", "xc")}
+            for loop in ("host", "device"):
+                tag = ".dloop" if loop == "device" else ""
+                out.append(dict(name=f"{mol}.b3lyp.{spin}.exact.pcm{tag}.energy", mol=mol, charge=charge,
+                                mult=mult, method="b3lyp", basis="def2-svp", calc="energy", jk="exact",
+                                place=dict(e_place, pcm="gpu", **({"scf_loop": "device"} if tag else {})),
+                                **({"scf_loop": "device"} if tag else {}),
+                                extra=["--solvent", "water"]))
+    return out + exact_parity_gradient_cases()
+
+
+def exact_parity_gradient_cases() -> list[dict]:
+    """The gradients of ``exact_parity_cases`` with the two-electron term on the device (the
+    derivative quartets of the attenuated operator; the PCM's gradient terms beside it as their
+    own family) against the CPU's exact gradient at the global bars (the device's exact J and K
+    differ from the CPU's within their screening, as the ``*.exact.gradient`` cases):
+    wB97X-D3BJ and wB97M-V closed and open shells (la18 wB97X-D3BJ repeated; wB97M-V's VV10 on the
+    device too), CAM-B3LYP (its operator's Schwarz factor 0.65: the threshold over it, looser than
+    1/r's) and one in the device loop; C-PCM water with B3LYP closed and open shells, wB97X-D3BJ
+    closed and open shells, and one in the device loop."""
+    out = []
+    g_keys = ("jk", "xc", "gradient_jk", "gradient_xc")
+    g_place = {k: v for k, v in RSH.items() if k in g_keys}
+    tol = dict(energy_tol=TOL["energy"], gradient_tol=TOL["gradient"])
+    for mol in ("la18", "u1an39"):
+        for method in ("wb97x-d3bj", "wb97m-v"):
+            for shell in (0, 1):
+                charge, mult = SPINS[mol][shell]
+                spin = "uks" if shell else "rks"
+                place = dict(g_place, vv10="gpu") if method in VV10_METHODS else g_place
+                out.append(dict(name=f"{mol}.{method}.{spin}.exact.gradient", mol=mol, charge=charge,
+                                mult=mult, method=method, basis="def2-svp", calc="gradient", jk="exact",
+                                place=place, repeat=(mol, method, shell) == ("la18", "wb97x-d3bj", 0),
+                                **tol))
+    for shell in (0, 1):
+        charge, mult = SPINS["la18"][shell]
+        spin = "uks" if shell else "rks"
+        out.append(dict(name=f"la18.cam-b3lyp.{spin}.exact.gradient", mol="la18", charge=charge, mult=mult,
+                        method="cam-b3lyp", basis="def2-svp", calc="gradient", jk="exact", place=g_place,
+                        **tol))
+    charge, mult = SPINS["u1an39"][0]
+    out.append(dict(name="u1an39.wb97x-d3bj.rks.exact.dloop.gradient", mol="u1an39", charge=charge,
+                    mult=mult, method="wb97x-d3bj", basis="def2-svp", calc="gradient", jk="exact",
+                    place=dict(g_place, scf_loop="device"), scf_loop="device", **tol))
+    p_place = {k: v for k, v in GLOBAL.items() if k in g_keys}
+    pcm = []
+    for mol in ("water", "la18"):
+        for shell in (0, 1):
+            pcm.append((mol, "b3lyp", shell, ""))
+    pcm += [("la18", "wb97x-d3bj", 0, ""), ("la18", "wb97x-d3bj", 1, ""), ("la18", "b3lyp", 0, "device")]
+    for mol, method, shell, loop in pcm:
+        charge, mult = SPINS[mol][shell]
+        spin = "uks" if shell else "rks"
+        tag = ".dloop" if loop else ""
+        c = dict(name=f"{mol}.{method}.{spin}.exact.pcm{tag}.gradient", mol=mol, charge=charge, mult=mult,
+                 method=method, basis="def2-svp", calc="gradient", jk="exact", place=dict(p_place, pcm="gpu"),
+                 extra=["--solvent", "water"], **tol)
+        if loop:
+            c.update(place=dict(c["place"], scf_loop="device"), scf_loop="device")
+        out.append(c)
+    return out
+
+
 def jdirect_cases() -> list[dict]:
     """The memory-lean device DF-J (``linus_gpu::jdirect``: no stored three-index tensor), which
     the SCF of a pure functional takes when the DF engine could not keep its tensor on the device,
@@ -444,19 +577,33 @@ def jdirect_cases() -> list[dict]:
 def vnuc_cases() -> list[dict]:
     """The nuclei's attraction V on the device (``crate::backend::gpu::vnuc``: the device PCM
     engine's pair x point integrals, which large molecules take), forced at small sizes
-    (``backend.nuclear_attraction: gpu``): u1an39 B3LYP energy and gradient, HI (iodine's ECP: V
-    of its effective charge, the ECP on the host) and u1an39 with C-PCM;
-    ``resolved.record.backend.nuclear_attraction`` naming the device."""
+    (``backend.nuclear_attraction: gpu``), and a gradient's nuclear-attraction term with it (the
+    same engine's derivative pass, the nuclei as its points): u1an39 B3LYP energy and gradient
+    (repeated), la18 B3LYP closed- and open-shell gradients, HI (iodine's ECP: V of its effective
+    charge, the ECP on the host) energy and gradient, u1an39 with C-PCM (the cavity's terms
+    beside it) energy and gradient, and an exact-J/K gradient (``jk: exact``);
+    ``resolved.record.backend.nuclear_attraction`` (and ``nuclear_attraction_gradient``) naming
+    the device."""
     gpu = ["--set", "backend.nuclear_attraction=gpu"]
     charge, mult = SPINS["u1an39"][0]
     out = [dict(name=f"u1an39.b3lyp.rks.vnuc.{calc}", mol="u1an39", charge=charge, mult=mult, method="b3lyp",
                 basis="def2-svp", calc=calc, place=GLOBAL, gpu_extra=gpu, vnuc=True,
-                repeat=calc == "energy") for calc in ("energy", "gradient")]
-    out.append(dict(name="hi.b3lyp.rks.vnuc.energy", mol="hi", charge=0, mult=1, method="b3lyp",
-                    basis="def2-svp", calc="energy", place=GLOBAL, gpu_extra=gpu, vnuc=True))
-    p = pcm_case("u1an39", "b3lyp", 0, "energy")
-    p.update(name="u1an39.b3lyp.rks.pcm.vnuc.energy", gpu_extra=gpu, vnuc=True)
-    out.append(p)
+                repeat=True) for calc in ("energy", "gradient")]
+    for shell in (0, 1):
+        c, m = SPINS["la18"][shell]
+        spin = "uks" if shell else "rks"
+        out.append(dict(name=f"la18.b3lyp.{spin}.vnuc.gradient", mol="la18", charge=c, mult=m, method="b3lyp",
+                        basis="def2-svp", calc="gradient", place=GLOBAL, gpu_extra=gpu, vnuc=True))
+    for calc in ("energy", "gradient"):
+        out.append(dict(name=f"hi.b3lyp.rks.vnuc.{calc}", mol="hi", charge=0, mult=1, method="b3lyp",
+                        basis="def2-svp", calc=calc, place=GLOBAL, gpu_extra=gpu, vnuc=True))
+        p = pcm_case("u1an39", "b3lyp", 0, calc)
+        p.update(name=f"u1an39.b3lyp.rks.pcm.vnuc.{calc}", gpu_extra=gpu, vnuc=True)
+        out.append(p)
+    out.append(dict(name="u1an39.b3lyp.rks.exact.vnuc.gradient", mol="u1an39", charge=charge, mult=mult,
+                    method="b3lyp", basis="def2-svp", calc="gradient", jk="exact",
+                    place={k: GLOBAL[k] for k in ("jk", "xc", "gradient_jk", "gradient_xc")}, gpu_extra=gpu,
+                    vnuc=True))
     return out
 
 
@@ -476,6 +623,26 @@ def jonly_cases() -> list[dict]:
     out.append(pcm_case("la18", "pbe", 0, "gradient"))
     out.append(pcm_case("u1an39", "r2scan", 1, "gradient"))
     return out
+
+
+# jk exact's gradients against the CPU at matched screening: both sides at jk.screening 1e-14, the bar
+# 1e-10 Eh/bohr. At the default 1e-12 the CPU's Coulomb gradient screens its quartets at the SCF's
+# threshold (about 1.5e-11 Eh/bohr per atom off the unscreened gradient) while the device's J-engine
+# runs at 1e-14, so the two differ by up to max(1e-9, 3e-11 natoms) (docs/gpu.md), the CPU the less
+# accurate side; at 1e-14 on both they agreed within 1.3e-11 up to 113 atoms (the exact sweep), so the
+# bar tests the device's arithmetic alone, whatever the size.
+EXACT_GRADIENT_SCREENING = ["--set", "jk.screening=1e-14"]
+EXACT_GRADIENT_TOL = 1e-10
+
+
+def exact_gradients_matched(cases: list[dict]) -> list[dict]:
+    """The ``jk: exact`` gradient cases of ``cases`` at matched screening (``EXACT_GRADIENT_SCREENING`` on
+    both sides, the bar ``EXACT_GRADIENT_TOL``); the others as they are."""
+    for c in cases:
+        if c.get("jk") == "exact" and c["calc"] == "gradient":
+            c["extra"] = c.get("extra", []) + EXACT_GRADIENT_SCREENING
+            c["gradient_tol"] = EXACT_GRADIENT_TOL
+    return cases
 
 
 def with_vv10_bar(cases: list[dict]) -> list[dict]:
@@ -649,8 +816,39 @@ def cases() -> list[dict]:
     # la18.wb97m-v.rks.freq)
     out.append(dict(name="la18.wb97m-v.rks.default.freq", mol="la18", charge=0, mult=1, method="wb97m-v",
                     basis="def2-svp", calc="freq", ir=True, place=VV10_HESS, response="default"))
-    return with_vv10_bar(out + pcm_cases() + vv10_cases() + mgga_cases() + jonly_cases() + jdirect_cases() + vnuc_cases()
-                         + rijcgk_cases())
+    return exact_gradients_matched(with_vv10_bar(
+        out + pcm_cases() + vv10_cases() + mgga_cases() + jonly_cases() + jdirect_cases() + vnuc_cases()
+        + rijcgk_cases() + exact_cases() + exact_parity_cases() + exact_f_cases()))
+
+
+def exact_f_cases() -> list[dict]:
+    """``jk: exact`` on the device with f shells (def2-TZVP: the exchange's f class pairs in the
+    straight-line and block forms, the J-engine to Hermite degree 6): u1an39 B3LYP closed shell on
+    the host loop and the device loop, and open shell (UKS) on the device loop, against the CPU's
+    FastJk at the usual tolerances; and their gradients with the two-electron term on the device
+    (the exchange gradient's f class pairs, the J-engine's derivative bras to degree 7: closed
+    shell on both loops, open shell, and wB97X-D3BJ: the attenuated operator's f class pairs)
+    against the CPU's exact gradient at matched screening (``exact_gradients_matched``: with f shells
+    the CPU's own screening at the default 1e-12 moves its gradient by 2.0e-9 Eh/bohr, the device's by
+    3.1e-10, while the two at 1e-14 agree to 1.8e-11; docs/internal/h2/direct-k-f.md section 5b)."""
+    out = []
+    e_place = {k: v for k, v in GLOBAL.items() if k in ("jk", "xc")}
+    g_place = {k: v for k, v in GLOBAL.items() if k in ("jk", "xc", "gradient_jk", "gradient_xc")}
+    for calc, place in (("energy", e_place), ("gradient", g_place)):
+        for shell, loop in ((0, "host"), (0, "device"), (1, "device" if calc == "energy" else "host")):
+            charge, mult = SPINS["u1an39"][shell]
+            spin = "uks" if shell else "rks"
+            c = dict(name=f"u1an39.b3lyp.{spin}.tzvp.exact{'.dloop' if loop == 'device' else ''}.{calc}",
+                     mol="u1an39", charge=charge, mult=mult, method="b3lyp", basis="def2-tzvp", calc=calc,
+                     jk="exact", place=place)
+            if loop == "device":
+                c.update(place=dict(place, scf_loop="device"), scf_loop="device")
+            out.append(c)
+    charge, mult = SPINS["u1an39"][0]
+    out.append(dict(name="u1an39.wb97x-d3bj.rks.tzvp.exact.gradient", mol="u1an39", charge=charge, mult=mult,
+                    method="wb97x-d3bj", basis="def2-tzvp", calc="gradient", jk="exact",
+                    place={k: v for k, v in RSH.items() if k in ("jk", "xc", "gradient_jk", "gradient_xc")}))
+    return out
 
 
 # CPU results by command line: a case's ``.emu`` twin runs the same CPU calculation (only the
@@ -948,6 +1146,10 @@ def compare(case: dict, c: dict, g: dict, g2: dict | None, ref64: dict | None = 
         # the SCF's nuclear attraction on the device, recorded with its reason
         check("nuclear_attraction", rb.get("nuclear_attraction"),
               (rb.get("nuclear_attraction") or {}).get("place") == "gpu")
+        if case["calc"] == "gradient":
+            # the gradient's nuclear-attraction term on the device too, by V's rule
+            check("nuclear_attraction_gradient", rb.get("nuclear_attraction_gradient"),
+                  (rb.get("nuclear_attraction_gradient") or {}).get("place") == "gpu")
     if case["calc"] == "freq" and rb.get("response_jk") == "gpu":
         # a Hessian whose response J/K ran on the device: its assembly's GEMMs there too, and its
         # CPHF/CPKS solver's algebra, which on the whole card always fits beside the response (the

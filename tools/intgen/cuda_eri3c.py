@@ -69,7 +69,7 @@ depend on the architecture records.
 import json
 import pathlib
 
-from cuda_common import CPrinter, boys_stage, lit
+from cuda_common import CPrinter, boys_stage, emit_r_nodes, erf_step, lit
 from ir import CudaSchedule, Graph, r_graph
 from mdmath import (BOYS_TMAX, ERI_PREF, cart_components, e_pattern, e_pattern_deriv, e_pattern_deriv2,
                     herm_idx, herm_tuv, ncart, nfunc, nherm, r_direction, sph_coefs)
@@ -269,6 +269,7 @@ def operator_header():
     """operator.cuh: the operator step of the Boys stage (ERI3C_OPERATOR) and its kernel arguments
     (ERI3C_OPERATOR_ARGS), 1/r unless ERI3C_ERF is defined. linus-gpu pastes it in front of every
     generated kernel (crate::eri3c)."""
+    k, al, pref = erf_step("omega2", "(al)", "kw_", "(pref)")
     return "\n".join([
         CU_HEADER,
         "// The two-electron operator of the generated three-center kernels (linus_ints::operator).",
@@ -280,7 +281,7 @@ def operator_header():
         "//   argument and in (-2 alpha)^n, prefactor * sqrt(k), k = omega^2 / (omega^2 + alpha).",
         "#ifdef ERI3C_ERF",
         "#define ERI3C_OPERATOR_ARGS , double omega2",
-        "#define ERI3C_OPERATOR(al, pref) { const double kw_ = omega2 / (omega2 + (al)); (al) = (al) * kw_; (pref) = (pref) * sqrt(kw_); }",
+        f"#define ERI3C_OPERATOR(al, pref) {{ const double kw_ = {k}; (al) = {al}; (pref) = {pref}; }}",
         "#else",
         "#define ERI3C_OPERATOR_ARGS",
         "#define ERI3C_OPERATOR(al, pref)",
@@ -313,19 +314,6 @@ def rn_loop(ci, ind, kvar):
          f"{ind}    any = true;"]
     o += boys_rn(lt, ind + "    ")
     o.append(f"{ind}}}")
-    return o
-
-
-def r_stmts(g, nodes, pr, ind):
-    """`const double` statements of every R node of the graph that is used (DCE from the level-0
-    targets), level by level."""
-    o = []
-    for key, node in nodes.items():
-        if node.op in ("in", "const") or node.id in pr.names:
-            continue
-        name = "r{}_{}_{}_{}".format(*key)
-        o.append(f"{ind}const double {name} = {pr.defn(node)};")
-        pr.bind(node, name)
     return o
 
 
@@ -579,7 +567,7 @@ def block_hess_epilogue(ci, nkt, rt, rpt, nt):
 
 
 def emit_thread(ci, sched):
-    g, nodes, R, H = build_rh(ci, sched.r_rule, h_too=(sched.order == "H"))
+    _, nodes, R, H = build_rh(ci, sched.r_rule, h_too=(sched.order == "H"))
     name = kernel_name((ci.la, ci.lb, ci.lk), ci.kind, sched)
     lb = f"__launch_bounds__({sched.block}" + (f", {sched.minblocks})" if sched.minblocks else ")")
     o = [CU_HEADER, f"// {ci.tag()} {KIND_TEXT[ci.kind]}, schedule {sched.tag()}",
@@ -610,7 +598,7 @@ def emit_thread(ci, sched):
     o += rn_loop(ci, "        ", "ks")
     o.append("        if (!any) continue;")
     pr = CPrinter()
-    o += r_stmts(g, nodes, pr, "        ")
+    o += emit_r_nodes(nodes, pr, "        ")
     rows_by_set = {}
     for s, mn, terms in ci.rows:
         rows_by_set[(s, mn)] = terms
@@ -729,7 +717,7 @@ def rfun_source(lt, lk, rule):
          f"// R_h, h of degree {lk}..{lt}, direction rule \"{rule}\", from s[n] = R^(n)_000 (n = 0..{lt})",
          f"__device__ __forceinline__ void {rfun_name(lt, lk, rule)}(const double *s, double px, double py, double pz, double *rs, int stride)",
          "{"]
-    o += r_stmts(g, nodes, pr, "    ")
+    o += emit_r_nodes(nodes, pr, "    ")
     for i, t in enumerate(targets):
         o.append(f"    rs[{i} * stride] = {pr.ref(nodes[(0,) + tuple(t)])};")
     o.append("}")

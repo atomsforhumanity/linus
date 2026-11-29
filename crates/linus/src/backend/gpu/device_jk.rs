@@ -1,11 +1,13 @@
 //! What the device SCF loop takes from the GPU backend's SCF J/K builders and gives back: the
-//! J engine (the DF engine with its auxiliary basis, or the memory-lean J), and rij_cgk's
-//! grid-K term ([`DeviceJk`]), from any builder that has them ([`DeviceScfJk`]: df's
-//! `GpuScfJk`, df's memory-lean `GpuJDirectJ`, rij_cgk's `GpuCgkJk`). The loop composes them
+//! J engine (the DF engine with its auxiliary basis, the memory-lean J, or the integral-direct
+//! J/K), and rij_cgk's grid-K term ([`DeviceJk`]), from any builder that has them
+//! ([`DeviceScfJk`]: df's `GpuScfJk`, df's memory-lean `GpuJDirectJ`, rij_cgk's `GpuCgkJk`,
+//! exact's `GpuExactJk`). The loop composes them
 //! as linus-gpu's `DeviceTerms`; the builders run the host loop on the same engines once they
 //! are back.
 
 use crate::backend::gpu::df::GpuScfJk;
+use crate::backend::gpu::exactjk::GpuExactJk;
 use crate::backend::gpu::gridk::GpuCgkJk;
 use crate::backend::gpu::jdirect::GpuJDirectJ;
 use crate::backend::scf::ScfJk;
@@ -54,6 +56,11 @@ pub(crate) fn of(jk: &mut dyn ScfJk) -> Option<&mut dyn DeviceScfJk> {
             .downcast_mut::<GpuCgkJk>()
             .map(|b| b as &mut dyn DeviceScfJk);
     }
+    if jk.is::<GpuExactJk>() {
+        return jk
+            .downcast_mut::<GpuExactJk>()
+            .map(|b| b as &mut dyn DeviceScfJk);
+    }
     jk.downcast_mut::<GpuJDirectJ>()
         .map(|b| b as &mut dyn DeviceScfJk)
 }
@@ -61,7 +68,7 @@ pub(crate) fn of(jk: &mut dyn ScfJk) -> Option<&mut dyn DeviceScfJk> {
 /// Whether the SCF's J/K builder is the device's ([`of`]).
 pub(crate) fn is_device(jk: &dyn ScfJk) -> bool {
     let jk: &dyn Any = jk;
-    jk.is::<GpuScfJk>() || jk.is::<GpuCgkJk>() || jk.is::<GpuJDirectJ>()
+    jk.is::<GpuScfJk>() || jk.is::<GpuCgkJk>() || jk.is::<GpuJDirectJ>() || jk.is::<GpuExactJk>()
 }
 
 /// The internal error of engines handed back to a builder of another kind.

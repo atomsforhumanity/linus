@@ -15,9 +15,8 @@
 //! la + lb + 1 against the fit's kets (`jengk`) and auxiliary bras of degree l + 1 against the
 //! pairs (`jengb`) and the fit (`jengbk`); the memory-lean J's pair bras of degree la + lb against
 //! the fit's kets (`jengk`) and J's rows (`dfj_pair_rows`). The kernels are the generated families
-//! of [`crate::kernels::jengine_gen`], one module per (family, bra degree) with every ket degree of
-//! that row (a fixed source: one cache entry serves every molecule), and the support kernels of
-//! device/jengine/support.cu ([`MODULE`]).
+//! of [`crate::kernels::jengine_gen`], one module per kernel ([`compile_kernels`]), and the
+//! support kernels of device/jengine/support.cu ([`MODULE`]).
 //!
 //! Nothing is screened (every primitive pair the records hold against every auxiliary
 //! primitive). Every output element has one writing thread and every sum a fixed order (ket
@@ -61,16 +60,134 @@ pub(crate) const MODULE: KernelModule = KernelModule::new(
 );
 
 /// Thread blocks per SM a launch of the generated kernels aims at (ket chunks when the bras are
-/// few).
-const BLOCKS_PER_SM: usize = 8;
+/// few). Also the integral-direct J-engine's ([`crate::direct::coulomb`]).
+pub(crate) const BLOCKS_PER_SM: usize = 8;
 
 /// (kets per chunk, chunks) for `nb` blocks of bras over `nk` kets in tiles of `tile`: enough
 /// chunks for `target` blocks in all.
-fn chunking(nb: usize, nk: usize, tile: usize, target: usize) -> (usize, usize) {
+pub(crate) fn chunking(nb: usize, nk: usize, tile: usize, target: usize) -> (usize, usize) {
     let tiles = nk.div_ceil(tile).max(1);
     let want = target.div_ceil(nb.max(1)).clamp(1, tiles);
     let chunk = tiles.div_ceil(want) * tile;
     (chunk, nk.div_ceil(chunk).max(1))
+}
+
+/// The kernels `{name}_{b}_{kd}` of `v`'s bra degree `b` for the ket degrees `kds`, in that
+/// order, each its own module (its generated source alone: a fixed source, so one cache entry
+/// serves every molecule). A calculation compiles only the kernels it launches, and a batch
+/// ([`Gpu::compile_batch`]) compiles them side by side: one module per bra degree took up to 50 s
+/// of ptxas for `jeng_6_5` and `jeng_6_6` together. A kernel's code is the same alone as beside
+/// the others of its row (each source is self-contained; the same SASS, compared per kernel for
+/// sm_90 and sm_120 by docs/internal/h2/kcompile.md's check).
+pub(crate) fn compile_kernels(
+    gpu: &Gpu,
+    v: &Variant,
+    b: usize,
+    kds: &[usize],
+) -> Result<Vec<Kernel>, GpuError> {
+    if b > v.bmax || kds.iter().any(|&kd| kd > v.kmax) {
+        return Err(GpuError::Contract(format!(
+            "{}: no kernels of bra degree {b} and ket degrees {kds:?} (bra <= {}, kets <= {})",
+            v.name, v.bmax, v.kmax
+        )));
+    }
+    kds.iter()
+        .map(|&kd| {
+            let name = format!("{}_{b}_{kd}", v.name);
+            gpu.kernel(&name, v.source(b, kd), &name)
+        })
+        .collect()
+}
+
+/// One pass of a generated `jeng*` kernel ([`run_pass`]): the bras (`nb` primitives [p, P] and
+/// their bounds) against the kets (`nk` primitives [q, Q] with their Hermite densities and
+/// bounds, read through the permutation `kidx`), terms below `thresh` skipped.
+pub(crate) struct Pass<'a> {
+    pub kernel: &'a Kernel,
+    /// The kets' tile (`Variant::tile` of the ket degree) and the blocks a launch aims at.
+    pub tile: usize,
+    pub target: usize,
+    pub nb: usize,
+    pub bra: &'a DeviceBuf<f64>,
+    pub bra_bound: &'a DeviceBuf<f64>,
+    pub nk: usize,
+    pub kidx: &'a DeviceBuf<i32>,
+    pub ket: &'a DeviceBuf<f64>,
+    pub ket_h: &'a DeviceBuf<f64>,
+    pub ket_bound: &'a DeviceBuf<f64>,
+    pub btab: &'a DeviceBuf<f64>,
+    pub thresh: f64,
+    /// Hermite functions per bra primitive.
+    pub nhb: usize,
+}
+
+/// `acc` (nb nhb) = (first: 0, else acc) + sign sum over the chunks of the pass's accumulators
+/// (`part` holds the chunks' partials; `reduce` is the PCM engine's `pcm_reduce`): the generated
+/// kernel's launch and its fixed-order reduction, shared by the Hermite DF-J and the
+/// integral-direct J-engine.
+pub(crate) fn run_pass(
+    gpu: &Gpu,
+    p: &Pass<'_>,
+    (reduce, part): (&Kernel, &DeviceBuf<f64>),
+    acc: &DeviceBuf<f64>,
+    first: bool,
+    sign: f64,
+) -> Result<(), GpuError> {
+    if p.nb == 0 || p.nk == 0 {
+        return Ok(());
+    }
+    let t = THREADS as usize;
+    let (chunk, nch) = chunking(p.nb.div_ceil(t), p.nk, p.tile, p.target);
+    let len = p.nb * p.nhb;
+    if part.len() < nch * len || acc.len() < len {
+        return Err(GpuError::Contract(
+            "J-engine pass: accumulator sizes".into(),
+        ));
+    }
+    let cfg = Launch {
+        grid: (p.nb.div_ceil(t) as u32, nch as u32, 1),
+        block: (THREADS, 1, 1),
+        shared_bytes: 0,
+    };
+    // SAFETY: matches the generated jeng* kernels; nb bra primitives of 4 values and their
+    // bounds, nk kets (4 values, their densities, their bounds; kidx a permutation of them) in
+    // chunks of `chunk`, nch nb nhb partials (checked above).
+    unsafe {
+        gpu.launch(
+            p.kernel,
+            cfg,
+            &[
+                Arg::I64(p.nb as i64),
+                Arg::buf(p.bra),
+                Arg::buf(p.bra_bound),
+                Arg::I64(p.nk as i64),
+                Arg::I64(chunk as i64),
+                Arg::buf(p.kidx),
+                Arg::buf(p.ket),
+                Arg::buf(p.ket_h),
+                Arg::buf(p.ket_bound),
+                Arg::buf(p.btab),
+                Arg::F64(p.thresh),
+                Arg::buf(part),
+            ],
+        )
+    }?;
+    // SAFETY: matches pcm_reduce; nch len partials, len outputs; the base is the output itself
+    // (read and written by the same thread) after the first contribution.
+    unsafe {
+        gpu.launch(
+            reduce,
+            Launch::linear(len, 128),
+            &[
+                Arg::I64(len as i64),
+                Arg::I64(nch as i64),
+                Arg::buf(part),
+                if first { Arg::Ptr(0) } else { Arg::buf(acc) },
+                Arg::F64(sign),
+                Arg::buf(acc),
+            ],
+        )
+    }
 }
 
 /// The Hermite indices of degree exactly l, in Hermite order.
@@ -519,29 +636,26 @@ impl HermiteDf {
                 need(&JENGK, b, a.l, p.nprim, a.nprim, nherm(b));
             }
         }
-        // one module per (family, bra degree): every ket degree of that row, loaded once with
-        // the entries wanted
+        // the kernels wanted, by family and bra degree, compiled together
         wanted.sort_by_key(|e| (e.0.name, e.1, e.2));
-        let mut jk: Vec<((&'static str, usize, usize), Kernel)> = Vec::new();
-        let mut i = 0;
-        while i < wanted.len() {
-            let (v, b) = (wanted[i].0, wanted[i].1);
-            let mut e = i;
-            while e < wanted.len() && wanted[e].0.name == v.name && wanted[e].1 == b {
-                e += 1;
+        let jk = gpu.compile_batch(|| {
+            let mut jk: Vec<((&'static str, usize, usize), Kernel)> = Vec::new();
+            let mut i = 0;
+            while i < wanted.len() {
+                let (v, b) = (wanted[i].0, wanted[i].1);
+                let mut e = i;
+                while e < wanted.len() && wanted[e].0.name == v.name && wanted[e].1 == b {
+                    e += 1;
+                }
+                let kds: Vec<usize> = wanted[i..e].iter().map(|w| w.2).collect();
+                let ks = compile_kernels(gpu, v, b, &kds)?;
+                for (w, k) in wanted[i..e].iter().zip(ks) {
+                    jk.push(((v.name, b, w.2), k));
+                }
+                i = e;
             }
-            let src: String = (0..=v.kmax).map(|kd| v.source(b, kd)).collect();
-            let names: Vec<String> = wanted[i..e]
-                .iter()
-                .map(|w| format!("{}_{b}_{}", v.name, w.2))
-                .collect();
-            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-            let ks = gpu.kernels(&format!("{}_{b}", v.name), &src, &refs)?;
-            for (w, k) in wanted[i..e].iter().zip(ks) {
-                jk.push(((v.name, b, w.2), k));
-            }
-            i = e;
-        }
+            Ok(jk)
+        })?;
         let zeros = gpu.alloc_zeros(maxn)?;
         let part = gpu.alloc_zeros(part)?;
         let btab = gpu.upload(&boys_table())?;
@@ -600,62 +714,36 @@ impl HermiteDf {
         if nb == 0 || nk == 0 {
             return Ok(());
         }
-        let t = THREADS as usize;
-        let (chunk, nch) = chunking(nb.div_ceil(t), nk, family.tile(kd), self.target);
-        if self.part.len() < nch * nb * nhb || acc.len() < nb * nhb {
-            return Err(GpuError::Contract("Hermite DF-J: accumulator sizes".into()));
-        }
         let k = &self
             .jk
             .iter()
             .find(|e| e.0 == (family.name, b, kd))
             .ok_or_else(|| GpuError::Contract("Hermite DF-J: kernel not compiled".into()))?
             .1;
-        let cfg = Launch {
-            grid: (nb.div_ceil(t) as u32, nch as u32, 1),
-            block: (THREADS, 1, 1),
-            shared_bytes: 0,
+        let pass = Pass {
+            kernel: k,
+            tile: family.tile(kd),
+            target: self.target,
+            nb,
+            bra: bp,
+            bra_bound: &self.zeros,
+            nk,
+            kidx,
+            ket: kp,
+            ket_h: kh,
+            ket_bound: &self.zeros,
+            btab: &self.btab,
+            thresh: 0.0,
+            nhb,
         };
-        // SAFETY: matches the generated jeng* kernels; nb bra primitives of 4 values with zero
-        // bounds, nk kets (4 values, their densities, zero bounds; kidx a permutation) in chunks
-        // of `chunk`, nch nb nhb partials (checked above).
-        unsafe {
-            gpu.launch(
-                k,
-                cfg,
-                &[
-                    Arg::I64(nb as i64),
-                    Arg::buf(bp),
-                    Arg::buf(&self.zeros),
-                    Arg::I64(nk as i64),
-                    Arg::I64(chunk as i64),
-                    Arg::buf(kidx),
-                    Arg::buf(kp),
-                    Arg::buf(kh),
-                    Arg::buf(&self.zeros),
-                    Arg::buf(&self.btab),
-                    Arg::F64(0.0),
-                    Arg::buf(&self.part),
-                ],
-            )
-        }?;
-        let len = nb * nhb;
-        // SAFETY: matches pcm_reduce; nch len partials, len outputs; the base is the output
-        // itself (read and written by the same thread) after the first contribution.
-        unsafe {
-            gpu.launch(
-                &self.kernels.reduce,
-                Launch::linear(len, 128),
-                &[
-                    Arg::I64(len as i64),
-                    Arg::I64(nch as i64),
-                    Arg::buf(&self.part),
-                    if first { Arg::Ptr(0) } else { Arg::buf(acc) },
-                    Arg::F64(sign),
-                    Arg::buf(acc),
-                ],
-            )
-        }
+        run_pass(
+            gpu,
+            &pass,
+            (&self.kernels.reduce, &self.part),
+            acc,
+            first,
+            sign,
+        )
     }
 
     /// Steps 1-4 of the module docs for the density rows `w` (the layout rows of `ints`, this

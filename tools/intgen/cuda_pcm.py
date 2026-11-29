@@ -50,7 +50,7 @@ CLI (through intgen.py):
 """
 import pathlib
 
-from cuda_common import CPrinter, boys_stage, lit
+from cuda_common import CPrinter, boys_stage, emit_r_nodes, lit
 from ir import Graph, r_graph
 from mdmath import BOYS_TMAX, herm_idx, herm_tuv, nherm
 
@@ -71,19 +71,6 @@ def r_nodes(lt):
     xyz = [g.inp("px"), g.inp("py"), g.inp("pz")]
     _, nodes = r_graph(g, lt, RULE, lambda n: g.inp(f"s{n}"), xyz)
     return g, nodes, [nodes[(0,) + tuple(t)] for t in herm_tuv(lt)]
-
-
-def r_stmts(nodes, pr, ind):
-    """`const double` statements of the R nodes, level by level (the graph is already reduced to
-    what the level-0 targets need)."""
-    o = []
-    for key, node in nodes.items():
-        if node.op in ("in", "const") or node.id in pr.names:
-            continue
-        name = "r{}_{}_{}_{}".format(*key)
-        o.append(f"{ind}const double {name} = {pr.defn(node)};")
-        pr.bind(node, name)
-    return o
 
 
 def boys_point(lt, ind):
@@ -168,7 +155,7 @@ def emit_e(L):
           "                const double px = cx - sj[0], py = cy - sj[1], pz = cz - sj[2];",
           "                const double rr = px * px + py * py + pz * pz;"]
     o += boys_point(L, "                ")
-    o += r_stmts(nodes, pr, "                ")
+    o += emit_r_nodes(nodes, pr, "                ")
     o.append("                if (want_v) {")
     o.append(f"                    v = h0 * {pr.ref(R[0])};")
     for t in range(1, nh):
@@ -241,7 +228,7 @@ def emit_d(L):
           "                const double px = cx - sj[0], py = cy - sj[1], pz = cz - sj[2];",
           "                const double rr = px * px + py * py + pz * pz;"]
     o += boys_point(L + 1, "                ")
-    o += r_stmts(nodes, pr, "                ")
+    o += emit_r_nodes(nodes, pr, "                ")
     for k in range(3):
         terms = []
         for t, (a, b, c) in enumerate(tuv0):

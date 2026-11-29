@@ -108,12 +108,15 @@ pull request, on the CPU and without the slow tests.
 ## Generated code
 
 Generated files start with an `@generated` header naming their generator; never edit them by
-hand. Change the generator, rerun it, and commit both.
+hand. Change the generator, rerun it, and commit both. CI's lint job runs `intgen.py --check` for
+each of its subcommands: it fails where a file differs from its generator's output or a
+generator's directory holds a file it no longer writes.
 
 | Files | Generator | Needs |
 |---|---|---|
 | `crates/linus-ints/src/generated/*.rs` (integral kernels) | `python3 tools/intgen/intgen.py` | standard library |
 | `crates/linus-gpu/src/kernels/eri3c_gen/` (GPU three-center kernels) | `python3 tools/intgen/intgen.py cuda` (`--check` compares) | standard library |
+| `crates/linus-gpu/src/kernels/{pcm_gen,jengine_gen,directk_gen,directk_grad_gen}/` (GPU PCM, J-engine, exchange and exchange-gradient kernels) | `python3 tools/intgen/intgen.py pcm`, `jengine`, `directk`, `directk_grad` | standard library |
 | `crates/linus-ints/src/core/rys_tables.rs`, `rys_ref.txt` | `python tools/gen_rys_tables.py` (about a minute) | mpmath |
 | `crates/linus-grid/src/element_data.rs` | `crates/linus-grid/tools/gen_element_tables.py` | PySCF 2.15 |
 | `crates/linus-grid/src/lebedev_data.rs` | `crates/linus-grid/tools/gen_lebedev_table.py` | SciPy >= 1.15 (PySCF optional, a cross-check) |

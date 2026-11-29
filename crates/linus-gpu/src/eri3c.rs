@@ -192,8 +192,9 @@ fn check_pure(s: &Shell, role: Role) -> Result<(), GpuError> {
 }
 
 /// (|R_2t|)^1/2 at P = Q, alpha = p/2: the Coulomb norm of the Hermite function t of a
-/// primitive pair, for t of degree <= l.
-fn hermite_norms(p: f64, l: usize) -> Vec<f64> {
+/// primitive pair, for t of degree <= l (in Hermite order). Also the integral-direct
+/// J-engine's bounds ([`crate::direct::coulomb`]).
+pub(crate) fn hermite_norms(p: f64, l: usize) -> Vec<f64> {
     let l2 = 2 * l;
     let mut fm = vec![0.0; l2 + 1];
     boys(l2, 0.0, &mut fm);
@@ -946,28 +947,32 @@ mod device {
             })
         }
 
-        /// Loads the classes' 1/r kernels (compiled, or from the caches) once; a builder made
-        /// by [`Eri3c::records_only`] needs them before its first launch.
+        /// Loads the classes' 1/r kernels (compiled, or from the caches) once, compiled
+        /// together ([`Gpu::compile_batch`]); a builder made by [`Eri3c::records_only`] needs
+        /// them before its first launch.
         pub fn ensure_kernels(&mut self, gpu: &Gpu) -> Result<(), GpuError> {
             if self.kernels_loaded() {
                 return Ok(());
             }
             let t = std::time::Instant::now();
             let host = &self.host;
-            let mut kernels = Vec::new();
-            for c in &host.classes {
-                let mut row = Vec::new();
-                for a in &host.aux {
-                    if c.pairs.is_empty() || a.nshell() == 0 {
-                        row.push(None);
-                        continue;
+            let kernels = gpu.compile_batch(|| {
+                let mut kernels = Vec::new();
+                for c in &host.classes {
+                    let mut row = Vec::new();
+                    for a in &host.aux {
+                        if c.pairs.is_empty() || a.nshell() == 0 {
+                            row.push(None);
+                            continue;
+                        }
+                        let gk = gen_kernel_for(gpu.info().cc, host.kind, c.la, c.lb, a.l)
+                            .ok_or_else(|| GpuError::Contract("no generated kernel".into()))?;
+                        row.push(Some(Self::prepare(gpu, gk, None, false)?));
                     }
-                    let gk = gen_kernel_for(gpu.info().cc, host.kind, c.la, c.lb, a.l)
-                        .ok_or_else(|| GpuError::Contract("no generated kernel".into()))?;
-                    row.push(Some(Self::prepare(gpu, gk, None, false)?));
+                    kernels.push(row);
                 }
-                kernels.push(row);
-            }
+                Ok(kernels)
+            })?;
             self.kernels = kernels;
             self.setup_kernels += t.elapsed().as_secs_f64();
             Ok(())
@@ -982,15 +987,17 @@ mod device {
         /// so that its setup finds them in memory (e.g. ahead of it, while other device work
         /// runs); nothing is uploaded.
         pub fn preload(gpu: &Gpu, host: &Eri3cHost) -> Result<(), GpuError> {
-            for c in host.classes.iter().filter(|c| !c.pairs.is_empty()) {
-                for a in host.aux.iter().filter(|a| a.nshell() > 0) {
-                    // the kernels the setup takes: this device's architecture's schedules
-                    let gk = gen_kernel_for(gpu.info().cc, host.kind, c.la, c.lb, a.l)
-                        .ok_or_else(|| GpuError::Contract("no generated kernel".into()))?;
-                    Self::compile(gpu, gk, None, false)?;
+            gpu.compile_batch(|| {
+                for c in host.classes.iter().filter(|c| !c.pairs.is_empty()) {
+                    for a in host.aux.iter().filter(|a| a.nshell() > 0) {
+                        // the kernels the setup takes: this device's architecture's schedules
+                        let gk = gen_kernel_for(gpu.info().cc, host.kind, c.la, c.lb, a.l)
+                            .ok_or_else(|| GpuError::Contract("no generated kernel".into()))?;
+                        Self::compile(gpu, gk, None, false)?;
+                    }
                 }
-            }
-            Ok(())
+                Ok(())
+            })
         }
 
         /// Compiles one operator's kernel of `gk` (or of `source` with gk's entry and launch
@@ -1077,15 +1084,18 @@ mod device {
                 return Ok(());
             }
             self.ensure_kernels(gpu)?;
-            for row in self.kernels.iter_mut() {
-                for dk in row.iter_mut().flatten() {
-                    if dk.kernel_erf.is_none() {
-                        dk.kernel_erf =
-                            Some(Self::compile(gpu, dk.gk, dk.source.as_deref(), true)?);
+            let kernels = &mut self.kernels;
+            gpu.compile_batch(|| {
+                for row in kernels.iter_mut() {
+                    for dk in row.iter_mut().flatten() {
+                        if dk.kernel_erf.is_none() {
+                            dk.kernel_erf =
+                                Some(Self::compile(gpu, dk.gk, dk.source.as_deref(), true)?);
+                        }
                     }
                 }
-            }
-            Ok(())
+                Ok(())
+            })
         }
 
         /// The builder has its erf(omega r)/r kernels ([`Eri3c::prepare_operator`]).

@@ -632,8 +632,18 @@ impl Session {
             .backend
             .provider()
             .and_then(|p| p.uncovered(&cx.basis, aux.as_deref()));
+        // and of `jk: exact`'s kernels (the SCF's and the gradient's), whatever the J/K: the
+        // default J/K may switch to it below
+        let exact_uncovered = cx
+            .backend
+            .provider()
+            .map(|p| p.exact_uncovered(&cx.basis))
+            .unwrap_or_default();
         let method = cx.method.clone();
-        cx.plan.cover(&method, uncovered);
+        cx.plan.cover(&method, uncovered, exact_uncovered);
+        // with a device: the default J/K where density fitting cannot run (the device's exact
+        // J/K), and jk exact's device memory
+        cx.plan_jk()?;
         cx.dispersion(0)?;
         // a given setting that cannot take effect is an input error, before any work (D41)
         if check {
@@ -1008,6 +1018,18 @@ impl Session {
         // the kept ground state's reference is not needed through this SCF
         if let Some(g) = self.ground.as_mut().and_then(Arc::get_mut) {
             g.release_reference();
+        }
+        // the device's kernel compiles at once, within the memory beside the needs of the phases
+        // this SCF is converged for (a Hessian's with the polarizability's: the larger)
+        {
+            use crate::derivatives::capabilities::Request;
+            self.cx.set_kernel_compiles(match purpose {
+                Purpose::Energy => Request::Energy,
+                Purpose::Gradient => Request::Gradient,
+                Purpose::Hessian => Request::Hessian {
+                    dipole_derivatives: true,
+                },
+            });
         }
         let mut start = self.take_start();
         let guess = start.guess.take();

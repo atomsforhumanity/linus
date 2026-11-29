@@ -174,6 +174,11 @@ fn water(charge: i32) -> Water {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/molecules/water.xyz");
     let mut mol = harness::load_xyz(&path).unwrap();
     mol.charge = charge;
+    system(mol)
+}
+
+/// The def2-SVP integrals of `mol` (the dense ERI tensor for `DenseJk`).
+fn system(mol: harness::Structure) -> Water {
     let basis: BasisSet = harness::basis(&mol, "def2-svp").unwrap();
     let pairs = PairSet::build(&basis, PairOptions::default());
     let (s, t) = linus_ints::reference::oneshot::overlap_kinetic(&basis);
@@ -233,6 +238,7 @@ fn run_with(
         restricted: na == nb,
         exchange_fraction,
         guess,
+        host_orthogonalizer: None,
     };
     run_scf(gpu, &inp, terms, cfg, &mut Plain).unwrap()
 }
@@ -287,6 +293,141 @@ fn rhf_water_matches_pyscf_and_repeats_bitwise() {
     assert!((r3.energy - r.energy).abs() < 1e-11);
 }
 
+/// The canonical orthogonalizer of `s` (n x n, column-major) from the device's eigenvectors, each
+/// degenerate group's first two columns turned by 0.3 rad (as another eigensolver may return
+/// them): a valid X in another basis of the degenerate groups (without any, the device's own).
+fn rotated_orthogonalizer(gpu: &Gpu, s: &[f64], n: usize) -> Vec<f64> {
+    let solver = Solver::new(gpu).unwrap();
+    let mut u = gpu.upload(s).unwrap();
+    let mut w = gpu.alloc_zeros::<f64>(n).unwrap();
+    solver.syevd(gpu, &mut u, n, &mut w).unwrap();
+    let (u, w) = (gpu.download(&u).unwrap(), gpu.download(&w).unwrap());
+    let first = w.iter().position(|&v| v > 1e-8).unwrap();
+    let bounds = linus_num::degenerate::groups(&w[first..]).unwrap_or_default();
+    let mut x: Vec<f64> = (first..n)
+        .flat_map(|k| (0..n).map(move |i| (i, k)))
+        .map(|(i, k)| u[k * n + i] / w[k].sqrt())
+        .collect();
+    let (sn, cs) = 0.3f64.sin_cos();
+    for g in bounds.windows(2).filter(|g| g[1] - g[0] > 1) {
+        let (a, b) = (g[0] * n, (g[0] + 1) * n);
+        for i in 0..n {
+            let (p, q) = (x[a + i], x[b + i]);
+            (x[a + i], x[b + i]) = (cs * p - sn * q, sn * p + cs * q);
+        }
+    }
+    x
+}
+
+/// The closed-shell Hartree-Fock input of `sys` with the host's orthogonalizer `host`.
+fn closed<'a>(sys: &'a Water, host: Option<&'a dyn Fn() -> Vec<f64>>) -> ScfInput<'a> {
+    ScfInput {
+        nbf: sys.n,
+        h: &sys.h,
+        s: &sys.s,
+        e_nuc: sys.e_nuc,
+        nalpha: sys.nel / 2,
+        nbeta: sys.nel / 2,
+        restricted: true,
+        exchange_fraction: 1.0,
+        guess: None,
+        host_orthogonalizer: host,
+    }
+}
+
+/// Where the overlap has degenerate eigenvalues (N2: its pi and delta sets), the loop takes the
+/// host's orthogonalizer (`ScfInput::host_orthogonalizer`) and reaches the same energy on it;
+/// elsewhere (water) it never asks for it, and its run is bitwise the run without one.
+#[test]
+fn a_degenerate_overlap_takes_the_hosts_orthogonalizer() {
+    let Some(gpu) = common::gpu() else { return };
+    let cfg = LoopConfig::default();
+    let n2 = system(
+        harness::Structure::new(vec![7, 7], vec![[0.0; 3], [0.0, 0.0, 2.074]], 0, 1).unwrap(),
+    );
+    let w = water(0);
+    for (sys, degenerate) in [(&n2, true), (&w, false)] {
+        let host = rotated_orthogonalizer(&gpu, &sys.s, sys.n);
+        let asked = std::cell::Cell::new(false);
+        let host_x = || {
+            asked.set(true);
+            host.clone()
+        };
+        let terms = || {
+            OnHost::new(DenseJk {
+                n: sys.n,
+                eri: sys.eri.clone(),
+            })
+        };
+        let with = run_scf(
+            &gpu,
+            &closed(sys, Some(&host_x)),
+            &mut terms(),
+            &cfg,
+            &mut Plain,
+        )
+        .unwrap();
+        let own = run_scf(&gpu, &closed(sys, None), &mut terms(), &cfg, &mut Plain).unwrap();
+        assert!(with.converged && own.converged);
+        assert_eq!(
+            (asked.get(), with.host_orthogonalizer),
+            (degenerate, degenerate)
+        );
+        assert!(!own.host_orthogonalizer);
+        if degenerate {
+            assert!(
+                (with.energy - own.energy).abs() < 1e-10,
+                "{} {}",
+                with.energy,
+                own.energy
+            );
+        } else {
+            assert_eq!(with.history.len(), own.history.len());
+            for (a, b) in with.history.iter().zip(&own.history) {
+                assert_eq!(a.energy.to_bits(), b.energy.to_bits());
+                assert_eq!(a.gmax.to_bits(), b.gmax.to_bits());
+            }
+        }
+    }
+}
+
+/// The loop's memory sized before it starts (`loop_bytes` of its shape, linus's fit of the
+/// device loop) holds what the loop then held (`LoopMemory::loop_bytes`: its state, the DIIS
+/// subspace it filled, its orbitals), closed and open shells, within the eigensolver's workspace
+/// and the DIIS entries it did not fill.
+#[test]
+fn the_loop_is_sized_by_its_shape() {
+    use linus_gpu::scf::{loop_bytes, LoopShape};
+    let Some(gpu) = common::gpu() else { return };
+    for charge in [0, 1] {
+        let w = water(charge);
+        let cfg = LoopConfig::default();
+        let r = run(&gpu, &w, None, &cfg);
+        let (na, nb) = (w.nel.div_ceil(2), w.nel / 2);
+        let restricted = na == nb;
+        let shape = LoopShape {
+            n: w.n,
+            nmo: w.n,
+            nsp: if restricted { 1 } else { 2 },
+            ncol: if restricted { na } else { na + nb },
+            want_k: true,
+            incremental: false,
+            keep_lowest: cfg.keep_lowest,
+            diis_space: cfg.diis_space,
+        };
+        let sized = loop_bytes(&gpu, &shape, cfg.eigensolver).unwrap();
+        let held = r.memory.loop_bytes;
+        eprintln!("water charge {charge}: sized {sized} bytes, the loop held {held}");
+        assert!(sized >= held, "charge {charge}: {sized} < {held}");
+        // what the loop did not fill: DIIS entries, a hand-over's orbitals and densities
+        let unfilled = 8 * (shape.diis_len() + shape.results_len());
+        assert!(
+            sized <= held + unfilled + (64 << 20),
+            "charge {charge}: {sized} vs {held}"
+        );
+    }
+}
+
 #[test]
 fn uhf_water_cation_matches_pyscf() {
     let Some(gpu) = common::gpu() else { return };
@@ -320,6 +461,7 @@ fn uhf_water_cation_matches_pyscf() {
         restricted: true,
         exchange_fraction: 1.0,
         guess: None,
+        host_orthogonalizer: None,
     };
     let mut terms = OnHost::new(DenseJk {
         n: w.n,
