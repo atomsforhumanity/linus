@@ -93,7 +93,7 @@ impl OrcaPcm {
     pub fn get() -> &'static OrcaPcm {
         static DATA: std::sync::OnceLock<OrcaPcm> = std::sync::OnceLock::new();
         DATA.get_or_init(|| {
-            serde_json::from_str(include_str!("../../../data/orca/pcm.json"))
+            serde_json::from_str(include_str!("../data/orca/pcm.json")) // the crate's symlink
                 .unwrap_or_else(|e| panic!("data/orca/pcm.json is malformed: {e}"))
         })
     }

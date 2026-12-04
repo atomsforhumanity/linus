@@ -15,7 +15,9 @@ use std::sync::OnceLock;
 
 /// The tables as JSON: the generator's literals, which serde_json's `float_roundtrip` parses
 /// to the same bits.
-const GRIDS_JSON: &str = include_str!("../../../data/orca/grids.json");
+// through the crate's data/orca symlink: a crate holds every file it compiles in (the Python
+// source distribution packs the crate directories only)
+const GRIDS_JSON: &str = include_str!("../data/orca/grids.json");
 
 /// ORCA's measured DefGrid tables.
 #[derive(Clone, Debug, PartialEq)]

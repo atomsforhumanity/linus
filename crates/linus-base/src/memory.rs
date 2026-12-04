@@ -3,7 +3,8 @@
 //! the [`Reservation`]s of the other large allocations alive with them), what a phase of a
 //! calculation holds at its peak ([`PhaseNeed`], from the process's baseline ([`Process`]) and
 //! the parts its engines size), the probes of the machine (/proc/meminfo, the cgroup limit and
-//! headroom) and peak-memory marks in the timers (`mem_mark`).
+//! headroom; on macOS the total RAM from sysctl) and peak-memory marks in the timers
+//! (`mem_mark`).
 //!
 //! `memory_gib` is a limit on the whole process: the resident memory of a calculation's process
 //! stays within it. Each phase of a calculation (the SCF, the gradient, the Hessian, the
@@ -136,7 +137,8 @@ pub fn gib_holding(bytes: usize) -> f64 {
     (bytes as f64 / GIB * 10.0 - 1e-9).ceil() / 10.0
 }
 
-/// The DF tensors' budget when the machine's memory is unknown (no /proc/meminfo, no cgroup).
+/// The DF tensors' budget when the machine's memory is unknown (no total RAM from /proc/meminfo
+/// or macOS's sysctl, no cgroup).
 const UNKNOWN_DF_BUDGET: usize = 8 << 30;
 
 /// What the memory budgets of a calculation derive from: `memory_gib` when set, else the
@@ -220,9 +222,9 @@ impl MemoryLimit {
     }
 
     /// The machine's memory when `memory_gib` is unset and where it comes from: the smaller of
-    /// the total RAM (MemTotal) and the cgroup v2 `memory.max` of this process (a systemd scope's
-    /// MemoryMax), as (bytes, "total RAM" | "cgroup limit"); (None, "unknown") if neither is
-    /// readable. The one place that reads the machine's limit.
+    /// the total RAM ([`mem_total`]) and the cgroup v2 `memory.max` of this process (a systemd
+    /// scope's MemoryMax), as (bytes, "total RAM" | "cgroup limit"); (None, "unknown") if neither
+    /// is readable. The one place that reads the machine's limit.
     pub fn machine() -> (Option<usize>, &'static str) {
         match (mem_total(), cgroup_memory_max()) {
             (Some(t), Some(c)) if c < t => (Some(c), "cgroup limit"),
@@ -333,9 +335,44 @@ pub fn run_limit(machine: Option<usize>, available: Option<usize>) -> Option<usi
     }
 }
 
-/// MemTotal from /proc/meminfo (bytes), if readable.
+/// The machine's total RAM (bytes), if readable: MemTotal from /proc/meminfo; on macOS, which
+/// has no /proc, the `hw.memsize` sysctl. macOS's memory free now stays unknown
+/// ([`mem_available`]), so there an unset `memory_gib`'s budgets come from the total RAM without
+/// the guard of the free memory.
+#[cfg(not(target_os = "macos"))]
 pub fn mem_total() -> Option<usize> {
     meminfo_kb("MemTotal:").map(|kb| kb * 1024)
+}
+
+/// The machine's total RAM (bytes): macOS's `hw.memsize` sysctl (see the other platforms'
+/// `mem_total`).
+#[cfg(target_os = "macos")]
+pub fn mem_total() -> Option<usize> {
+    use std::ffi::{c_char, c_int, c_void};
+    extern "C" {
+        // libSystem's (sys/sysctl.h), which every macOS program links
+        fn sysctlbyname(
+            name: *const c_char,
+            oldp: *mut c_void,
+            oldlenp: *mut usize,
+            newp: *mut c_void,
+            newlen: usize,
+        ) -> c_int;
+    }
+    let mut bytes: u64 = 0;
+    let mut len = std::mem::size_of::<u64>();
+    // SAFETY: the name is NUL-terminated, `oldp` points at `len` writable bytes, and nothing
+    // is written (`newp` null).
+    let rc = unsafe {
+        sysctlbyname(
+            c"hw.memsize".as_ptr(),
+            (&mut bytes as *mut u64).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (rc == 0 && len == std::mem::size_of::<u64>() && bytes > 0).then_some(bytes as usize)
 }
 
 /// The memory free for this process now (bytes): MemAvailable from /proc/meminfo, and in a
@@ -469,11 +506,15 @@ mod tests {
             (2 << 30, false, None)
         );
         assert_eq!(m.df_budget(8 << 30).bytes, 0);
-        // unset: the probes are read (/proc/meminfo and the cgroup: Linux only; elsewhere the
-        // free memory is unknown and the budget falls back to UNKNOWN_DF_BUDGET)
+        // unset: the probes are read (the total RAM on Linux and macOS; the free memory from
+        // /proc/meminfo and the cgroup, Linux only)
         let b = unset.df_budget(0);
         assert!(b.bytes > 0);
         assert_eq!(b.available.is_some(), cfg!(target_os = "linux"));
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
+            assert!(mem_total().is_some_and(|t| t > 1 << 30));
+            assert!(matches!(unset.source(), "total RAM" | "cgroup limit"));
+        }
     }
 
     /// A phase requires its parts' sum unless a rule sets more; `memory_gib` values round up to

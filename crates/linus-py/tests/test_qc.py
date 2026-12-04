@@ -4,6 +4,7 @@ point) with its grants, failures that raise, the CLI's JSON mode."""
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 
@@ -154,12 +155,15 @@ def test_plan_resources_and_environment(water):
     out = linus.compute(program_input(water, output={"verbose": True}))
     assert out.execution.cpu_model is None and out.execution.libc is None and out.execution.devices == []
     ran = qccompute.compute(program_input(water))
-    assert ran.execution.cpu_model and ran.execution.libc.startswith("glibc ") and ran.execution.devices == []
+    # the C library: glibc's version on Linux, none on macOS (qccompute records glibc only)
+    libc_ok = ran.execution.libc.startswith("glibc ") if sys.platform == "linux" else ran.execution.libc is None
+    assert ran.execution.cpu_model and libc_ok and ran.execution.devices == []
     assert out.execution.peak_device_memory_gib is None
     assert "iter   1" in out.logs and "E = " in out.logs
     assert linus.compute(program_input(water)).logs is None
     # under the default runner: the runner's count (qc* decision 16), at most linus's 8 without the keyword
-    assert 1 <= qccompute.compute(program_input(water)).execution.threads <= min(8, len(os.sched_getaffinity(0)))
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()  # macOS: no affinity
+    assert 1 <= qccompute.compute(program_input(water)).execution.threads <= min(8, cpus)
 
 
 def test_plan_is_qccomputes_plan(water):
@@ -223,8 +227,8 @@ def test_progress_events(water):
 
 
 def test_version_is_the_distributions():
-    """linus.__version__ and the program's version are the distribution's PEP 440 version (0.1.4
-    for Cargo's 0.1.4), the one qccompute records in provenance. The distribution is afh-linus,
+    """linus.__version__ and the program's version are the distribution's PEP 440 version (0.1.5
+    for Cargo's 0.1.5), the one qccompute records in provenance. The distribution is afh-linus,
     or afh-linus-cuda13 for the GPU build (`linus.GPU_BUILD`), with the same version."""
     import importlib.metadata
 

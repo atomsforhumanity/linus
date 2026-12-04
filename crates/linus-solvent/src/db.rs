@@ -37,8 +37,10 @@ const CRC_CSV: &str = include_str!("data/crc.csv");
 const SMD_CSV: &str = include_str!("data/smd_minnesota.csv");
 const PROGRAM_CSV: &str = include_str!("data/program_eps.csv");
 const ALIAS_CSV: &str = include_str!("data/aliases.csv");
-const ORCA_EPS_CSV: &str = include_str!("../../../data/orca/solvent_eps.csv");
-const ORCA_ALIAS_CSV: &str = include_str!("../../../data/orca/solvent_aliases.csv");
+// through the crate's data/orca symlinks: a crate holds every file it compiles in (the Python
+// source distribution packs the crate directories only)
+const ORCA_EPS_CSV: &str = include_str!("../data/orca/solvent_eps.csv");
+const ORCA_ALIAS_CSV: &str = include_str!("../data/orca/solvent_aliases.csv");
 
 /// Reference temperature of the default dielectric constants (K).
 pub const T_REF_K: f64 = 298.15;

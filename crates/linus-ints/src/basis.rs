@@ -480,7 +480,8 @@ pub fn did_you_mean(name: &str, names: &[String]) -> String {
 
 /// The root of the source checkout in development builds (a compile-time path; its basis sets
 /// are in `data/basis`); None in distributed builds, which are compiled with `LINUS_DIST` set
-/// and so carry no paths of the machine that built them. (linus-grid has a twin for its data.)
+/// and so carry no paths of the machine that built them (a build from the Python source
+/// distribution sets it itself: build.rs).
 pub fn dev_source_dir() -> Option<PathBuf> {
     DEV_SOURCE_DIR.map(|d| {
         let p = PathBuf::from(d);

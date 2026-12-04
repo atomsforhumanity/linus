@@ -853,8 +853,10 @@ mod tests {
     }
 
     /// Column blocks cover the columns in order, at most `max` wide, never one column alone (of
-    /// more than one), and a triangular solve's columns come out the same in any block of two or
-    /// more columns, but not alone (faer's matrix-vector kernels).
+    /// more than one), and on x86-64 a triangular solve's columns come out the same in any block
+    /// of two or more columns, but not alone (faer's matrix-vector kernels). faer's aarch64
+    /// kernels group columns otherwise (macOS arm64: a block's bits differ from the whole's); the
+    /// blocks follow the problem's size alone, so a calculation's bits stay the same run to run.
     #[test]
     fn solves_in_column_blocks_keep_the_bits() {
         for (w, max) in [
@@ -889,6 +891,9 @@ mod tests {
             )
         };
         let all = solve(0..300);
+        if !cfg!(target_arch = "x86_64") {
+            return;
+        }
         for cols in column_blocks(300, 7).chain([5..7, 290..300, 0..257]) {
             assert!(solve(cols.clone()).as_ref() == all.subcols(cols.start, cols.len()));
         }

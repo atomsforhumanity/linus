@@ -4,15 +4,21 @@
 # project); the import package is `linus`.
 #   pytest tests                       # needs the extras "test"; tests/test_qc.py also uses target/release/linus
 # Release wheels: maturin build --profile dist (stripped, no debug info), in a manylinux_2_28
-# container; the GPU wheel (distribution afh-linus-cuda13, --features gpu) after
-# tools/cuda13_distribution.py renames it in the build's copy of the tree (CONTRIBUTING.md, "Releasing").
+# container and on macOS (arm64 and x86_64, .github/workflows/wheels.yml); the GPU wheel
+# (distribution afh-linus-cuda13, --features gpu, Linux only) after tools/cuda13_distribution.py
+# renames it in the build's copy of the tree (CONTRIBUTING.md, "Releasing").
+# The source distribution (maturin sdist, from the public tree) builds with pip anywhere else:
+# the build requirements below bring maturin and CMake, maturin installs a Rust toolchain into a
+# temporary directory when there is no cargo, and a C compiler, make and curl must be there
+# (libxc 7.0.0 is downloaded at build time, crates/linus-xc/build.rs).
 # The wheel ships the basis sets of data/basis: python/linus/basis holds one symlink per file
 # (maturin follows file symlinks, not directory ones). Add a symlink when data/basis gains a set.
 # The licence files are symlinks to the repository's (LICENSE, THIRD_PARTY_NOTICES.md,
 # LICENSES/, crates/linus-disp/NOTICE.md); the wheel carries them in .dist-info/licenses/.
 
 [build-system]
-requires = ["maturin>=1.9,<2"]
+# cmake: libxc's build system (the PyPI package's binary, for machines without CMake)
+requires = ["maturin>=1.9,<2", "cmake>=3.18"]
 build-backend = "maturin"
 
 [project]
@@ -30,6 +36,7 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
@@ -62,3 +69,7 @@ linus = "linus.qc:program"
 [tool.maturin]
 python-source = "python"
 module-name = "linus._linus"
+# The Cargo profile of a build without --release or --profile: pip's build from the source
+# distribution and a bare `maturin build` or `maturin develop` (no debug info, stripped, as the
+# release wheels). `--release` still selects the release profile.
+profile = "dist"

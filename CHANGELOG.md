@@ -5,6 +5,28 @@ and result (`schema_version`) and the Python package; before 1.0 any minor relea
 them, and every change is listed here. The Rust crates are unstable and not published. Versions follow [Semantic Versioning](https://semver.org); the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.5] - 2026-12-04
+
+A packaging release: `pip install afh-linus` now works on macOS (Apple silicon and Intel) and on
+64-bit ARM Linux, and builds from the new source distribution anywhere else. Update if you want
+linus on one of those platforms; on Linux x86-64 the results are 0.1.4's, to the bit (numerics
+epoch 17).
+
+### Added
+
+- **`pip install afh-linus` on macOS, on 64-bit ARM Linux and from source.** afh-linus now has
+  wheels for macOS 11 or newer on Apple silicon and on Intel, and for Linux aarch64
+  (manylinux_2_28: Graviton, Ampere, Grace, Raspberry Pi with a 64-bit OS), beside the Linux
+  x86-64 wheel, and a source distribution that pip builds anywhere else (a C compiler, make, curl
+  and network access; pip brings maturin and CMake, and maturin installs Rust for the build if
+  there is none). The ARM builds run the portable kernels (the AVX2 and AVX-512 ones are
+  x86-64 only), so they are slower per core than x86-64 and agree with it to round-off, not bit
+  for bit. On macOS an unset `memory_gib` takes the Mac's total RAM as the limit, as on Linux,
+  but linus cannot read the memory free now (no `/proc`), and `peak_memory_gib` is null.
+  afh-linus-cuda13 stays Linux x86-64 only. Each release's macOS and aarch64 wheels and its
+  source distribution are built and checked (pytest against each wheel, the Rust tests on macOS
+  arm64) by the public repository's `wheels.yml` from the release commit, before it is tagged.
+
 ## [0.1.4] - 2026-11-29
 
 A feature release: integral-direct exact exchange on the GPU (SCF and gradients, s to f shells,
@@ -2090,6 +2112,7 @@ was the SCF's; the SCF stage is `timings.energy`, and `timings.calculation` is g
 `df_store_gib`, `df_bytes_per_elem`, `df_one_sided`, `mem_hwm_gb_*` and the block counts moved
 from `timings` to `resources`; the result gained `success`, `molecule` and `resolved`.
 
+[0.1.5]: https://github.com/atomsforhumanity/linus/releases/tag/v0.1.5
 [0.1.4]: https://github.com/atomsforhumanity/linus/releases/tag/v0.1.4
 [0.1.3]: https://github.com/atomsforhumanity/linus/releases/tag/v0.1.3
 [0.1.2]: https://github.com/atomsforhumanity/linus/releases/tag/v0.1.2

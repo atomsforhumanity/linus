@@ -74,10 +74,17 @@ community asks for.
   nuclear attraction, ECP integrals, dispersion, the cavity and SMD's CDS term, the PCM's Hessian
   terms and the density-fitted PCM run on the CPU. Every part without device kernels falls back
   to the CPU with the reason in the result ([docs/gpu.md](docs/gpu.md) lists what runs where).
-- **Non-x86-64 builds** (macOS arm64) run the portable kernels and a libxc compiled with the
-  platform compiler's floating-point contraction: their results agree with x86-64 to round-off,
-  not bit for bit, and two tests (a meta-GGA functional reference at density-threshold points,
-  the triplet-O3 stability path) differ there.
+- **ARM builds** (Apple silicon, Linux aarch64) run the portable kernels (the AVX2 and AVX-512
+  ones are x86-64 only), so they are slower per core than x86-64. Results agree with x86-64 to
+  round-off, not bit for bit (HF/6-311+G(2d,p) water: 7e-14 Eh; macOS on Intel, with Apple's
+  math library: 4e-14). Where rounding decides an SCF's course, as it does between x86-64
+  builds, an ARM build can end in another equally good state (a B atom's p hole of another
+  orientation, 5e-8 Eh apart on the grid). The Python tests pass on all four wheels; on macOS
+  arm64 five Rust tests check more loosely than on x86-64 (bit-for-bit and rounding-decided
+  results, and libxc at density-threshold points with Apple's math library), each saying why.
+- **macOS** has no `/proc`: with `memory_gib` unset, linus takes the Mac's total RAM as the
+  limit, as on Linux, but cannot read the memory free now, so it does not lower the
+  density-fitting budget on a Mac short of free memory (Linux does); `peak_memory_gib` is null.
 - **IR intensities and polarizabilities** are validated against finite differences and finite
   fields, not against another program
   ([reference/validation/README.md](reference/validation/README.md)).
@@ -103,21 +110,36 @@ everything on the CPU too. It needs, at run time only, an NVIDIA driver with CUD
 (580 or newer) and the CUDA 13 libraries NVRTC, cuBLAS and cuSOLVER on the dynamic loader's path
 (a CUDA 13 toolkit's `lib64`, or `LD_LIBRARY_PATH`); without them, `backend: "cpu"` (the
 default) and `"auto"` still run on the CPU. `linus.GPU_BUILD` tells the two apart at run time
-([docs/gpu.md](docs/gpu.md)). The wheels are manylinux_2_28 x86-64 (glibc 2.28 or newer) for
-CPython 3.11 or newer, with the basis sets inside.
+([docs/gpu.md](docs/gpu.md)).
+
+The wheels are for CPython 3.11 or newer, with the basis sets inside:
+
+| Platform | afh-linus | afh-linus-cuda13 |
+|---|---|---|
+| Linux x86-64 (glibc 2.28 or newer) | wheel | wheel |
+| Linux aarch64 (glibc 2.28 or newer: Graviton, Ampere, Grace, Raspberry Pi with a 64-bit OS) | wheel | — |
+| macOS 11 or newer, Apple silicon (arm64) | wheel | — |
+| macOS 11 or newer, Intel (x86-64) | wheel | — |
+| anything else | source distribution | — |
+
+Elsewhere `pip install afh-linus` builds the source distribution, which takes several minutes
+(6 on eight x86-64 cores, 8 on GitHub's three-core Apple-silicon runner). It needs a C compiler, make, curl and network access (Xcode's
+Command Line Tools on macOS, `build-essential` and `curl` on Debian or Ubuntu); pip brings
+maturin and CMake, maturin installs Rust into a temporary directory if there is no `cargo`, and
+libxc is downloaded as described below. On Windows, use the Linux wheel in WSL 2.
 
 Requirements:
-- Rust >= 1.89 (`rust-version`), a C compiler, CMake, curl and tar.
+- Rust >= 1.89 (`rust-version`), a C compiler, make, CMake, curl and tar.
 - Network access at build time, unless you prepare it: crates/linus-xc downloads libxc 7.0.0
   from gitlab.com (68 MB, SHA-256 checked) and builds it once per machine (cached in
   `~/.cache/linus-xc`, or `LINUS_XC_CACHE_DIR`); `LIBXC_TARBALL=<file>` or
-  `LIBXC_DIR=<installed libxc>` build offline. Cargo fetches the axtb-d4 dependency (D4
-  dispersion) from github.com; `cargo fetch` or `cargo vendor` beforehand for offline builds.
+  `LIBXC_DIR=<installed libxc>` build offline. Cargo fetches the crates from crates.io;
+  `cargo fetch` or `cargo vendor` beforehand for offline builds.
 - Python >= 3.11 and maturin for the Python package (a wheel: `maturin build --release`).
 
 No BLAS or LAPACK: linear algebra is faer. Builds are portable across x86-64 CPUs (the AVX2 and
 AVX-512 kernels are chosen at run time; `LINUS_ISA=generic|avx2|avx512` overrides); other
-architectures use the portable kernels (macOS arm64: [Limitations](#limitations)). Release artifacts: `cargo build --profile dist`
+architectures, ARM64 among them, use the portable kernels ([Limitations](#limitations)). Release artifacts: `cargo build --profile dist`
 and `maturin build --profile dist` (no debug info, stripped). `--no-default-features` builds a
 CLI or wheel without D3/D4 dispersion (an MIT-only build; see License).
 

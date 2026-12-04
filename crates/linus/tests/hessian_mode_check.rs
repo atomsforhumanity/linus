@@ -176,7 +176,9 @@ fn diatomic_zero_mode_is_flagged_only_on_a_grid() {
 /// robustness sweep's hessprobe set): the check searches each irrep of the converged state's group
 /// and flags the zero mode of the hole's orientation about the axis, -7.7e-7 and -1.4e-6 (PySCF's
 /// UKS stability at the same states: -7.8e-7 and -1.40e-6). It lies in another irrep than the
-/// lowest pair's, which a search from that pair alone never reached (+0.065 and +0.030).
+/// lowest pair's, which a search from that pair alone never reached (+0.065 and +0.030). On
+/// macOS arm64 NaO's is -1.4e-5 at residual 8.7e-4 (the threshold 1e-3 bounds the eigenvalue's
+/// error by about residual^2 / gap = 2.5e-5): checked below 1e-4 there.
 #[test]
 fn a_zero_mode_in_another_irrep_is_flagged() {
     for (z, at, mult) in [
@@ -202,8 +204,13 @@ fn a_zero_mode_in_another_irrep_is_flagged() {
             .run(CalcType::Hessian)
             .unwrap();
         let m = rep.resolved.record.response.unwrap().mode_check.unwrap();
+        let zero = if cfg!(target_arch = "x86_64") {
+            1e-5
+        } else {
+            1e-4
+        };
         assert!(
-            m.flagged && m.eigenvalue.abs() < 1e-5 && m.irreps.symmetry != "C1",
+            m.flagged && m.eigenvalue.abs() < zero && m.irreps.symmetry != "C1",
             "Z {z}: {m:?}"
         );
     }

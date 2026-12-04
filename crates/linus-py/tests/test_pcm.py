@@ -118,6 +118,9 @@ def test_smd_against_pyscf(water):
     from pyscf.solvent import smd  # noqa: F401
     from test_pyscf import pyscf_basis
 
+    if smd.libsolvent is None:  # PySCF's wheels for macOS are built without it (ENABLE_SMD)
+        pytest.skip("this PySCF has no SMD module (libsolvent)")
+
     mol = gto.M(atom=[(s, tuple(x)) for s, x in zip(water.symbols, water.geometry)], unit="Bohr",
                 basis=pyscf_basis("def2-svp", water.symbols), verbose=0)
     mf = scf.RHF(mol).SMD()

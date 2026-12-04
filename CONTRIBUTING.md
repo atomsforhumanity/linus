@@ -149,10 +149,21 @@ so that the wheel ships it (`crates/linus-py/pyproject.toml`).
 5. Install checks, each wheel in a fresh virtual environment with the qc* releases from PyPI:
    `import linus` (`linus.GPU_BUILD` False and True), `qccompute.testing.check_program` on
    `linus.qc.program`, an energy and gradient on water through `qccompute` (the GPU wheel's with
-   `backend: "gpu"` on a GPU), and `linus.available_basis_sets()`.
-6. Tag `vX.Y.Z` and publish a GitHub release of that tag with both wheels attached.
-   [.github/workflows/publish.yml](.github/workflows/publish.yml) then uploads them to PyPI by
-   trusted publishing: `afh_linus-X.Y.Z-*.whl` to the project `afh-linus` (GitHub environment
-   `pypi`) and `afh_linus_cuda13-X.Y.Z-*.whl` to `afh-linus-cuda13` (environment
-   `pypi-cuda13`). Nothing is built in that workflow. A GitHub release marked as a pre-release
-   (wheels for testers, `X.Y.ZaN`) uploads nothing.
+   `backend: "gpu"` on a GPU), and `linus.available_basis_sets()`
+   ([tools/smoke_test_package.py](tools/smoke_test_package.py) checks the CPU wheel's basis path,
+   energy and gradient).
+6. Push the release commit to the public repository's main (CI runs on the push) and start
+   [.github/workflows/wheels.yml](.github/workflows/wheels.yml) on it by hand
+   (`gh workflow run wheels.yml --repo atomsforhumanity/linus --ref main`). It builds the rest of
+   `afh-linus` from that commit and checks each file: the source distribution
+   (`afh_linus-X.Y.Z.tar.gz`, installed from source on Linux and macOS), the macOS wheels
+   (`macosx_11_0_arm64` and `macosx_11_0_x86_64`) and the Linux aarch64 wheel
+   (`manylinux_2_28_aarch64`), each with pytest against it, and the Rust tests on macOS arm64.
+   When it and CI are green, fetch its artifacts
+   (`gh run download <run> --repo atomsforhumanity/linus --dir <dir>`).
+7. Tag `vX.Y.Z`, push the tag and publish a GitHub release of it with the two wheels of step 4
+   and the files of step 6 attached. [.github/workflows/publish.yml](.github/workflows/publish.yml) then uploads them to
+   PyPI by trusted publishing: `afh_linus-X.Y.Z-*.whl` and `afh_linus-X.Y.Z.tar.gz` to the
+   project `afh-linus` (GitHub environment `pypi`) and `afh_linus_cuda13-X.Y.Z-*.whl` to
+   `afh-linus-cuda13` (environment `pypi-cuda13`). Nothing is built in that workflow. A GitHub
+   release marked as a pre-release (wheels for testers, `X.Y.ZaN`) uploads nothing.

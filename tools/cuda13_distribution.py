@@ -13,17 +13,26 @@ its own copy of the tree (a `git archive`, a container's build context) before b
 shared build stage does).
 
 The version stays the workspace's (no local label such as +cuda13, which PyPI refuses); at run
-time `linus.GPU_BUILD` tells the builds apart. Never commit the renamed pyproject.toml.
-Exit status 1 if the file does not have exactly one name and one description line of the build
-it renames from.
+time `linus.GPU_BUILD` tells the builds apart. The GPU build is Linux only: its classifiers name
+CUDA 13 in place of macOS. Never commit the renamed pyproject.toml.
+Exit status 1 if the file does not have exactly one name, one description and one classifier
+line of the build it renames from.
 """
 
 import sys
 from pathlib import Path
 
 DESCRIPTION = "Hartree-Fock and Kohn-Sham DFT energies, analytic gradients, Hessians and frequencies, in-process"
-CPU = ('name = "afh-linus"\n', f'description = "{DESCRIPTION}"\n')
-GPU = ('name = "afh-linus-cuda13"\n', f'description = "{DESCRIPTION}, on the CPU or an NVIDIA GPU (CUDA 13)"\n')
+CPU = (
+    'name = "afh-linus"\n',
+    f'description = "{DESCRIPTION}"\n',
+    '    "Operating System :: MacOS",\n',
+)
+GPU = (
+    'name = "afh-linus-cuda13"\n',
+    f'description = "{DESCRIPTION}, on the CPU or an NVIDIA GPU (CUDA 13)"\n',
+    '    "Environment :: GPU :: NVIDIA CUDA :: 13",\n',
+)
 
 
 def main() -> int:

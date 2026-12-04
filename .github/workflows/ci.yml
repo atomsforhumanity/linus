@@ -60,6 +60,10 @@ jobs:
       # the crate graph against ARCHITECTURE.md's (tools/check_layering.py)
       - name: layering
         run: python3 tools/check_layering.py
+      # every file a crate's library compiles in is inside the crate, as the Python source
+      # distribution needs (tools/check_crate_files.py)
+      - name: crate files
+        run: python3 tools/check_crate_files.py
       # the generated integral kernels against their generators (tools/intgen, pure Python): each
       # file as its generator writes it, and none in a generator's directory that it no longer writes
       - name: generated kernels

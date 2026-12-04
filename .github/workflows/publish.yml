@@ -3,10 +3,12 @@
 # The wheels are built and tested before the release (CONTRIBUTING.md, "Releasing") and attached
 # to it; nothing is built here. Each PyPI project trusts one (repository, workflow, environment),
 # so each distribution has its own job and environment, and each job downloads only its own
-# wheel, for the release's version (tag vX.Y.Z -> X.Y.Z). A pre-release (its wheels for testers,
+# files, for the release's version (tag vX.Y.Z -> X.Y.Z). A pre-release (its wheels for testers,
 # not for PyPI) uploads nothing:
-#   afh_linus-X.Y.Z-*.whl         -> afh-linus         (environment pypi)
-#   afh_linus_cuda13-X.Y.Z-*.whl  -> afh-linus-cuda13  (environment pypi-cuda13)
+#   afh_linus-X.Y.Z-*.whl, afh_linus-X.Y.Z.tar.gz  -> afh-linus         (environment pypi)
+#   afh_linus_cuda13-X.Y.Z-*.whl                    -> afh-linus-cuda13  (environment pypi-cuda13)
+# afh-linus has Linux and macOS wheels and the source distribution (wheels.yml builds the macOS
+# and Linux aarch64 wheels and the sdist); afh-linus-cuda13 has the Linux x86-64 wheel only.
 # Actions are pinned to full commit SHAs (the tag in the comment).
 name: Publish
 
@@ -29,12 +31,13 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: the release's afh-linus wheel
+      - name: the release's afh-linus wheels and source distribution
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist --pattern "afh_linus-${TAG#v}-*.whl"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern "afh_linus-${TAG#v}-*.whl" --pattern "afh_linus-${TAG#v}.tar.gz"
           ls -l dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:

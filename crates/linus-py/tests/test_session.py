@@ -2,6 +2,8 @@
 reset), failures as qcdata.ProgramError with their frame, given orbitals, plans, the program
 object, and qccompute's conformance check of the Session protocol."""
 
+import sys
+
 import numpy as np
 import pytest
 
@@ -175,8 +177,10 @@ def test_plan_and_program():
         assert est["memory_gib"]["estimate"] and 0 < est["memory_gib"]["band"] < 1
         assert s.plan("energy")["record"]["calctype"] == "energy"
         f = s.compute()
-        # the process's peak during the request (this test process holds the earlier tests' too)
-        assert f.execution.threads == 2 and f.execution.peak_memory_gib > 0
+        # the process's peak during the request (this test process holds the earlier tests' too);
+        # None where the kernel cannot reset a process's peak (Linux's /proc/self/clear_refs)
+        peak = f.execution.peak_memory_gib
+        assert f.execution.threads == 2 and (peak > 0 if sys.platform == "linux" else peak is None)
     # the default calctypes are the method's: RIJCOSX has no analytic Hessian
     with linus.Session(inp(jk="rijcosx")) as s:
         assert s.calctypes == {"energy", "gradient"}

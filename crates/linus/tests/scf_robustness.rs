@@ -141,7 +141,8 @@ fn lif() -> Structure {
 /// with max |F_ai| up to 15x its smallest. The blow-up trigger restarts from iteration 6 four
 /// iterations into the blow-up; the stagnation window (`blowup_window: 0`, main before it)
 /// restarts from the same orbitals 64 iterations after them, and the escalation's course is the
-/// same, to the same bits.
+/// same, to the same bits (x86-64: where DIIS's blown-up course goes is decided by rounding, and
+/// on macOS arm64 the stagnation window restarts from a lower point it reaches at iteration 121).
 #[test]
 fn a_blowup_escalates_at_once() {
     let r = run(lif(), "b3lyp", |_| {}).expect("converges after escalating");
@@ -169,6 +170,10 @@ fn a_blowup_escalates_at_once() {
     let off = run(lif(), "b3lyp", |o| o.scf.blowup_window = Some(0)).expect("converges");
     let s = *off.escalation.expect("a record").ran().expect("escalated");
     assert_eq!(s.trigger, "stagnation", "{s:?}");
+    assert!(s.converged, "{s:?}");
+    if !cfg!(target_arch = "x86_64") {
+        return;
+    }
     assert_eq!(
         (s.from_iter, s.from_energy.to_bits()),
         (e.from_iter, e.from_energy.to_bits())
@@ -193,7 +198,9 @@ fn a_blowup_escalates_at_once() {
 /// (66 iterations, 9e-8 Eh higher, a different hole) is decided by rounding, and an x86-64-v3
 /// libxc and glibc (GitHub's ubuntu-26.04 runner) take the second path. With 16, the plain
 /// x86-64 builds (Ubuntu 24.04, 26.04) and the x86-64-v3 one take the same course: the
-/// escalation at 30, the Newton stage at 92, 14-15 steps, the same energy within 2e-13 Eh.
+/// escalation at 30, the Newton stage at 92, 14-15 steps, the same energy within 2e-13 Eh. On
+/// macOS arm64 the Newton stage converges another hole, 5.1e-8 Eh lower (the holes' energies
+/// differ by the grid's orientation): its energy is checked within 1e-7 Eh there.
 #[test]
 fn the_newton_stage_converges_a_creeping_escalation() {
     let b = || Structure::new(vec![5], vec![[0.0; 3]], 0, 2).unwrap();
@@ -222,7 +229,12 @@ fn the_newton_stage_converges_a_creeping_escalation() {
     assert!(!last.probe && last.eigenvalue > 0.0, "{last:?}");
     let stability: usize = r.stability.iter().map(|c| c.fock_builds).sum();
     assert_eq!(r.fock_builds(), r.iterations + c.trial_builds + stability);
-    assert!((r.energy - -24.634671423034).abs() < 1e-9, "E {}", r.energy);
+    let tol = if cfg!(target_arch = "x86_64") {
+        1e-9
+    } else {
+        1e-7
+    };
+    assert!((r.energy - -24.634671423034).abs() < tol, "E {}", r.energy);
     let j = serde_json::to_value(r.escalation).unwrap();
     assert_eq!(j["newton"]["trial_builds"], c.trial_builds);
     // with max_iter at the iteration it converges, the full analysis' minimum ends the SCF there

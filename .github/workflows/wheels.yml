@@ -1,0 +1,217 @@
+# The release artifacts built on GitHub's runners: afh-linus's source distribution, its macOS
+# wheels (Apple silicon and Intel, macOS 11 or newer) and its Linux aarch64 wheel
+# (manylinux_2_28), each installed into a fresh virtual environment and checked; the Rust tests
+# on macOS arm64. The Linux x86-64 wheels (afh-linus, afh-linus-cuda13) are built in the
+# manylinux_2_28 image before the release; the GitHub release carries them and this run's
+# artifacts (`gh run download`), and publish.yml uploads all of them to PyPI (CONTRIBUTING.md,
+# "Releasing").
+# Runs by hand (workflow_dispatch) on the release commit, once it is on the public repository's
+# main and before it is tagged: a release is tagged and published only when this run and CI are
+# green, and it carries this run's files.
+# Actions are pinned to full commit SHAs (the tag in the comment), the runners to an OS release.
+name: Wheels
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  sdist:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # the workspace's crates, Cargo.lock, the Python package with its basis sets and the
+      # licence files (maturin follows the symlinks of crates/linus-py)
+      - name: sdist
+        run: |
+          python -m pip install "maturin>=1.9,<2" twine
+          maturin sdist -m crates/linus-py/Cargo.toml --out dist
+          python -m twine check --strict dist/*.tar.gz
+      - name: licence files and basis sets in the sdist
+        run: |
+          tar tzf dist/*.tar.gz | sed 's|^[^/]*/||' | tee files.txt | wc -l
+          for f in LICENSE THIRD_PARTY_NOTICES.md LICENSES/LGPL-3.0.txt LICENSES/MPL-2.0.txt linus-disp-NOTICE.md PKG-INFO Cargo.lock; do
+            grep -qx "$f" files.txt || { echo "missing $f"; exit 1; }
+          done
+          n=$(grep -c '^python/linus/basis/.*\.json$' files.txt)
+          test "$n" -eq "$(ls data/basis/*.json | wc -l)" || { echo "basis sets: $n in the sdist"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  # pip's build from the sdist on a machine without Rust and CMake: maturin installs a Rust
+  # toolchain into a temporary directory, pip brings CMake (pyproject.toml), libxc is downloaded;
+  # the system's C compiler, curl and tar remain
+  sdist-install:
+    needs: sdist
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-26.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdist
+          path: dist
+      - name: pip install the sdist (no cargo, rustup or cmake on PATH)
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          env -u CARGO_HOME -u RUSTUP_HOME PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            "$RUNNER_TEMP/venv/bin/python" -m pip install -v dist/*.tar.gz
+      - name: smoke test outside the checkout
+        run: cd "$RUNNER_TEMP" && "$RUNNER_TEMP/venv/bin/python" -I "$GITHUB_WORKSPACE/tools/smoke_test_package.py"
+
+  macos-wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, arch: arm64 }
+          - { runner: macos-15-intel, arch: x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      # the wheel's platform tag (macosx_11_0_<arch>), and libxc's and Rust's minimum macOS
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: stable
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # abi3 (CPython >= 3.11), stripped (profile dist); LINUS_DIST: no compile-time path into
+      # the checkout (the wheel ships its own basis sets)
+      - name: wheel
+        env:
+          LINUS_DIST: "1"
+        run: |
+          python -m pip install "maturin>=1.9,<2" twine
+          maturin build --profile dist -m crates/linus-py/Cargo.toml --out dist
+          python -m twine check --strict dist/*.whl
+          ls -l dist
+          ls dist | grep -q "cp311-abi3-macosx_11_0_${{ matrix.arch }}\.whl$"
+      - name: licence files in the wheel
+        run: |
+          unzip -l dist/*.whl | grep -E 'dist-info/licenses/' | tee licenses.txt
+          for f in LICENSE THIRD_PARTY_NOTICES.md LICENSES/LGPL-3.0.txt LICENSES/MPL-2.0.txt linus-disp-NOTICE.md; do
+            grep -q "licenses/$f" licenses.txt || { echo "missing $f"; exit 1; }
+          done
+      - name: smoke test in a fresh venv, outside the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
+          cd "$RUNNER_TEMP" && "$RUNNER_TEMP/venv/bin/python" -I "$GITHUB_WORKSPACE/tools/smoke_test_package.py"
+      # pytest's command-line tests use target/release/linus (a CI build of the release profile:
+      # no thin LTO, no debug info; the same numbers)
+      - name: CLI
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+        run: cargo build --release -p linus-cli
+      # as ci.yml's pytest job, against this wheel
+      - name: pytest against the installed wheel
+        run: |
+          python -m venv .venv-ci
+          .venv-ci/bin/pip install dist/*.whl pytest jsonschema qcdata==0.24.0 qccompute==0.23.0 qcinf==0.6.0 pyscf==2.15.0
+          .venv-ci/bin/pytest crates/linus-py/tests -q -m "not slow"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-macos-${{ matrix.arch }}
+          path: dist/*.whl
+
+  # Linux on 64-bit ARM (Graviton, Ampere, Grace, Raspberry Pi with a 64-bit OS): built in the
+  # manylinux_2_28 aarch64 image on an arm64 runner, then checked on the runner as the macOS wheels
+  linux-aarch64-wheel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        env:
+          LINUS_DIST: "1"
+        with:
+          target: aarch64
+          manylinux: "2_28"
+          command: build
+          args: --profile dist -m crates/linus-py/Cargo.toml --out dist
+          # libxc is built with cmake inside the container; LINUS_DIST is passed in explicitly
+          docker-options: -e LINUS_DIST
+          before-script-linux: yum install -y cmake
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: twine check and licence files in the wheel
+        run: |
+          python -m pip install twine
+          python -m twine check --strict dist/*.whl
+          ls -l dist
+          ls dist | grep -q 'cp311-abi3-manylinux_2_28_aarch64\.whl$'
+          unzip -l dist/*.whl | grep -E 'dist-info/licenses/' | tee licenses.txt
+          for f in LICENSE THIRD_PARTY_NOTICES.md LICENSES/LGPL-3.0.txt LICENSES/MPL-2.0.txt linus-disp-NOTICE.md; do
+            grep -q "licenses/$f" licenses.txt || { echo "missing $f"; exit 1; }
+          done
+      - name: smoke test in a fresh venv, outside the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
+          cd "$RUNNER_TEMP" && "$RUNNER_TEMP/venv/bin/python" -I "$GITHUB_WORKSPACE/tools/smoke_test_package.py"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: stable
+      - name: CLI
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+        run: |
+          command -v cmake || { sudo apt-get update && sudo apt-get install -y cmake; }
+          cargo build --release -p linus-cli
+      - name: pytest against the installed wheel
+        run: |
+          python -m venv .venv-ci
+          .venv-ci/bin/pip install dist/*.whl pytest jsonschema qcdata==0.24.0 qccompute==0.23.0 qcinf==0.6.0 pyscf==2.15.0
+          .venv-ci/bin/pytest crates/linus-py/tests -q -m "not slow"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-linux-aarch64
+          path: dist/*.whl
+
+  # ci.yml's Rust tests on Apple silicon: the portable kernels (the SIMD ones are x86-64 only)
+  # and a libxc built by Apple's clang
+  macos-tests:
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: stable
+      - name: cargo test (without the slow tests)
+        run: >-
+          cargo test --release --workspace --exclude linus-py --no-fail-fast --
+          --skip exhaustive_classes --skip saddle_point_is_left_for_the_minimum
