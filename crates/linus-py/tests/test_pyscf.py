@@ -3,7 +3,7 @@
 PySCF gets the basis from the same Basis Set Exchange JSON files linus reads (as
 tests/python/compare_ints_pyscf.py does) and the molecule in bohr, so only the programs
 differ. PySCF's default grid at level 3 is linus's `pyscf:3` (PySCF's small-density grid
-pruning is switched off). Both SCFs are converged tightly.
+pruning is switched off), which every DFT run here sets (linus's own default is `linus:3`). Both SCFs are converged tightly.
 """
 
 import json
@@ -66,8 +66,9 @@ def pyscf_scf(mol, method, restricted):
 def test_energy_matches_pyscf(molecules, name, charge, multiplicity, method):
     s = molecules(name, charge, multiplicity)
     # orbital energies and the dipole are first order in the SCF residual: converge beyond 1e-6
+    grid = {} if method == "hf" else {"grid": "pyscf:3"}  # D41: HF has no grid
     r = run(s, method=method, jk="exact", threads=4, scf={"convergence": "verytight"},
-            outputs=("orbitals",)).results
+            outputs=("orbitals",), **grid).results
     restricted = multiplicity == 1
     assert (r.wavefunction.orbitals.spin == "restricted") == restricted
     mf = pyscf_scf(pyscf_mol(s, "def2-svp"), method, restricted)
@@ -111,7 +112,7 @@ def test_basis_set_model_reproduces_pyscf_basis(water, pure):
 
 def test_density_fitting_matches_pyscf(water):
     """DF-J/K with the same auxiliary basis as PySCF's density_fit."""
-    r = run(water, method="b3lyp", jk={"kind": "df", "aux": "def2-universal-jkfit"}, threads=4).results
+    r = run(water, method="b3lyp", jk={"kind": "df", "aux": "def2-universal-jkfit"}, grid="pyscf:3", threads=4).results
     mol = pyscf_mol(water, "def2-svp")
     mf = dft.RKS(mol).density_fit(auxbasis=pyscf_basis("def2-universal-jkfit", water.symbols))
     mf.xc, mf.small_rho_cutoff, mf.conv_tol = "b3lyp", 0.0, 1e-12
@@ -147,7 +148,7 @@ def test_ecp_energy_and_gradient_match_pyscf(method):
     from qcdata import Structure
 
     s = Structure.open(Path(__file__).resolve().parents[3] / "tests" / "molecules" / "ch3i.xyz")
-    fixed = {} if method == "hf" else {"grid": {"response": False}}  # D41: HF has no grid
+    fixed = {} if method == "hf" else {"grid": {"xc": "pyscf:3", "response": False}}  # D41: HF has no grid
     r = run(s, "gradient", method=method, jk="exact", threads=4, scf={"convergence": "verytight"},
             outputs=("orbitals",), **fixed).results
     mol = gto.M(atom=[(sym, tuple(x)) for sym, x in zip(s.symbols, s.geometry)], unit="Bohr",
@@ -189,7 +190,7 @@ def test_range_separated_hybrids_match_pyscf(molecules, method, charge, multipli
     """Energies and analytic gradients (exact integrals, grid response) of range-separated
     hybrids; the -D3BJ variants without their dispersion term."""
     s = molecules("nh3", charge, multiplicity)
-    r = run(s, "gradient", method=method, jk="exact", threads=4, scf={"convergence": "extreme"},
+    r = run(s, "gradient", method=method, jk="exact", grid="pyscf:3", threads=4, scf={"convergence": "extreme"},
             dispersion="none").results
     mf = dft.RKS(pyscf_mol(s, "def2-svp")) if multiplicity == 1 else dft.UKS(pyscf_mol(s, "def2-svp"))
     mf.xc, no_nlc = RSH[method]
@@ -306,7 +307,7 @@ def test_range_separated_density_fitting_matches_pyscf_wk(water):
     import scipy.linalg
     from pyscf import df
 
-    r = run(water, method="wb97x", jk={"kind": "df", "aux": "def2-universal-jkfit"}, threads=4,
+    r = run(water, method="wb97x", jk={"kind": "df", "aux": "def2-universal-jkfit"}, grid="pyscf:3", threads=4,
             scf={"convergence": "extreme"}).results
     mol = pyscf_mol(water, "def2-svp")
     aux = pyscf_basis("def2-universal-jkfit", water.symbols)

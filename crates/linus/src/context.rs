@@ -425,7 +425,7 @@ mod tests {
                 aux: "def2-universal-jkfit".into(),
             }
             .into(),
-            threads: Some(2),
+            threads: Some(crate::driver::options::Auto::Value(2)),
             backend: serde_json::from_value(serde_json::json!("cpu")).unwrap(),
             ..Default::default()
         };

@@ -97,7 +97,14 @@ pub struct DfResponseJk {
     /// memory for the per-thread buffers of exchange term 1 ([`T1_SLOT_BYTES`]; sets the size of
     /// the density groups, `term1_slots`)
     pub t1_slot_bytes: usize,
+    /// Phases of the products by the part of the J/K they belong to: `j` alone (J C from the
+    /// fitted densities), `k_*` (exchange term 1, K alone: `k_ints`, `k_gemm`, `k_acc`) and
+    /// `shared_*` (the occupied-space check, `shared_occ_check`, and exchange term 2 with the
+    /// fitted densities J needs, `shared_term2`; J's own without exchange, `j_*`).
     pub timers: Timers,
+    /// The last product's seconds of J alone and K alone
+    /// ([`linus_base::terms::ResponseJk::last_seconds`]).
+    last: linus_core::timing::JkSplit,
 }
 
 /// Dense integral block(s) of exchange term 1 (n x nq n doubles each): sets the block size nq.
@@ -533,6 +540,7 @@ impl DfResponseJk {
             released: false,
             t1_slot_bytes: T1_SLOT_BYTES,
             timers: Timers::default(),
+            last: Default::default(),
         };
         r.build(metric, par, f32_only);
         r
@@ -769,6 +777,10 @@ impl DfResponseJk {
         let sym = self.sym;
         // without the double-precision copies (iteration J/K) everything runs in single precision
         let have64 = self.chans.iter().all(|c| !c.bt.is_empty() || c.o == 0);
+        // the work J and K share is J's alone without exchange
+        let shared = if want_k { "shared" } else { "j" };
+        self.last = Default::default();
+        let t_call = Instant::now();
         let t0 = Instant::now();
         // densities inside the occupied space: A = C M, M = C^T S A (per channel and density)
         let occm: Vec<Vec<Option<Mat<f64>>>> = (0..nch)
@@ -790,7 +802,7 @@ impl DfResponseJk {
             })
             .collect();
         self.timers
-            .add("resp_occ_check", t0.elapsed().as_secs_f64());
+            .add(&format!("{shared}_occ_check"), t0.elapsed().as_secs_f64());
         // exchange term 2 (and the occupied-space densities' K) and gt, per auxiliary function Q
         // for chunks of densities side by side (term2_chunk; range separation: of Bt and Wt,
         // K C += 1/2 [Bt (A^T Wt) + Wt (A^T Bt)])
@@ -917,7 +929,8 @@ impl DfResponseJk {
                 }
             }
         }
-        self.timers.add("resp_k2", t0.elapsed().as_secs_f64());
+        self.timers
+            .add(&format!("{shared}_term2"), t0.elapsed().as_secs_f64());
         // J C_s = sum_Q Bt_s,Q gt_Q: per m, (o x naux) (naux x nd)
         let t0 = Instant::now();
         let gm = MatRef::from_row_major_slice(&gt, naux, nd);
@@ -976,8 +989,10 @@ impl DfResponseJk {
                     .collect()
             })
             .collect();
-        self.timers.add("resp_j", t0.elapsed().as_secs_f64());
+        self.last.j = t0.elapsed().as_secs_f64();
         if !want_k {
+            // without exchange the whole product is J's
+            self.last.j = t_call.elapsed().as_secs_f64();
             return (jout, kout);
         }
         // exchange term 1 for the general densities, integral-direct:
@@ -1184,16 +1199,16 @@ impl DfResponseJk {
                     }
                 }
             }
-            self.timers.add("resp_k1_ints", t_int);
-            self.timers.add("resp_k1_gemm", t_gemm);
-            self.timers.add("resp_k1_acc", t_acc);
+            self.timers.add("k_ints", t_int);
+            self.timers.add("k_gemm", t_gemm);
+            self.timers.add("k_acc", t_acc);
             self.timers.resource("resp_k1_blocks", blocks.len() as f64);
             self.timers.resource(
                 "resp_k1_groups",
                 groups.iter().map(|g| g.len()).max().unwrap_or(0) as f64,
             );
         }
-        self.timers.add("resp_k1", t0.elapsed().as_secs_f64());
+        self.last.k = t0.elapsed().as_secs_f64();
         (jout, kout)
     }
 }
@@ -1329,5 +1344,9 @@ impl linus_base::terms::ResponseJk for DfResponseJk {
 
     fn timers(&self) -> Option<Timers> {
         Some(self.timers.clone())
+    }
+
+    fn last_seconds(&self) -> linus_core::timing::JkSplit {
+        self.last
     }
 }

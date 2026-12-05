@@ -60,8 +60,8 @@ def run_linus(mol, method, basis, jk, a):
     tm = d["timings"]
     return dict(ok=True, wall=wall, energy=d["energy"], builds=d["scf"]["fock_builds"], incremental=d["scf"]["incremental_builds"],
                 final_gmax=h[-1]["gmax"], final_gnorm_pyscf=h[-1]["gnorm_pyscf"], nbf=d["nbf"],
-                phases=dict(scf=tm.get("scf_total"), jk=tm.get("jk"), xc=tm.get("xc", 0.0), diag=tm.get("diag"), diis=tm.get("diis"),
-                            setup=tm.get("jk_setup", 0.0) + tm.get("grid", 0.0) + tm.get("guess", 0.0) + tm.get("one_electron", 0.0),
+                phases=dict(scf=tm.get("scf_total"), jk=tm.get("jk"), xc=tm.get("xc", 0.0), diag=tm.get("diag"), diis=tm.get("diis", 0.0) + tm.get("fock", 0.0),
+                            setup=tm.get("setup_jk", 0.0) + tm.get("grid", 0.0) + tm.get("guess", 0.0) + tm.get("one_electron", 0.0),
                             k_final=tm.get("k_final", 0.0)),
                 timings=tm, history=h)
 

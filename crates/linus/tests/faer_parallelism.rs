@@ -33,7 +33,7 @@ fn run(charge: i32, mult: u32, method: &str, jk: JkMethod, calc: CalcType, ir: b
             xc: (method != "hf").then_some(GridChoice::Pyscf { level: 1 }),
             ..Default::default()
         },
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
         solvent: pcm.then(|| SolventSettings {
             eps: Some(Some(78.4)),
             model: Some(PcmModel::Cpcm),

@@ -28,6 +28,7 @@ use faer::{Mat, MatRef, Par};
 use linus_base::error::LinusError;
 use linus_base::linalg::{mat_to_rowmajor, mm};
 use linus_core::gradient::Gradient;
+use linus_core::timing::JkSplit;
 use linus_ints::contract::DensityTerms;
 use linus_ints::points::grid_pot::PotPrim;
 use linus_ints::points::grid_pot_deriv::PotDerivContract;
@@ -338,7 +339,8 @@ fn fit_response(
 /// `aux`, plus the compensated grid-K gradient of the builder `k` (None without exact exchange)
 /// at the spin densities `da`, `db` (`restricted`: a closed shell, `da` its alpha density) for
 /// the exact exchange `xop` (a_x K of 1/r for HF and global hybrids; the operator with its
-/// coefficients for range-separated ones, [`linus_base::terms::exchange_parts`]).
+/// coefficients for range-separated ones, [`linus_base::terms::exchange_parts`]). With the
+/// seconds of RI-J (J) and of grid-K (K); `timers` gets RI-J's phases as `j_*`.
 #[allow(clippy::too_many_arguments)] // bases, densities, the run's parallelism and timers
 pub fn rij_cgk_gradient(
     basis: &linus_ints::BasisSet,
@@ -351,9 +353,11 @@ pub fn rij_cgk_gradient(
     xop: Option<linus_ints::operator::Operator>,
     par: Par,
     timers: &mut linus_core::timing::Timers,
-) -> Result<Vec<[f64; 3]>, LinusError> {
+) -> Result<(Vec<[f64; 3]>, JkSplit), LinusError> {
+    let mut split = JkSplit::default();
     let t = std::time::Instant::now();
     let dt = da + db;
+    let mut tj = linus_core::timing::Timers::default();
     let mut g = crate::df::rij_gradient::rij_gradient(
         basis,
         pairs,
@@ -361,9 +365,10 @@ pub fn rij_cgk_gradient(
         &dt,
         &linus_ints::eri3c::DfThresholds::default(),
         par,
-        timers,
+        &mut tj,
     );
-    timers.add("grad_rij", t.elapsed().as_secs_f64());
+    split.j = t.elapsed().as_secs_f64();
+    timers.merge_under(&linus_core::timing::Span::new("j"), &tj);
     let (a_x, op) = linus_base::terms::exchange_parts(xop);
     if let (Some(mut k), true) = (k, a_x != 0.0) {
         let t = std::time::Instant::now();
@@ -376,7 +381,7 @@ pub fn rij_cgk_gradient(
         };
         let parts = k.gradient(&dens, &kappa, pairs, par)?;
         add(&mut g, &parts.total());
-        timers.add("grad_gridk", t.elapsed().as_secs_f64());
+        split.k = t.elapsed().as_secs_f64();
     }
-    Ok(g)
+    Ok((g, split))
 }

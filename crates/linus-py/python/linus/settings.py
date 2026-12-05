@@ -16,7 +16,7 @@ class JkSettings(TypedDict, total=False):
     kind: Literal["exact", "df", "rij_snk", "rij_cgk"]
     """The approximation: `df` (density fitting of J and K with the calculation's auxiliary basis, `aux`; synonyms `ri`, `rijk`), `exact` four-center integrals, `rij_snk` (density-fitted J with seminumerical K, ORCA's RIJCOSX; synonym `rijcosx`) or `rij_cgk` (density-fitted J with compensated grid-based K: exact exchange of the SAD densities, the rest on the grid `k_grid` with a symmetric overlap fit; energies and gradients). Unset on a GPU (no `jk` setting given), a hybrid or Hartree-Fock whose DF tensors fit neither the card (`device_memory_gib`, else 95 % of its memory) nor host memory (`memory_gib`, else the machine's) runs the device's integral-direct `exact` instead of being refused, where it fits the card and every given setting takes effect with it ([gpu.md](gpu.md); `resolved.reasons["jk.kind"]`)."""
     aux: str
-    """The auxiliary basis of `df` and of the J of `rij_snk` and `rij_cgk`. `auto`: def2-universal-jkfit for energies and gradients, `cc-pvtz-jkfit|def2-universal-jkfit` for Hessians (df, rij_cgk); def2-universal-jfit (rij_snk). `"a|b"` takes each element from the first set that has it."""
+    """The auxiliary basis of `df` and of the J of `rij_snk` and `rij_cgk`. `auto`: def2-universal-jkfit for every calctype (df, rij_cgk); def2-universal-jfit (rij_snk). `"a|b"` is a composite: each element from the first set that has it (`cc-pvtz-jkfit|def2-universal-jkfit`: cc-pVTZ-jkfit's smaller RI error in frequencies, def2-universal-jkfit for the elements cc-pVTZ-jkfit lacks)."""
     k_grid: str | int | dict[str, Any]
     """The grid of `rij_snk`'s seminumerical exchange: `cosx:N` (ORCA-like COSX grids of DefGrid N), `gridx:A,B,C` (COSX grid levels of the first and last SCF iterations and the final energy) or any grid. `auto`: `cosx:2`. For `rij_cgk` one grid: `gridx:N` (one COSX grid level) or any single grid; `auto`: `gridx:2`."""
     screening: float
@@ -41,7 +41,7 @@ class GridSettings(TypedDict, total=False):
     """The grids of DFT."""
 
     xc: str | int | dict[str, Any]
-    """The XC quadrature of the SCF, gradients and Hessians: a PySCF level `N`/`pyscf:N` (0-9), `linus:N` (1-4), `orca:N` (ORCA 6.0.0's DefGrid 1-3), `psi4`, or a grid's full specification `{"kind": "spec", ...}`. `auto`: pyscf:3 for energies and gradients, linus:3 for Hessians."""
+    """The XC quadrature of the SCF, gradients and Hessians: `linus:N` (1-4), a PySCF level `N`/`pyscf:N` (0-9), `orca:N` (ORCA 6.0.0's DefGrid 1-3), `psi4`, or a grid's full specification `{"kind": "spec", ...}`. `auto`: linus:3, for every calctype."""
     nlc: str | int | dict[str, Any]
     """The grid of VV10 nonlocal correlation (-V functionals). `auto`: by the XC grid's family: linus:1 with the default and linus grids, pyscf:3 with PySCF grids, ORCA's NL grid with `orca:N`, Psi4's VV10 grid with `psi4`."""
     kernel: str | int | dict[str, Any]
@@ -65,7 +65,7 @@ class SolventSettings(TypedDict, total=False):
     """The implicit solvent (absent: gas phase)."""
 
     name: str
-    """The solvent, by name (`--list-solvents`; the rest of the CRC table through `LINUS_SOLVENT_TABLE`): its permittivity and, for SMD, its descriptors."""
+    """The solvent, by name (`linus.available_solvents()`, `linus --list-solvents`; the rest of the CRC table through `LINUS_SOLVENT_TABLE`): its permittivity and, for SMD, its descriptors."""
     eps: float
     """The static permittivity (overrides the named solvent's; at least 1)."""
     model: Literal["cpcm", "cosmo", "iefpcm", "ssvpe", "smd"]
@@ -270,9 +270,9 @@ class Settings(TypedDict, total=False):
     """Every setting of a calculation."""
 
     method: str
-    """`hf` or a functional (`--list-functionals`; libxc names, mixtures such as `"0.5*b3lyp + 0.5*hf"`). A dispersion suffix (`b3lyp-d3bj`, `-d3(bj)`, `-d3bj-atm`, `-d4`) sets `dispersion`, unless linus knows the whole name (`wb97x-d3bj`)."""
+    """`hf` or a functional (`linus.available_functionals()`, `linus --list-functionals`; libxc names, mixtures such as `"0.5*b3lyp + 0.5*hf"`). A dispersion suffix (`b3lyp-d3bj`, `-d3(bj)`, `-d3bj-atm`, `-d4`) sets `dispersion`, unless linus knows the whole name (`wb97x-d3bj`)."""
     basis: str
-    """The orbital basis set (`--list-basis`); the def2 sets carry ECPs for Rb-Rn."""
+    """The orbital basis set (`linus.available_basis_sets()`, `linus --list-basis`); the def2 sets carry ECPs for Rb-Rn."""
     dispersion: str
     """Empirical dispersion: `d3bj`, `d3bj-atm`, `d4` or `none`. `auto`: implied by the method's name, else none. Bare `d3` is ambiguous (zero damping in Psi4 and qcdata, Becke-Johnson in ORCA) and rejected."""
     reference: Literal["auto", "restricted", "unrestricted"]
@@ -281,8 +281,8 @@ class Settings(TypedDict, total=False):
     """Cartesian d and higher functions (false: spherical)."""
     basis_dir: str | list[str]
     """Directories of BSE JSON basis set files searched first (a string or a list), then `$LINUS_BASIS_DIR`, a development build's source tree and the installation's sets."""
-    threads: int
-    """Threads of the calculation's own pool."""
+    threads: Literal["auto"] | int
+    """Threads of the calculation's own pool. `auto`: the physical cores this process may use (its CPU affinity mask and cgroup CPU quota; SMT siblings count once; on Apple silicon the performance cores), at most 8. Results are bitwise the same at any count. Under a runner (qccompute) an unset `threads` takes the runner's grant instead."""
     memory_gib: Literal["auto"] | float
     """The memory the calculation may use; every host budget derives from it. `auto`: the total RAM, or the cgroup limit if lower."""
     device_memory_gib: Literal["auto"] | float

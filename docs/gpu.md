@@ -97,7 +97,7 @@ Eh/bohr^2 on a 39-atom molecule). It costs these kernels about a third of their 
 inside the container's home, which is empty in every new container, so every pod of a cluster job
 compiles the kernels again while the GPU waits. Measured on an NVIDIA H200 (sm_90) with a
 linus 0.1.0 container image and CUDA 13, a B3LYP-D3(BJ)/def2-TZVP gradient with `jk: "df"` of
-C10H22 (442 functions): 58.5 s in a fresh container, 52.4 s of it in `timings.grad_2e_setup`
+C10H22 (442 functions): 58.5 s in a fresh container, 52.4 s of it in the gradient's setup (`timings.grad_2e_shared_setup`)
 compiling, and 5.5 s (setup 0.7 s) with a warm cache, in the same or another container. Set
 `backend.kernel_cache` (or `LINUS_GPU_CACHE`, its default) to a directory the pods share (a
 shared filesystem works: files are written to a
@@ -310,7 +310,7 @@ device runs short then: the CPU's exact J/K (or gradient) takes over where its t
 `memory_gib` (else the machine's memory), else the calculation is refused with code `host_memory`
 and the memory it needs. Its host packing counts in `memory.required_gib`: a calculation whose packing
 does not fit is refused before any work, with the memory it needs (the packing is made once, when the
-session opens, `--plan` too; the setup's `jk_setup_direct_pack` reports its seconds).
+session opens, `--plan` too; the setup's `setup_jk_direct_pack` reports its seconds).
 
 With `jk` unset (its default, `df`), a hybrid or Hartree-Fock whose density-fitting tensors fit
 neither the device (the DF engine's storage plan, any rung) nor host memory (the SCF's need with them
@@ -373,19 +373,14 @@ the fit; not `jk: "exact"`'s J/K), else `mixed` with `precision.fp32: "on"`, els
 the default `precision.fp64: "auto"`, `resolved.settings.precision.fp64` reports what ran, the
 same as `precision`, and `resolved.reasons["precision.fp64"]` why.)
 `resolved.record.df` describes the SCF's density-fitting tensor:
-`storage` is `device` or `host_streamed` on the GPU. The timings keep their names (`jk`, `xc`,
-`grad_2e`, `grad_xc`, `hess_cphf`, `vv10`, `grad_vv10`, ...); the GPU adds its setups (`jk_setup`,
-`jk_setup_kernels` (the SCF's J/K setup's kernels compiled after the host's setup, with `threads` 2 or
-more: a first run's compile, about 0 with the kernel cache warm; their count is the resource
-`jk_setup_kernels_compiled`), `xc_setup`, `vv10_setup`, `grad_2e_setup`, `grad_xc_setup`, `cphf_xc_setup`), and with
-`jk: "exact"` its own: `jk_setup_direct_pack` and `jk_setup_direct_device` (the host's packing of
-the pairs; the engine's device setup, with the resource `jk_setup_direct_device_gib`), the
-gradient's `grad_2e_setup_pack` and `grad_2e_setup_device` (resource `grad_2e_setup_device_gib`)
-and its passes `grad_2e_direct_j` and `grad_2e_direct_k`; a large molecule's nuclear-attraction
-gradient on the device adds `grad_1e_v_pack` and `grad_1e_v_device`. A Hessian's explicit two-electron terms are
-`hess_2e` on the device (with `hess_2e_setup` and its phases `hess_2e_*`) in place of the CPU's
-`hess_df_*`. With the grid's partition weights on the device (PySCF's Becke grids), `grid` has
-the parts `grid_partition` (the device's weights) and `grid_batches` (the batching).
+`storage` is `device` or `host_streamed` on the GPU. The timings keep their names (`jk` with its
+J/K parts `jk_j`, `jk_k`, `jk_shared`, `xc`, `grad_2e`, `grad_xc`, `hess_cphf`, ...); the GPU adds
+its setups (`setup_jk`, `setup_kernels` (the SCF's J/K setup's kernels compiled after the host's
+setup, with `threads` 2 or more: a first run's compile, about 0 with the kernel cache warm; their
+count is the resource `jk_setup_kernels_compiled`), `setup_xc`, `setup_vv10`,
+`grad_2e_shared_setup`, `grad_xc_setup`, `hess_cphf_setup_xc`) and its engines' device phases;
+[timings.md](timings.md) lists every key, and how the J and K seconds of each device engine are
+told apart.
 
 ## Precision
 

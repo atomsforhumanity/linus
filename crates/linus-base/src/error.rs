@@ -134,19 +134,28 @@ impl LinusError {
         self.error_kind().is_input()
     }
 
-    /// The error's code within its kind, where it has one (qcdata's `ErrorInfo.code`; the CLI's
-    /// `error_code`): a setting's (`unknown_key`, `no_effect`, `not_applicable`), a resource's
-    /// (`host_memory`, `device_memory`), or a convergence failure's: `scf_not_converged` (the
-    /// code every qc* program gives an SCF out of iterations) and `response_not_converged` (a
-    /// CPHF/CPKS solve above its tolerance).
+    /// The error's code within its kind (qcdata's `ErrorInfo.code`; the CLI's `error_code`);
+    /// every error has one. A setting's (`unknown_key`, `no_effect`, `not_applicable`,
+    /// `out_of_range`, `ambiguous_value`), a resource's (`host_memory`, `device_memory`, and
+    /// `thread_pool` when the threads could not start), a convergence failure's:
+    /// `scf_not_converged` (the code every qc* program gives an SCF out of iterations) and
+    /// `response_not_converged` (a CPHF/CPKS solve above its tolerance); otherwise the kind's
+    /// general code: `invalid_value` (input), `basis_set` (basis, qcdata's kind `input`), `not_implemented`
+    /// (unsupported), `backend_failure`, `numerical_failure`, `internal_error`, `stop_requested`.
     pub fn code(&self) -> Option<&'static str> {
-        match self {
-            LinusError::Setting { code, .. } => Some(code),
-            LinusError::Resource { code, .. } => *code,
-            LinusError::NotConverged(_) => Some("scf_not_converged"),
-            LinusError::ResponseNotConverged(_) => Some("response_not_converged"),
-            _ => None,
-        }
+        Some(match self {
+            LinusError::Input(_) => "invalid_value",
+            LinusError::Setting { code, .. } => code,
+            LinusError::Basis(_) => "basis_set",
+            LinusError::NotConverged(_) => "scf_not_converged",
+            LinusError::ResponseNotConverged(_) => "response_not_converged",
+            LinusError::Unsupported(_) => "not_implemented",
+            LinusError::Resource { code, .. } => code.unwrap_or("thread_pool"),
+            LinusError::Backend { .. } => "backend_failure",
+            LinusError::Numerical(_) => "numerical_failure",
+            LinusError::Internal(_) => "internal_error",
+            LinusError::Stopped(_) => "stop_requested",
+        })
     }
 
     /// Not enough host memory for the request (code `host_memory`): the message says how much
@@ -426,6 +435,83 @@ impl From<linus_grid::GridError> for LinusError {
     }
 }
 
+/// Where to ask for a method or feature linus does not implement.
+pub const FEATURE_REQUEST_URL: &str = "https://github.com/atomsforhumanity/linus/issues/new/choose";
+
+/// Well-known methods linus does not implement, by family: the error for `method` if it names
+/// one (a valid request linus does not implement, kind `unsupported`, code `not_implemented`,
+/// pointing to the feature-request form), else None. Names compare without case, spaces,
+/// hyphens, underscores and parentheses (`CCSD(T)`, `dlpno-ccsd(t)`, `RI-MP2`).
+pub fn not_implemented_method(method: &str) -> Option<LinusError> {
+    let key: String = method
+        .chars()
+        .filter(|c| !matches!(c, '-' | '_' | ' ' | '(' | ')' | '/'))
+        .flat_map(char::to_lowercase)
+        .collect();
+    const CORRELATED: [&str; 22] = [
+        "mp2", "mp3", "mp4", "mp25", "omp2", "ccd", "ccsd", "ccsdt", "ccsdtq", "cc2", "cc3",
+        "qcisd", "qcisdt", "cisd", "cisdt", "cid", "bccd", "bccdt", "adc2", "adc3", "rpa", "gw",
+    ];
+    const LOCAL: [&str; 9] = [
+        "dlpno", "lpno", "lno", "pno", "ri", "df", "scs", "sos", "local",
+    ];
+    const EXCITED: [&str; 7] = ["tddft", "tda", "tdhf", "cis", "eomccsd", "eomcc2", "td"];
+    const MULTIREFERENCE: [&str; 9] = [
+        "casscf", "casci", "caspt2", "nevpt2", "mrci", "mrcisd", "mcscf", "rasscf", "dmrg",
+    ];
+    const DOUBLE_HYBRIDS: [&str; 9] = [
+        "b2plyp",
+        "b2gpplyp",
+        "mpw2plyp",
+        "pwpb95",
+        "pbe02",
+        "pbeqidh",
+        "wb2plyp",
+        "wb2gpplyp",
+        "wb97x2",
+    ];
+    const SEMIEMPIRICAL: [&str; 16] = [
+        "xtb", "gxtb", "gfn0xtb", "gfn1xtb", "gfn2xtb", "gfnff", "gfn2", "gfn1", "pm3", "pm6",
+        "pm7", "am1", "mndo", "dftb", "dftb2", "dftb3",
+    ];
+    let strip = |k: &str| -> String {
+        let mut k = k.to_string();
+        loop {
+            match LOCAL
+                .iter()
+                .find(|p| k.len() > p.len() && k.starts_with(**p))
+            {
+                Some(p) => k = k[p.len()..].to_string(),
+                None => return k,
+            }
+        }
+    };
+    let base = strip(&key);
+    let what = if EXCITED.contains(&key.as_str()) || EXCITED.contains(&base.as_str()) {
+        "excited states (TDDFT, TDA, CIS, EOM)"
+    } else if CORRELATED.contains(&base.as_str()) {
+        "correlated wavefunction methods (MP2, coupled cluster, CI, RPA)"
+    } else if MULTIREFERENCE.contains(&base.as_str()) {
+        "multireference methods (CASSCF, NEVPT2, CASPT2, MRCI)"
+    } else if DOUBLE_HYBRIDS.contains(&key.as_str())
+        || key.starts_with("dsd")
+        || key.starts_with("revdsd")
+    {
+        "double-hybrid functionals (their MP2-like correlation)"
+    } else if key.ends_with("3c") && key.len() > 2 {
+        "the composite 3c methods (HF-3c, PBEh-3c, B97-3c, r2SCAN-3c, wB97X-3c)"
+    } else if SEMIEMPIRICAL.contains(&key.as_str()) {
+        "semiempirical and tight-binding methods (xTB, GFN-FF, PM6, DFTB)"
+    } else {
+        return None;
+    };
+    Some(LinusError::Unsupported(format!(
+        "method '{method}' is not implemented: linus computes Hartree-Fock and Kohn-Sham DFT \
+         (energies, gradients, Hessians), not {what}. Ask for it on the feature-request form, \
+         {FEATURE_REQUEST_URL}"
+    )))
+}
+
 /// The message of an unknown functional: the closest linus names and where to look.
 fn unknown_functional(name: &str) -> String {
     let names = available_functionals();
@@ -442,7 +528,8 @@ fn unknown_functional(name: &str) -> String {
     };
     format!(
         "unknown functional '{name}' (not a linus alias, libxc name or libxc id).{hint} Dispersion goes in `dispersion` or as a suffix \
-         (b3lyp-d3bj); linus.available_functionals() and `linus --list-functionals` list the names"
+         (b3lyp-d3bj); linus.available_functionals() lists the names in Python, `linus --list-functionals` on the \
+         command line"
     )
 }
 
@@ -453,4 +540,84 @@ pub fn available_functionals() -> Vec<&'static str> {
         .iter()
         .flat_map(|a| a.names.iter().copied())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The well-known methods linus lacks are `unsupported` (`not_implemented`) with the form's
+    /// address; functionals, including their libxc and mixture names, are not caught.
+    #[test]
+    fn not_implemented_methods() {
+        for m in [
+            "mp2",
+            "RI-MP2",
+            "scs-mp2",
+            "CCSD(T)",
+            "dlpno-ccsd(t)",
+            "ccsd",
+            "cisd",
+            "tddft",
+            "TDA",
+            "eom-ccsd",
+            "casscf",
+            "nevpt2",
+            "b2plyp",
+            "dsd-pbep86",
+            "revdsd-pbep86",
+            "r2scan-3c",
+            "pbeh-3c",
+            "hf-3c",
+            "gfn2-xtb",
+            "GFN-FF",
+            "pm7",
+            "dftb3",
+        ] {
+            let e = not_implemented_method(m).unwrap_or_else(|| panic!("{m}"));
+            assert_eq!(
+                (e.kind(), e.code()),
+                ("unsupported", Some("not_implemented"))
+            );
+            assert!(e.to_string().contains(FEATURE_REQUEST_URL) && e.to_string().contains(m));
+        }
+        for m in [
+            "hf",
+            "b3lyp",
+            "pbe",
+            "r2scan",
+            "wb97x-v",
+            "scan",
+            "tpss",
+            "m06-2x",
+            "pw6b95",
+            "0.5*b3lyp + 0.5*hf",
+            "rpbe",
+            "revpbe",
+            "sogga11",
+            "b97-3",
+        ] {
+            assert!(not_implemented_method(m).is_none(), "{m} is a functional");
+        }
+    }
+
+    /// Every error has a code.
+    #[test]
+    fn every_error_has_a_code() {
+        let errors = [
+            LinusError::Input("x".into()),
+            LinusError::Unsupported("x".into()),
+            LinusError::Numerical("x".into()),
+            LinusError::Internal("x".into()),
+            LinusError::resource("x"),
+            LinusError::Backend {
+                kernel: "jk",
+                message: "x".into(),
+            },
+            LinusError::stopped("scf", None),
+        ];
+        for e in errors {
+            assert!(e.code().is_some(), "{e:?}");
+        }
+    }
 }

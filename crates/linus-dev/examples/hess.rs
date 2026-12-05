@@ -26,7 +26,9 @@ fn main() {
     }
     o.basis = Some(a[2].clone());
     o.method = Some(get("--method").unwrap_or("hf".into()));
-    o.threads = Some(get("--threads").map(|s| s.parse().unwrap()).unwrap_or(16));
+    o.threads = Some(linus::driver::options::Auto::Value(
+        get("--threads").map(|s| s.parse().unwrap()).unwrap_or(16),
+    ));
     o.scf.e_tol = Some(linus::driver::options::Auto::Value(
         get("--e-conv").map(|s| s.parse().unwrap()).unwrap_or(1e-11),
     ));
@@ -78,7 +80,7 @@ fn main() {
         let mut fd = vec![0.0; n3 * n3];
         let mut o2 = o.clone();
         if o.method() != "hf" {
-            o2.grid.xc = Some(o.grid.xc().for_purpose(linus::Purpose::Hessian));
+            o2.grid.xc = Some(o.grid.xc().resolved());
         }
         o2.scf.e_tol = Some(linus::driver::options::Auto::Value(1e-13));
         o2.scf.g_tol = Some(linus::driver::options::Auto::Value(1e-12));

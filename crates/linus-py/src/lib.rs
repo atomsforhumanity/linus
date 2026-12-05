@@ -674,6 +674,12 @@ impl PySession {
         Ok(self.lock(py)?.mol().ecp_core_electrons())
     }
 
+    /// The threads the session's calculations run on (`threads`, `auto` resolved).
+    #[getter]
+    fn threads(&self, py: Python<'_>) -> PyResult<usize> {
+        Ok(self.lock(py)?.threads())
+    }
+
     /// The settings in effect (normalized `CalcOptions`), as a dict.
     #[getter]
     fn options<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {

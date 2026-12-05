@@ -35,7 +35,7 @@ fn projected_jk_matches_full_ri_jk() {
             aux: "def2-universal-jkfit".into(),
         }
         .into(),
-        threads: Some(4),
+        threads: Some(crate::driver::options::Auto::Value(4)),
         ..Default::default()
     };
     let mut c = Session::new(mol, o).unwrap();
@@ -154,7 +154,7 @@ fn dense_and_projected_response_jk_agree() {
             aux: "def2-universal-jkfit".into(),
         }
         .into(),
-        threads: Some(4),
+        threads: Some(crate::driver::options::Auto::Value(4)),
         ..Default::default()
     };
     let mut c = Session::new(mol, o).unwrap();
@@ -262,7 +262,7 @@ fn projected_jk_is_thread_count_independent() {
             aux: "def2-universal-jkfit".into(),
         }
         .into(),
-        threads: Some(4),
+        threads: Some(crate::driver::options::Auto::Value(4)),
         ..Default::default()
     };
     let mut c = Session::new(mol, o).unwrap();
@@ -382,7 +382,7 @@ fn projected_wk_exchange_matches_rijk() {
             aux: "def2-universal-jkfit".into(),
         }
         .into(),
-        threads: Some(4),
+        threads: Some(crate::driver::options::Auto::Value(4)),
         ..Default::default()
     };
     let mut c = Session::new(mol, o).unwrap();
@@ -594,7 +594,7 @@ fn symmetric_operator_ri_approximates_wk() {
             aux: "def2-universal-jkfit".into(),
         }
         .into(),
-        threads: Some(4),
+        threads: Some(crate::driver::options::Auto::Value(4)),
         ..Default::default()
     };
     let mut c = Session::new(mol, o).unwrap();
@@ -693,7 +693,7 @@ fn auto_precision_converges_below_the_single_floor() {
             aux: "def2-universal-jkfit".into(),
         }
         .into(),
-        threads: Some(8),
+        threads: Some(crate::driver::options::Auto::Value(8)),
         ..Default::default()
     };
     o.response.tol = Some(crate::driver::options::Auto::Value(1e-9));

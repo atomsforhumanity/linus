@@ -228,8 +228,8 @@ impl<'a> ResponseProblem<'a> {
     /// the main operator's products, so its solve does not keep them. Converged when
     /// max |rhs - (A + B) U| <= `tol` for every right-hand side; an error is a failed product.
     /// The solve's own phases join the operator's timers: the MO transforms of the directions
-    /// and products (`cphf_vo`), the subspace algebra (`cphf_solver`; of it the
-    /// orthonormalization, `cphf_orth`).
+    /// and products (`vo`), the subspace algebra (`solver`; of it the orthonormalization,
+    /// `solver_orth`).
     #[allow(clippy::needless_range_loop, reason = "indexes several arrays in step")]
     pub fn solve(
         &mut self,
@@ -336,9 +336,9 @@ impl<'a> ResponseProblem<'a> {
         };
         {
             let t = self.operator.timers_mut();
-            t.add("cphf_vo", t_host - t_products);
-            t.add("cphf_solver", st.solver_seconds);
-            t.add("cphf_orth", st.orth_seconds);
+            t.add("vo", t_host - t_products);
+            t.add("solver", st.solver_seconds);
+            t.add("solver_orth", st.orth_seconds);
         }
         let mut u: Vec<Vec<Mat<f64>>> = vec![Vec::with_capacity(nr); nch];
         let mut fu: Vec<Vec<Mat<f64>>> = vec![Vec::new(); nch];

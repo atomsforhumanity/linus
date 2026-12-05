@@ -81,7 +81,9 @@ fn main() {
     let mut o = CalcOptions {
         basis: Some(get("--basis").unwrap_or("def2-svp".into())),
         method: Some(get("--method").unwrap_or("b3lyp".into())),
-        threads: Some(get("--threads").map(|s| s.parse().unwrap()).unwrap_or(8)),
+        threads: Some(linus::driver::options::Auto::Value(
+            get("--threads").map(|s| s.parse().unwrap()).unwrap_or(8),
+        )),
         grid: linus::driver::options::GridSettings {
             xc: Some(parse_grid(&get("--grid").unwrap_or("orca:2".into()))),
             ..Default::default()
@@ -104,12 +106,13 @@ fn main() {
     if has("--uhf") {
         o.reference = Some(linus::driver::options::Reference::Unrestricted);
     }
+    let threads = o.threads_resolved().0;
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(o.threads())
+        .num_threads(threads)
         .build()
         .unwrap();
-    let par = if o.threads() > 1 {
-        faer::Par::rayon(o.threads())
+    let par = if threads > 1 {
+        faer::Par::rayon(threads)
     } else {
         faer::Par::Seq
     };

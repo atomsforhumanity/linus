@@ -469,6 +469,7 @@ pub fn run_scf(
             generation,
         };
         let t = Instant::now();
+        let split0 = terms.jk_split();
         // incremental (the CPU's Fock evaluator's rule): J and K of D_n - D_n-1 added to the
         // last accepted build's, whose density is d_prev; a full build when the budget of
         // incremental ones is spent, at a confirming build and at the last iteration
@@ -509,6 +510,8 @@ pub fn run_scf(
         }
         gpu.synchronize()?;
         times.jk = seconds_since(t);
+        let split1 = terms.jk_split();
+        (times.jk_j, times.jk_k) = (split1[0] - split0[0], split1[1] - split0[1]);
         let t = Instant::now();
         let exc = terms.exchange_correlation(gpu, &st, &mut vxc)?;
         gpu.synchronize()?;

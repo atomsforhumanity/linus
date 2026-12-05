@@ -2,8 +2,9 @@
 Hessians with vibrational analysis and thermochemistry (closed and open shells; global, range-separated and
 VV10 functionals; D3(BJ)/D4 dispersion; ECPs; implicit solvent), on qcdata objects.
 
-All quantities are in atomic units (bohr, Hartree, e·bohr). A calculation runs on the
-threads you give it (keyword ``threads``, default 1), on its own thread pool, with the GIL released.
+All quantities are in atomic units (bohr, Hartree, e·bohr). A calculation runs on its own thread
+pool, with the GIL released: keyword ``threads``, by default ``"auto"``, the physical cores the
+process may use, at most 8 (under a qccompute runner: the runner's grant, else 1).
 
 >>> import qcdata, linus
 >>> water = qcdata.Structure.open("water.xyz")                      # Å in the file, bohr in memory

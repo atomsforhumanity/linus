@@ -13,6 +13,7 @@ use super::kernels::Ops;
 use super::{FockState, FockTerms};
 use crate::df::{GpuDfJk, GpuJkDeviceRequest};
 use crate::direct::DirectJkTerm;
+use crate::engine::Phases;
 use crate::error::GpuError;
 use crate::gridk::GridKTerm;
 use crate::jdirect::GpuDfJDirect;
@@ -63,6 +64,8 @@ pub struct DeviceTerms {
     pub vv10: Option<GpuVv10>,
     ops: Option<Ops>,
     guess: Option<GuessFactors>,
+    /// Device seconds of J alone and K alone over the builds so far ([`FockTerms::jk_split`]).
+    split: [f64; 2],
 }
 
 impl DeviceTerms {
@@ -74,6 +77,48 @@ impl DeviceTerms {
             vv10: None,
             ops: None,
             guess: None,
+            split: [0.0; 2],
+        }
+    }
+
+    /// The device seconds the J and K engines have counted so far (events on the stream): the
+    /// integral-direct J/K's J-engine and exchange, the memory-lean J's phases, grid-K's
+    /// phases; the DF engine counts per build ([`DeviceTerms::df_split`]).
+    fn engine_seconds(&self) -> [f64; 2] {
+        let k_grid = self
+            .gridk
+            .as_ref()
+            .map_or(0.0, |g| phase_sum(g.eng.times()));
+        match &self.j {
+            DeviceJ::Exact(e) => {
+                let t = e.engine().times();
+                [t.j, t.k + k_grid]
+            }
+            DeviceJ::Direct(e) => [phase_sum(e.times()), k_grid],
+            DeviceJ::Df(_) => [0.0, k_grid],
+        }
+    }
+
+    /// J and K of the DF engine's last build: J's kernels, K's unpacking and products (`k`:
+    /// the build had K); a J-only build is J throughout.
+    fn df_split(&self, k: bool) -> [f64; 2] {
+        match &self.j {
+            DeviceJ::Df(jk) if k => [
+                jk.last.j,
+                jk.last.k_unpack + jk.last.k_gemm1 + jk.last.k_gemm2,
+            ],
+            DeviceJ::Df(jk) => [jk.last.total, 0.0],
+            _ => [0.0; 2],
+        }
+    }
+
+    /// Counts the seconds of one build to [`DeviceTerms::split`]: the engines' counters since
+    /// `before`, and the DF engine's last build when it ran one (`df`, with K or not).
+    fn count(&mut self, before: [f64; 2], df: Option<bool>) {
+        let after = self.engine_seconds();
+        let d = df.map_or([0.0; 2], |k| self.df_split(k));
+        for i in 0..2 {
+            self.split[i] += after[i] - before[i] + d[i];
         }
     }
 
@@ -172,8 +217,9 @@ fn grid_exchange(
     }
 }
 
-impl FockTerms for DeviceTerms {
-    fn coulomb_exchange(
+impl DeviceTerms {
+    /// J (and K when `k` is given) of the state's densities on the terms' engines.
+    fn build(
         &mut self,
         gpu: &Gpu,
         st: &FockState<'_>,
@@ -232,6 +278,32 @@ impl FockTerms for DeviceTerms {
             }
         }
     }
+}
+
+/// The seconds of all of an engine's phases.
+fn phase_sum(p: &impl Phases) -> f64 {
+    p.phases().into_iter().map(|x| x.1).sum()
+}
+
+impl FockTerms for DeviceTerms {
+    fn coulomb_exchange(
+        &mut self,
+        gpu: &Gpu,
+        st: &FockState<'_>,
+        j: &mut DeviceBuf<f64>,
+        k: Option<&mut DeviceBuf<f64>>,
+    ) -> Result<(), GpuError> {
+        let before = self.engine_seconds();
+        let df = matches!(self.j, DeviceJ::Df(_));
+        let df_k = df && self.gridk.is_none() && k.is_some();
+        self.build(gpu, st, j, k)?;
+        self.count(before, df.then_some(df_k));
+        Ok(())
+    }
+
+    fn jk_split(&self) -> [f64; 2] {
+        self.split
+    }
 
     /// The integral-direct J/K's builds of difference densities.
     fn incremental_capable(&self) -> bool {
@@ -245,12 +317,17 @@ impl FockTerms for DeviceTerms {
         j: &mut DeviceBuf<f64>,
         k: Option<&mut DeviceBuf<f64>>,
     ) -> Result<(), GpuError> {
+        let before = self.engine_seconds();
         match &mut self.j {
-            DeviceJ::Exact(e) => e.coulomb_exchange_delta(gpu, st, j, k),
-            _ => Err(GpuError::Contract(
-                "the J/K has no difference-density builds".into(),
-            )),
+            DeviceJ::Exact(e) => e.coulomb_exchange_delta(gpu, st, j, k)?,
+            _ => {
+                return Err(GpuError::Contract(
+                    "the J/K has no difference-density builds".into(),
+                ))
+            }
         }
+        self.count(before, None);
+        Ok(())
     }
 
     /// Compensated grid-K's E_K (its K is affine in D); None for the DF engine's K.

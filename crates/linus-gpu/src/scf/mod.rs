@@ -385,6 +385,9 @@ pub enum Stop {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PhaseTimes {
     pub jk: f64,
+    /// The parts of `jk` that went to J alone and to K alone (`FockTerms::jk_split`).
+    pub jk_j: f64,
+    pub jk_k: f64,
     pub xc: f64,
     pub environment: f64,
     /// Fock assembly, energy, orbital gradient and the batched reductions.
@@ -494,6 +497,12 @@ mod device {
             j: &mut DeviceBuf<f64>,
             k: Option<&mut DeviceBuf<f64>>,
         ) -> Result<(), GpuError>;
+
+        /// The seconds of J alone and of K alone over the builds so far (device time of the
+        /// engines' J and K passes; zero where one pass makes both): the loop's `jk` split.
+        fn jk_split(&self) -> [f64; 2] {
+            [0.0; 2]
+        }
 
         /// E_xc and V_xc per channel into `v` (a closed shell: one matrix, the potential of the
         /// total density); None when there is no XC term (Hartree-Fock).

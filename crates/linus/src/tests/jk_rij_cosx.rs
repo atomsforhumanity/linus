@@ -28,7 +28,7 @@ fn calc(charge: i32, mult: u32, restricted: Option<bool>, positions: &[[f64; 3]]
                 crate::driver::options::Reference::Unrestricted
             }
         }),
-        threads: Some(2),
+        threads: Some(crate::driver::options::Auto::Value(2)),
         scf: crate::driver::ScfSettings {
             e_tol: Some(crate::driver::options::Auto::Value(1e-12)),
             g_tol: Some(crate::driver::options::Auto::Value(1e-10)),

@@ -66,7 +66,7 @@ fn main() {
     let mut o = CalcOptions {
         basis: Some(a[2].clone()),
         method: Some(func.clone()),
-        threads: Some(threads),
+        threads: Some(linus::driver::options::Auto::Value(threads)),
         grid: linus::driver::options::GridSettings {
             xc: Some(parse_grid(&grid)),
             ..Default::default()

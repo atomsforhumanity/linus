@@ -434,7 +434,7 @@ mod tests {
                     aux: "def2-universal-jkfit".into(),
                 }
                 .into(),
-                threads: Some(4),
+                threads: Some(crate::driver::options::Auto::Value(4)),
                 scf: crate::driver::ScfSettings {
                     e_tol: Some(crate::driver::options::Auto::Value(1e-12)),
                     g_tol: Some(crate::driver::options::Auto::Value(1e-10)),

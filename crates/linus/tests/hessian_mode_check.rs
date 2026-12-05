@@ -21,7 +21,7 @@ fn opts(mode_check: usize) -> CalcOptions {
             screening: Some(1e-14),
             ..JkMethod::Exact.into()
         },
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
         scf: linus::driver::ScfSettings {
             convergence: Some(linus::driver::options::Auto::Value(
                 ConvergencePreset::Extreme,
@@ -284,7 +284,7 @@ fn ch2_pcm_hessian_components_add_up() {
     let mut o = CalcOptions {
         method: Some("hf".into()),
         basis: Some("def2-svp".into()),
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
         ..Default::default()
     };
     o.solvent = Some(linus::solvent::SolventSettings {
@@ -330,7 +330,7 @@ fn the_check_leaves_vv10_and_the_solvent_as_converged() {
                     aux: "def2-universal-jkfit".into(),
                 }
                 .into(),
-                threads: Some(4),
+                threads: Some(linus::driver::options::Auto::Value(4)),
                 ..Default::default()
             };
             o.scf.stability_hessian_check = Some(mc);

@@ -131,16 +131,18 @@ impl XcIntegrator {
         let Some(nl) = self.vv10() else {
             return Ok(None);
         };
+        // hess_vv10: the response ground state's setup (hess_vv10_setup) and the terms
+        let t0 = std::time::Instant::now();
         let g = vv10_ground(nl, timers)?;
-        let t = timers.time("hess_vv10", || {
-            nl.hessian_terms(
-                &g,
-                input.co.as_slice(),
-                input.dt,
-                input.grid_response,
-                input.par,
-            )
-        })?;
+        let t = nl.hessian_terms(
+            &g,
+            input.co.as_slice(),
+            input.dt,
+            input.grid_response,
+            input.par,
+        );
+        timers.add("hess_vv10", t0.elapsed().as_secs_f64());
+        let t = t?;
         timers.add("hess_vv10_potential_terms", t.times.potential_terms);
         timers.add("hess_vv10_pairs", t.times.pairs);
         timers.add("hess_vv10_grid", t.times.grid);

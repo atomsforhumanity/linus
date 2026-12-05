@@ -22,12 +22,12 @@
 use crate::derivatives::terms::GradientInputs;
 use crate::driver::ground::{GroundState, ScfMemory, ScfSetup};
 use crate::driver::options::GridChoice;
-use crate::driver::{AuxBasis, CalcContext, ExactStorage, JkMethod, Purpose, Session};
+use crate::driver::{AuxBasis, CalcContext, ExactStorage, JkMethod, Session};
 use faer::{Mat, MatRef, Par};
 use linus_base::error::{LinusError, MemoryNeed};
 use linus_base::terms::exchange_parts;
 use linus_base::terms::{JkBuilder, ResponseJk};
-use linus_core::timing::Timers;
+use linus_core::timing::{JkSplit, Span, Timers};
 use linus_grid::GridSpec;
 use linus_ints::operator::Operator;
 use linus_ints::BasisSet;
@@ -75,7 +75,9 @@ pub(crate) struct KernelUse {
 /// What a response J/K is set up for ([`CalcContext::response_jk`]).
 #[derive(Clone, Copy)]
 pub(crate) struct ResponseRequest<'a> {
-    /// The ground state the response is of.
+    /// The ground state the response is of (the device's response sizes its host tensors by
+    /// the SCF's DF budget).
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     pub ground: &'a GroundState,
     /// The occupied orbitals, one matrix per spin channel.
     pub occ: &'a [MatRef<'a, f64>],
@@ -86,16 +88,12 @@ pub(crate) struct ResponseRequest<'a> {
 }
 
 impl CalcContext {
-    /// The Coulomb metric of the auxiliary basis set `aux` for `purpose` ([`CoulombMetric`]):
+    /// The Coulomb metric of the auxiliary basis set `aux` ([`CoulombMetric`]):
     /// the geometry's ([`crate::context::IntegralContext::metric`]), built once for the SCF's
     /// fitting and the derivatives' of one call.
-    pub(crate) fn df_metric(
-        &self,
-        aux: &AuxBasis,
-        purpose: Purpose,
-    ) -> Result<Arc<CoulombMetric>, LinusError> {
-        let auxb = self.aux_set(aux, purpose)?;
-        self.integrals.metric(aux.for_purpose(purpose), || {
+    pub(crate) fn df_metric(&self, aux: &AuxBasis) -> Result<Arc<CoulombMetric>, LinusError> {
+        let auxb = self.aux_set(aux)?;
+        self.integrals.metric(aux.resolved(), || {
             Ok(CoulombMetric::new(&auxb, self.par())?)
         })
     }
@@ -177,9 +175,9 @@ impl CalcContext {
         LinusError::host_memory(
             format!(
                 "{e}: the budget is 75% of {source}{reserve}, and memory_gib {needed:.1} or more holds {tensor} \
-                 with its exchange workspace and the rest of the process (--memory on the command line; the plan's \
-                 memory.required_gib). Other ways: {compressed}jk \"rij_snk\" (--jk rij-snk: RI-J with \
-                 seminumerical exchange, no 3-index exchange tensor)"
+                 with its exchange workspace and the rest of the process (the plan's memory.required_gib). \
+                 Other ways: {compressed}jk \"rij_snk\" (RI-J with seminumerical exchange, no 3-index \
+                 exchange tensor)"
             ),
             MemoryNeed {
                 required_gib: Some(limit),
@@ -289,20 +287,20 @@ impl CalcContext {
                     None,
                 ),
                 _ => (
-                    Box::new(timers.time("jk_setup", || {
+                    Box::new(timers.time("setup_jk", || {
                         linus_jk::exact::FastJk::new(&self.basis, self.plan.int_thresh())
                     })),
                     None,
                 ),
             },
             JkMethod::Df { aux } => {
-                let auxb = self.aux_set(aux, setup.purpose)?;
+                let auxb = self.aux_set(aux)?;
                 // exchange tensor only for HF and hybrids; range-separated hybrids: the long-range
                 // tensor prepared at setup (fails early if it does not fit)
                 let need_k = self.method.exchange.is_some();
                 let opts = self.scf_df_config(&setup.memory)?;
-                let df = timers.time("jk_setup", || -> Result<DfJk, LinusError> {
-                    let metric = self.df_metric(aux, setup.purpose)?;
+                let df = timers.time("setup_jk", || -> Result<DfJk, LinusError> {
+                    let metric = self.df_metric(aux)?;
                     DfJk::try_new(&self.basis, pairs, &auxb, metric, need_k, opts)
                         .map_err(|e| self.df_setup_error(e, setup))
                 })?;
@@ -360,7 +358,7 @@ impl CalcContext {
                 if self.method.exchange.is_none() {
                     (Box::new(j), Some(resolved))
                 } else {
-                    let k = timers.time("jk_setup", || self.gridk_builder(k_grid))?;
+                    let k = timers.time("setup_jk", || self.gridk_builder(k_grid))?;
                     (
                         Box::new(CompositeJk {
                             j: Box::new(j),
@@ -376,7 +374,7 @@ impl CalcContext {
     }
 
     /// The density-fitted J (no exchange tensor) of rij_snk and rij_cgk for the auxiliary basis
-    /// `aux` (timed as `jk_setup`), and what its setup resolved to.
+    /// `aux` (timed as `setup_jk`), and what its setup resolved to.
     fn rij_j(
         &self,
         aux: &AuxBasis,
@@ -384,10 +382,10 @@ impl CalcContext {
         pairs: &PairSet,
         timers: &mut Timers,
     ) -> Result<(DfJk, ResolvedDf), LinusError> {
-        let auxb = self.aux_set(aux, setup.purpose)?;
+        let auxb = self.aux_set(aux)?;
         let opts = self.df_config(None, setup.memory.df_bytes());
-        let j = timers.time("jk_setup", || -> Result<DfJk, LinusError> {
-            let metric = self.df_metric(aux, setup.purpose)?;
+        let j = timers.time("setup_jk", || -> Result<DfJk, LinusError> {
+            let metric = self.df_metric(aux)?;
             Ok(DfJk::try_new(
                 &self.basis,
                 pairs,
@@ -492,7 +490,7 @@ impl CalcContext {
                 gib(budget)
             ), limits));
         }
-        Ok(timers.time("jk_setup", || IncoreJk::new(&self.basis, pairs)))
+        Ok(timers.time("setup_jk", || IncoreJk::new(&self.basis, pairs)))
     }
 
     /// The end of a converged SCF: with RIJ + COSX and a COSX grid scheme, the exchange energy
@@ -535,9 +533,13 @@ impl CalcContext {
         let basis = &self.basis;
         let r = &gs.scf;
         let thresh = self.exact_gradient_thresh();
-        match self.plan.jk() {
-            JkMethod::Exact => Ok(timers.time("grad_2e", || {
-                linus_jk::exact::gradient::gradient_2e(
+        // the phases of the method's gradient, by their J/K part (grad_2e_j_*, _k_*, _shared_*)
+        let t0 = std::time::Instant::now();
+        let mut parts = Timers::default();
+        let (g, split, phases) = match self.plan.jk() {
+            // one pass for J and K (HF, global hybrids), a pass each (range-separated hybrids)
+            JkMethod::Exact => {
+                let (g, split) = linus_jk::exact::gradient::gradient_2e(
                     basis,
                     pairs,
                     dtf,
@@ -546,17 +548,17 @@ impl CalcContext {
                     r.restricted,
                     xop,
                     thresh,
-                )
-            })),
+                );
+                (g, split, "shared")
+            }
             JkMethod::Df { aux } => {
-                let auxb = self.aux_set(aux, gs.purpose())?;
+                let auxb = self.aux_set(aux)?;
                 // blocked, memory-lean DF gradient (crate::two_electron::df::gradient); range-separated hybrids: the
                 // long-range term in Psi4's wK scheme
-                let t0 = std::time::Instant::now();
                 let occ = &[ca, cb][..if r.restricted { 1 } else { 2 }];
                 // the exchange operator with its coefficients (global hybrids: a_x / r)
                 let xop = gradient_operator(xop);
-                let metric = self.df_metric(aux, gs.purpose())?;
+                let metric = self.df_metric(aux)?;
                 let g = linus_jk::df::gradient::df_gradient(
                     basis,
                     pairs,
@@ -567,17 +569,21 @@ impl CalcContext {
                     r.restricted,
                     xop,
                     par,
-                    timers,
+                    &mut parts,
                 );
-                timers.add("grad_2e", t0.elapsed().as_secs_f64());
-                Ok(g)
+                // with exchange J's terms ride on the exchange's MO integrals and one
+                // contraction: shared; without, RI-J alone
+                let k = xop.coulomb() != 0.0 || xop.has_erf();
+                let secs = t0.elapsed().as_secs_f64();
+                let split = JkSplit::default().of_request(true, k, secs);
+                (g, split, if k { "shared" } else { "j" })
             }
             JkMethod::RijSnk { aux, k_grid } => {
-                let auxb = self.aux_set(aux, gs.purpose())?;
+                let auxb = self.aux_set(aux)?;
                 // RI-J + COSX exchange (the combined operator for range-separated hybrids)
                 let (z, positions, gr) =
                     (&self.mol.z, &self.mol.positions, self.plan.grid_response());
-                linus_jk::cosx::rij_cosx::rijcosx_gradient(
+                let (g, split) = linus_jk::cosx::rij_cosx::rijcosx_gradient(
                     basis,
                     z,
                     positions,
@@ -590,19 +596,22 @@ impl CalcContext {
                     xop,
                     gr,
                     par,
-                    timers,
-                )
+                    &mut parts,
+                )?;
+                (g, split, "")
             }
             JkMethod::RijCgk { aux, k_grid } => {
                 // RI-J + compensated grid-K (the exact derivative of its energy: grid, fit and the
                 // SAD reference's exact terms)
-                let auxb = self.aux_set(aux, gs.purpose())?;
+                let auxb = self.aux_set(aux)?;
+                let t_setup = std::time::Instant::now();
                 let k = if xop.is_some() {
-                    Some(timers.time("grad_gridk_setup", || self.gridk_builder(k_grid))?)
+                    Some(parts.time("k_setup", || self.gridk_builder(k_grid))?)
                 } else {
                     None
                 };
-                linus_jk::gridk::gradient::rij_cgk_gradient(
+                let t_setup = t_setup.elapsed().as_secs_f64();
+                let (g, mut split) = linus_jk::gridk::gradient::rij_cgk_gradient(
                     basis,
                     pairs,
                     &auxb,
@@ -612,10 +621,20 @@ impl CalcContext {
                     db,
                     xop,
                     par,
-                    timers,
-                )
+                    &mut parts,
+                )?;
+                split.k += t_setup;
+                (g, split, "")
             }
+        };
+        timers.add_jk("grad_2e", t0.elapsed().as_secs_f64(), split);
+        // the phases of one pass for J and K are the shared time's, else they name their part
+        let span = Span::new("grad_2e");
+        match phases {
+            "" => timers.merge_under(&span, &parts),
+            p => timers.merge_under(&span.child(p), &parts),
         }
+        Ok(g)
     }
 
     /// Analytic second derivatives (Hessians, polarizabilities; `what`) exist for the J/K
@@ -640,7 +659,6 @@ impl CalcContext {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn cpu_hessian_2e(
         &self,
-        gs: &GroundState,
         occ: &[MatRef<'_, f64>],
         ds: &[&[f64]],
         dtf: &[f64],
@@ -660,11 +678,11 @@ impl CalcContext {
                 basis, pairs, occ, ds, dtf, xop, thresh, h, fxo, par, timers,
             ),
             JkMethod::Df { aux } => {
-                let auxb = self.aux_set(aux, gs.purpose())?;
+                let auxb = self.aux_set(aux)?;
                 // explicit terms blocked over auxiliary functions; range-separated hybrids: the
                 // wK exchange
                 let f: Vec<f64> = if nch == 1 { vec![2.0] } else { vec![1.0; nch] };
-                let metric = self.df_metric(aux, gs.purpose())?;
+                let metric = self.df_metric(aux)?;
                 let p2e = linus_jk::df::hessian::df_hessian_2e(
                     basis,
                     pairs,
@@ -743,7 +761,7 @@ impl CalcContext {
         timers: &mut Timers,
     ) -> Result<ResponseSetup, LinusError> {
         let ResponseRequest {
-            ground: gs,
+            ground: _,
             occ,
             xop,
             purpose,
@@ -769,17 +787,18 @@ impl CalcContext {
                 })
             }
             JkMethod::Df { aux } => {
-                let auxb = self.aux_set(aux, gs.purpose())?;
+                let auxb = self.aux_set(aux)?;
                 // the plan's decisions for this response (its precision and levels)
                 let rp = self.df_response_plan(req, &auxb);
                 // S, the geometry's (crate::context)
                 let s = self.integrals.overlap(basis).clone();
-                let timer = match purpose {
-                    ResponseUse::Hessian => "hess_cphf_setup",
-                    ResponseUse::Polarizability => "pol_cphf_setup",
+                let stage = match purpose {
+                    ResponseUse::Hessian => "hess",
+                    ResponseUse::Polarizability => "pol",
                 };
-                let main = timers.time(timer, || -> Result<_, LinusError> {
-                    let metric = self.df_metric(aux, gs.purpose())?;
+                let t_setup = std::time::Instant::now();
+                let main = (|| -> Result<_, LinusError> {
+                    let metric = self.df_metric(aux)?;
                     Ok(linus_jk::df::response::DfResponseJk::new_op(
                         basis,
                         pairs,
@@ -791,7 +810,13 @@ impl CalcContext {
                         par,
                     )
                     .configured(rp.single, self.plan.memory().response_slot_bytes()))
-                })?;
+                })()?;
+                crate::derivatives::hessian::add_cphf_setup(
+                    timers,
+                    stage,
+                    Some("jk"),
+                    t_setup.elapsed().as_secs_f64(),
+                );
                 self.integrals.release_metrics();
                 let plan = rp.iteration_aux.as_deref().and_then(|name| {
                     linus_jk::df::response::iteration_plan(
@@ -893,7 +918,7 @@ pub(crate) fn gradient_operator(xop: Option<Operator>) -> Operator {
 
 fn no_second_derivatives(what: &str) -> LinusError {
     LinusError::Unsupported(format!(
-        "{what} are implemented for jk exact and df, not rij_snk or rij_cgk; use jk=\"df\" (--jk df)"
+        "{what} are implemented for jk exact and df, not rij_snk or rij_cgk; set jk \"df\""
     ))
 }
 
@@ -982,7 +1007,7 @@ mod tests {
                 exact_storage: Some(ExactStorage::Incore),
                 ..JkMethod::Exact.into()
             },
-            threads: Some(1),
+            threads: Some(crate::driver::options::Auto::Value(1)),
             memory_gib: Some(Auto::Value(gb)),
             ..Default::default()
         };

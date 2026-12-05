@@ -139,7 +139,7 @@ fn opts(method: &str, jk: JkMethod) -> CalcOptions {
         method: Some(method.into()),
         basis: Some("def2-svp".into()),
         jk: jk.into(),
-        threads: Some(2),
+        threads: Some(crate::driver::options::Auto::Value(2)),
         scf: crate::driver::ScfSettings {
             convergence: Some(crate::driver::options::Auto::Value(
                 crate::driver::ConvergencePreset::Extreme,

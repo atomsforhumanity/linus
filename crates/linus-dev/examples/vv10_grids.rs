@@ -35,7 +35,9 @@ fn main() {
     let mut o = CalcOptions {
         basis: Some(a[2].clone()),
         method: Some(a[3].clone()),
-        threads: Some(get("--threads").map(|s| s.parse().unwrap()).unwrap_or(8)),
+        threads: Some(linus::driver::options::Auto::Value(
+            get("--threads").map(|s| s.parse().unwrap()).unwrap_or(8),
+        )),
         grid: linus::driver::options::GridSettings {
             xc: Some(GridChoice::Spec(Box::new(spec(
                 &get("--grid").unwrap_or("orca:3".into()),
@@ -62,7 +64,7 @@ fn main() {
     let t_scf = t.elapsed().as_secs_f64();
     let dt = &r.d_a + &r.d_b;
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(o.threads())
+        .num_threads(o.threads_resolved().0)
         .build()
         .unwrap();
     let mut t0 = linus_core::timing::Timers::default();

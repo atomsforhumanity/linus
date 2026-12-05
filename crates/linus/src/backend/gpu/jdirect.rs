@@ -43,7 +43,7 @@ impl GpuJDirectJ {
     /// The engine for `aux` on `shared`'s layout, its kernels the device policy's for the card
     /// (the Hermite J-engine on FP64-rich cards where it covers the basis, else recomputed
     /// three-center integrals), with the kernels and why; its setup's phases timed as
-    /// `jk_setup_jdirect_*` (the layout's as `jk_setup_df_*`), the records' size as the resource
+    /// `setup_jk_jdirect_*` (the layout's as `setup_jk_df_*`), the records' size as the resource
     /// `jk_setup_jdirect_records_gib`.
     fn new(
         calc: &CalcContext,
@@ -77,11 +77,11 @@ impl GpuJDirectJ {
             Ok(e) => e,
             Err(e) => return Ok(Err(e)),
         };
-        timers.add("jk_setup_df_layout", layout.layout);
-        timers.add("jk_setup_df_pack", layout.pack);
+        timers.add("setup_jk_df_layout", layout.layout);
+        timers.add("setup_jk_df_pack", layout.pack);
         let st = eng.setup_times();
         for (name, s) in st.phases() {
-            timers.add(&format!("jk_setup_jdirect_{name}"), s);
+            timers.add(&format!("setup_jk_jdirect_{name}"), s);
         }
         timers.resource(
             "jk_setup_jdirect_records_gib",
@@ -112,11 +112,11 @@ impl GpuJDirectJ {
         })
     }
 
-    /// The engine's build phases as the SCF's timers `jk_jdirect_*`.
+    /// The engine's build phases as the SCF's timers `jk_j_jdirect_*` (part of `jk_j`).
     pub(crate) fn add_timers(&self, timers: &mut Timers) {
         if let Some(e) = &self.eng {
             for (name, s) in e.times().phases() {
-                timers.add(&format!("jk_jdirect_{name}"), s);
+                timers.add(&format!("jk_j_jdirect_{name}"), s);
             }
         }
     }
@@ -141,6 +141,7 @@ impl JkBuilder for GpuJDirectJ {
     }
 
     fn compute(&mut self, req: &JkRequest, _par: Par) -> Result<JkOutput, LinusError> {
+        let t0 = std::time::Instant::now();
         let mut out = JkOutput::default();
         if !req.want_j || req.dens.is_empty() {
             return Ok(out);
@@ -158,6 +159,8 @@ impl JkBuilder for GpuJDirectJ {
         out.j = (0..nd)
             .map(|s| Mat::from_fn(n, n, |a, b| j[s * n * n + a + b * n]))
             .collect();
+        // a J-only builder: the whole build is J
+        out.seconds = linus_core::timing::JkSplit::j(t0.elapsed().as_secs_f64());
         Ok(out)
     }
 }
@@ -261,8 +264,8 @@ fn record(calc: &CalcContext, choice: DfJChoice) {
 }
 
 /// The density-fitted J of an SCF on `shared`'s layout for `aux` whose J needs no tensor for
-/// anything else ([`choose`]): the memory-lean J where chosen, set up (timed as `jk_setup`, its
-/// parts as `jk_setup_jdirect_*`); the DF engine's otherwise, and where the memory-lean J's
+/// anything else ([`choose`]): the memory-lean J where chosen, set up (timed as `setup_jk`, its
+/// parts as `setup_jk_jdirect_*`); the DF engine's otherwise, and where the memory-lean J's
 /// setup does not fit the device; the decision recorded. An implicit solvent keeps the DF
 /// engine (its Coulomb term takes the DF fit, which the memory-lean J does not hand over).
 pub(crate) fn decide(
@@ -296,7 +299,7 @@ pub(crate) fn decide(
     let t = std::time::Instant::now();
     let mut parts = Timers::default();
     let built = GpuJDirectJ::new(calc, gpu.clone(), aux, shared.clone(), &mut parts)?;
-    timers.add("jk_setup", t.elapsed().as_secs_f64());
+    timers.add("setup_jk", t.elapsed().as_secs_f64());
     timers.merge(&parts);
     Ok(match setup(Family::Jk, built)? {
         Setup::Ready((j, kernels, kernels_reason)) => {
@@ -378,7 +381,7 @@ pub(crate) fn df_j_for(
             ));
         }
     }
-    let shared = match setup(Family::Jk, timers.time("jk_setup", || df_shared(calc, aux)))? {
+    let shared = match setup(Family::Jk, timers.time("setup_jk", || df_shared(calc, aux)))? {
         Setup::Ready(s) => s,
         Setup::Declined(_) => return Ok(DfJ::Stored(None)),
     };

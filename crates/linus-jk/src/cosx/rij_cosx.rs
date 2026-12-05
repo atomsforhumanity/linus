@@ -34,11 +34,11 @@
 //! than the consistent derivative (def2-SVP: la18 9.9e-5, u1an39 4.3e-4, ts61 1.5e-3 vs
 //! 3.9e-5, 1.1e-4, 2.4e-4).
 
-use crate::cosx::gradient::{exchange_gradient, CosxGradientConfig};
+use crate::cosx::gradient::{exchange_gradient, CosxGradientConfig, THREAD_SECONDS};
 use crate::df::rij_gradient::rij_gradient;
 use faer::{Mat, Par};
 use linus_base::error::LinusError;
-use linus_core::timing::Timers;
+use linus_core::timing::{JkSplit, Span, Timers};
 use linus_grid::{GridSpec, MolecularGrid};
 use linus_ints::eri3c::DfThresholds;
 use linus_ints::operator::Operator;
@@ -49,7 +49,9 @@ use linus_ints::{BasisSet, PairSet};
 /// (its spec and whether it fits the overlap; the facade's `gradient_grid` of the `k_grid`
 /// setting): the exact exchange `xop` (a_x K for HF and global hybrids, K of a/r + b erf(omega r)/r
 /// for range-separated ones; [`linus_base::terms::exchange_parts`]); `grid_response`: the COSX grid
-/// moves with the atoms.
+/// moves with the atoms. With the seconds of RI-J (J) and of the COSX exchange (K); `timers`
+/// gets their phases as `j_*` (RI-J's) and `k_*` (`k_grid`, the grid; `k_cosx_*`, the COSX
+/// gradient's).
 #[allow(clippy::too_many_arguments)]
 pub fn rijcosx_gradient(
     basis: &BasisSet,
@@ -65,11 +67,13 @@ pub fn rijcosx_gradient(
     grid_response: bool,
     par: Par,
     timers: &mut Timers,
-) -> Result<Vec<[f64; 3]>, LinusError> {
+) -> Result<(Vec<[f64; 3]>, JkSplit), LinusError> {
     let (a_x, op) = linus_base::terms::exchange_parts(xop);
     let op = op.unwrap_or(Operator::Coulomb);
     let dt = da + db;
+    let mut split = JkSplit::default();
     let t = std::time::Instant::now();
+    let mut tj = Timers::default();
     let mut g = rij_gradient(
         basis,
         pairs,
@@ -77,15 +81,14 @@ pub fn rijcosx_gradient(
         &dt,
         &DfThresholds::default(),
         par,
-        timers,
+        &mut tj,
     );
-    timers.add("grad_rij", t.elapsed().as_secs_f64());
+    split.j = t.elapsed().as_secs_f64();
+    timers.merge_under(&Span::new("j"), &tj);
     if a_x != 0.0 {
         let t = std::time::Instant::now();
         let (spec, fitting) = grid;
-        let mg = timers.time("grad_cosx_grid", || {
-            MolecularGrid::build(z, positions, &spec)
-        })?;
+        let mg = timers.time("k_grid", || MolecularGrid::build(z, positions, &spec))?;
         let (dens, kappa) = if restricted {
             (vec![da.clone()], vec![-a_x])
         } else {
@@ -101,14 +104,18 @@ pub fn rijcosx_gradient(
             xop: op,
             ..Default::default()
         };
-        let k = exchange_gradient(basis, &mg, &dens, &kappa, &opts, par)?;
-        timers.merge(&k.timers);
+        let mut k = exchange_gradient(basis, &mg, &dens, &kappa, &opts, par)?;
+        // the main pass's thread-seconds are profiling, not wall seconds
+        k.timers
+            .entries
+            .retain(|e| !THREAD_SECONDS.contains(&e.0.as_str()));
+        timers.merge_under(&Span::new("k"), &k.timers);
         for (x, y) in g.iter_mut().zip(&k.gradient) {
             for c in 0..3 {
                 x[c] += y[c];
             }
         }
-        timers.add("grad_cosx", t.elapsed().as_secs_f64());
+        split.k = t.elapsed().as_secs_f64();
     }
-    Ok(g)
+    Ok((g, split))
 }

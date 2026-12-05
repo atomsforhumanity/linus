@@ -759,8 +759,8 @@ impl From<DfSetupError> for linus_base::error::LinusError {
         match e {
             DfSetupError::Memory { need, budget, .. } => LinusError::host_memory(
                 format!(
-                    "{e}. Give linus more memory (memory_gib, or --memory on the command line), or use jk=\"rij_snk\" \
-                     (--jk rij-snk: RI-J with seminumerical exchange, no 3-index exchange tensor)"
+                    "{e}. Give linus more memory (memory_gib), or set jk \"rij_snk\" (RI-J with seminumerical \
+                     exchange, no 3-index exchange tensor)"
                 ),
                 linus_base::error::MemoryNeed::bytes(need as f64, budget as f64),
             ),
@@ -2894,9 +2894,8 @@ impl JkBuilder for DfJk {
             let t = Instant::now();
             let d: Vec<MatRef<'_, f64>> = req.dens.iter().map(|d| d.as_ref()).collect();
             out.j = self.coulomb(&d, par);
-            self.stats
-                .last
-                .push(("j".into(), t.elapsed().as_secs_f64()));
+            out.seconds.j = t.elapsed().as_secs_f64();
+            self.stats.last.push(("j".into(), out.seconds.j));
         }
         if let (true, Some(op)) = (req.want_k, self.xop) {
             // one-pass range-separated exchange (set_exchange_operator): out.k = a K + b K_LR
@@ -2923,9 +2922,8 @@ impl JkBuilder for DfJk {
                     k
                 }
             };
-            self.stats
-                .last
-                .push(("k".into(), t.elapsed().as_secs_f64()));
+            out.seconds.k = t.elapsed().as_secs_f64();
+            self.stats.last.push(("k".into(), out.seconds.k));
             return Ok(out);
         }
         if req.want_k {
@@ -2969,9 +2967,8 @@ impl JkBuilder for DfJk {
                 }
             };
             out.k = k;
-            self.stats
-                .last
-                .push(("k".into(), t.elapsed().as_secs_f64()));
+            out.seconds.k = t.elapsed().as_secs_f64();
+            self.stats.last.push(("k".into(), out.seconds.k));
         }
         Ok(out)
     }

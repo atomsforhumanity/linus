@@ -20,7 +20,7 @@ fn gradient(xyz: &str, grid: GridChoice) -> Vec<[f64; 3]> {
             xc: Some(grid),
             ..Default::default()
         },
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
         scf: linus::driver::ScfSettings {
             e_tol: Some(linus::driver::options::Auto::Value(1e-11)),
             g_tol: Some(linus::driver::options::Auto::Value(1e-9)),

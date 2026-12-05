@@ -459,7 +459,7 @@ mod device {
                 ("pack_derivs", self.pack_derivs),
                 ("metric", self.metric),
                 ("metric_host", self.metric_host),
-                ("aux_pairs", self.aux_pairs),
+                ("metric_aux_pairs", self.aux_pairs),
                 ("upload", self.upload),
                 ("kernels", self.kernels),
                 ("hermite", self.hermite),

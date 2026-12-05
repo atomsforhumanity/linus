@@ -227,8 +227,8 @@ def test_progress_events(water):
 
 
 def test_version_is_the_distributions():
-    """linus.__version__ and the program's version are the distribution's PEP 440 version (0.1.5
-    for Cargo's 0.1.5), the one qccompute records in provenance. The distribution is afh-linus,
+    """linus.__version__ and the program's version are the distribution's PEP 440 version (0.1.6
+    for Cargo's 0.1.6), the one qccompute records in provenance. The distribution is afh-linus,
     or afh-linus-cuda13 for the GPU build (`linus.GPU_BUILD`), with the same version."""
     import importlib.metadata
 
@@ -304,7 +304,7 @@ def test_cli_json_modes(cli, water, reference):
                                   check=True).stdout)
     assert r["energy"] == pytest.approx(ref.energy, abs=1e-10)
     assert np.shape(r["mo_coefficients_alpha"]) == (ref.calcinfo_nbasis, ref.calcinfo_nmo)
-    assert r["options"]["jk"] == {"kind": "df"}  # only the settings given; def2-universal-jkfit is in `resolved`
+    assert r["options"]["jk"] == {"kind": "df"}  # only the settings given; the auxiliary basis is in `resolved`
     assert r["resolved"]["settings"]["jk"]["aux"] == "def2-universal-jkfit" and "structure" in r
     bad = subprocess.run([cli, "--json"], input=json.dumps({**req, "metod": "hf"}), capture_output=True, text=True,
                          check=False)

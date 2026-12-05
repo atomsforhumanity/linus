@@ -2,7 +2,9 @@
 
 Each recipe comes in two forms that run the same calculation:
 
-- **CLI**: `linus mol.xyz [flags]` reads an XYZ file (Å) and prints a summary, or JSON with
+- **CLI**: the `linus` command-line program, which `pip install afh-linus` does not install (it
+  is built from the repository: [cli.md](cli.md#getting-the-command-line-program)).
+  `linus mol.xyz [flags]` reads an XYZ file (Å) and prints a summary, or JSON with
   `--json`. `linus request.json` or `linus --json < request.json` reads a JSON request instead:
   the molecule as the `structure` group (`xyz`, the text of an XYZ file in Å, or `symbols`/`numbers`
   and `geometry` in bohr, with `charge` and `multiplicity`), plus linus's settings
@@ -19,9 +21,11 @@ Each recipe comes in two forms that run the same calculation:
   multiplicity. `qccompute.compute(...)` runs the same input, or a list of them (linus is a
   qccompute program; [python.md](python.md#many-calculations-qccompute)).
 
-Everything is in atomic units (Eh, bohr, e·bohr). Python needs the package in a venv
-(`pip install afh-linus`, which brings qcdata, or `maturin develop --release` in
-`crates/linus-py`). The Python snippets assume
+Everything is in atomic units (Eh, bohr, e·bohr). Python needs the package in a virtual
+environment: `python3 -m venv .venv` (on Debian and Ubuntu after `apt install python3-venv`)
+and `pip install afh-linus`, which brings qcdata; or, with uv, `uv venv` and `uv pip install
+afh-linus` (a uv environment has no `pip`); or `maturin develop --release` in `crates/linus-py`
+for a build of the repository. The Python snippets assume
 
 ```python
 import linus
@@ -32,6 +36,13 @@ s = Structure.open("mol.xyz")
 The settings have the same names in both forms (`linus::CalcOptions`; the JSON request's keys,
 qcdata `keywords`). Three apply to every recipe:
 
+- **`threads`** (CLI `--threads N`): the threads of the calculation. Default `"auto"`: the
+  physical cores the process may use (its CPU affinity mask and cgroup CPU quota; SMT siblings
+  count once; on Apple silicon the performance cores), at most 8: linus scales well to 8 cores
+  and gains only about 2x more from 8 to 64 on molecules of 40-60 atoms. Set a number to use
+  more, or fewer on a shared machine; results are bitwise the same at any count (section 10).
+  The count used is in `resolved.settings.threads` and Python's `execution.threads`. Under a
+  qccompute runner, the runner's grant decides ([python.md](python.md#many-calculations-qccompute)).
 - **`memory_gib`** (CLI `--memory GIB`): the memory of the whole process: its peak resident
   memory stays within it. Every budget derives from it: the SCF's DF tensors up to 0.75 of it
   (less the PCM's matrices), the H-bar blocks of RI Hessians a quarter, the XC-kernel and response
@@ -48,9 +59,10 @@ qcdata `keywords`). Three apply to every recipe:
   SCF thresholds and dropped functions, the dispersion implied by the method, exact-integral
   and DF storage, memory budgets and their source, the response settings with the CPKS grid and
   the residuals reached, PCM preset and SMD smoothing, the backend that ran each kernel family,
-  and any `LINUS_*` debug variables that were set. Sizes and peak memory are in `resources` (Python:
+  and which of linus's own `LINUS_*` debug switches were set (`record.debug_env`: their values,
+  or for a path a digest of what it holds, never the path; [cli.md](cli.md#environment)). Sizes and peak memory are in `resources` (Python:
   `out.record["sizes"]`, `out.execution.peak_memory_gib`), seconds in `timings` (`out.execution.timings`;
-  `total` is the whole call).
+  `total` is the whole call; every key in [timings.md](timings.md)).
 - **Errors** are typed, with one vocabulary of kinds ([conventions.md](conventions.md#errors)).
   Python: `linus.InputError` (also a `ValueError`: bad settings, unknown basis set or
   functional), `UnsupportedError` (a `NotImplementedError`), `ResourceError` (a `MemoryError`),
@@ -134,10 +146,18 @@ va.frequencies, va.n_imaginary(), va.ir_intensities                 # cm^-1 (ima
 th.zero_point_energy, th.total.gibbs, th.gibbs_correction           # Eh
 ```
 
-Hessians use linus's second-derivative defaults unless set: grid `linus:3` (`auto`), the CPKS
-kernel on `linus:1` (meta-GGAs: `linus:2`), first-order XC grid response (as ORCA's analytic Hessian), RI-JK with the
-`auto` auxiliary basis (cc-pVTZ-jkfit, def2-universal-jkfit for elements it lacks), SCF to max
-|F_ai| < 1e-9. Hessians need `jk` exact or df. The `freq` settings: `freq.analysis`
+`va.frequencies` are the frequencies of every mode analysed; `va.vibrational_frequencies` (a
+qcdata property) leaves out the modes flagged `external` (translations and rotations). With
+linus's default `freq.projection` (`translations_rotations`) those are projected out before the
+analysis, so the two are the same; they differ with `freq.projection` `translations` or `none`.
+
+Hessians use the grid and auxiliary basis of energies and gradients, so the energy of a Hessian
+run is the energy run's (to 1e-10 Eh): grid `linus:3` (`auto`), RI-JK with the `auto` auxiliary
+basis (def2-universal-jkfit); their SCF converges to max |F_ai| < 1e-9. For the smallest RI
+error in frequencies set `jk.aux: "cc-pvtz-jkfit|def2-universal-jkfit"` (cc-pVTZ-jkfit, with
+def2-universal-jkfit for the elements it lacks: 0.18-0.26 cm⁻¹ against 0.61-0.78 on the lactide
+benchmarks). Their own settings: the CPKS kernel on `linus:1` (meta-GGAs:
+`linus:2`) and first-order XC grid response (as ORCA's analytic Hessian). Hessians need `jk` exact or df. The `freq` settings: `freq.analysis`
 (`harmonic`, `off`), `freq.thermo` (`rrho` default, `qrrho`, `qrrho-hg`, `quasiharmonic`, `off`),
 `freq.temperature` (a list gives one thermochemistry per temperature), `freq.pressure`,
 `freq.concentration`, `freq.scale`, and the rest by `--set` (`--set freq.symmetry_number=2`,
@@ -224,7 +244,7 @@ Hessian's response time; with `backend: "gpu"` its pair sums run on the device. 
 
 | `jk` | What | When | Measured (linus, 8 cores) |
 |---|---|---|---|
-| `df` (default) | RI-JK, one auxiliary basis (`aux`, default `auto`: def2-universal-jkfit; cc-pVTZ-jkfit for Hessians) | production up to ~1100 basis functions; Hessians | ωB97X-D3BJ energy / gradient (s): L-lactide SVP 0.9 / 1.6, 39-atom anion SVP 11.8 / 21.4, 61-atom TS SVP 37.6 / 62.5, L-lactide TZVP 3.3 / 5.5 |
+| `df` (default) | RI-JK, one auxiliary basis (`aux`, default `auto`: def2-universal-jkfit, for every calctype) | production up to ~1100 basis functions; Hessians | ωB97X-D3BJ energy / gradient (s): L-lactide SVP 0.9 / 1.6, 39-atom anion SVP 11.8 / 21.4, 61-atom TS SVP 37.6 / 62.5, L-lactide TZVP 3.3 / 5.5 |
 | `exact` | integral-direct four-center J and K (on a GPU: the device's J-engine and screened quartets, [gpu.md](gpu.md)) | small molecules, references, validation (RI-JK's error: energies 1e-5 to 1e-4 Eh, gradients ~1e-5 Eh/bohr, frequencies below 1 cm⁻¹); on a GPU, large molecules whose DF tensor does not fit | 61-atom TS, B3LYP/def2-TZVP gradient: 777 s (an untimed reference run on another CCD), against 103-153 s with RI-JK |
 | `rij_snk` (`--jk rij-snk`) | RI-J (def2-universal-jfit) + seminumerical (COSX) exchange on ORCA-like grids (`jk.k_grid` `cosx:2`) | large molecules (faster than RI-JK from about 1100-1200 basis functions), tight memory | same cases: 3.0 / 4.6, 19.2 / 26.4, 50.4 / 80.3, 10.4 / 14.9; 113-atom TS ωB97X-D3BJ/def2-TZVP energy 619 s against 1511 s for RI-JK |
 | `incore` | exact four-center integrals held in memory (`jk: "exact"` with `jk.exact_storage: "incore"`) | tests, tiny molecules | |
@@ -237,8 +257,10 @@ compressed storage is set: [Memory and storage modes](#memory-and-storage-modes)
 def2-TZVP 6-12 GB for the 39-atom anion (B3LYP / ωB97X-D3BJ) and 51 GiB per f64 tensor for the
 113-atom TS (ωB97X-D3BJ: 102 GiB for B and B^ω, 51 GiB one-sided, 36 GB one-sided in F40);
 RIJ+COSX needs 4-11 GB for the 39-, 61- and 113-atom cases. RIJ+COSX has no
-Hessians. For Hessians the `auto` auxiliary basis matters: its RI error in the lactide
-frequencies is 0.18-0.26 cm⁻¹ against 0.61-0.78 with def2-universal-jkfit.
+Hessians. The `auto` auxiliary basis, def2-universal-jkfit, serves every calctype: its RI error
+in energies and gradients is a third to a sixth of cc-pVTZ-jkfit's
+([grids.md](grids.md#why-one-default)); in the lactide frequencies it is 0.61-0.78 cm⁻¹ against
+cc-pVTZ-jkfit's 0.18-0.26, which `jk.aux: "cc-pvtz-jkfit|def2-universal-jkfit"` gives.
 
 The 3-index storage follows the memory budget
 ([Memory and storage modes](#memory-and-storage-modes)) and the `jk` settings: `jk.df_storage`
@@ -249,9 +271,9 @@ three-center integrals were computed, `integrals`). For example
 
 | `grid` | Use |
 |---|---|
-| `auto` (default) | PySCF level 3 for energies and gradients, `linus:3` for Hessians and frequencies |
-| `linus:2` | about half the points of PySCF level 3: 5-30% less wall time at twice the gradient error (39-atom anion: 38-44 µEh from the converged grid against 5-16 µEh) |
-| `linus:3`, `linus:4` | tight geometry optimizations (smallest gradient errors), Hessians |
+| `auto` (default) | `linus:3` for energies, gradients and Hessians alike |
+| `linus:2` | fewer points than `linus:3`, faster XC at a larger error ([grids.md](grids.md)): screening, relative energies |
+| `linus:4` | tight geometry optimizations and references (smallest grid errors) |
 | `pyscf:N`, `psi4`, `orca:N` | the same points as PySCF, Psi4 or ORCA (DefGrid1-3), to compare with those programs |
 
 Do not use `orca:2` for Hessians: it is too coarse for the lowest modes (off by more than
@@ -416,7 +438,7 @@ has every iteration (energy and its change, max and RMS |F_ai|, density change, 
 step, timings) and `scf.stability` the stability analyses, for diagnosis. An SCF that does not
 converge raises `linus.ConvergenceError` from a session request (`.frame` holds the unconverged
 result and its history; the message names the last |dE| and max |F_ai| and these remedies;
-`linus.compute` returns it as a failed output); the CLI exits
+`linus.compute` raises it too, with the failed `ProgramOutput` as `e.output`); the CLI exits
 with code 1 and, with `--json`, prints `{"success": false, ..., "scf": ...}` with the history.
 
 ## 9. On a GPU
@@ -466,6 +488,13 @@ same way, gives the same bits for the same input:
   and of the VV10 kernel's perturbation groups, which `memory_gib` (and for VV10 the thread count)
   sizes: a matrix product cut into such parts takes the kernel of the whole product (since 0.1.1;
   in 0.1.0 these results could change in their last bits with the grouping).
+
+The input is part of "the same input": a geometry written to an XYZ file and read back
+(qcdata's `Structure.to_xyz`, then `Structure.open`) goes through Å with a finite number of
+decimals, so its bohr positions can differ from the original ones in the last bits (4e-16 bohr
+on caffeine), and its energy then differs in the last bits from the one computed from the
+original numbers. Keep geometries as qcdata objects or JSON (shortest round-trip decimals) to
+reproduce results bit for bit.
 
 Four things can change the last bits, never more than round-off:
 

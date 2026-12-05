@@ -305,7 +305,7 @@ impl PcmScf {
         let t3 = std::time::Instant::now();
         self.timers.add("pcm_predict", (t1 - t0).as_secs_f64());
         self.timers
-            .add("pcm_potential_fock", (t2 - t1).as_secs_f64());
+            .add("pcm_predicted_fock", (t2 - t1).as_secs_f64());
         self.timers.add("pcm_solve", (t3 - t2).as_secs_f64());
         let ri = self.ri.as_mut().unwrap();
         ri.prev = Some((phi.clone(), c));

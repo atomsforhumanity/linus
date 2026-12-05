@@ -18,7 +18,7 @@ fn cpks_grid(method: &str) -> Option<GridChoice> {
         method: Some(method.into()),
         basis: Some("def2-svp".into()),
         jk: JkMethod::Exact.into(),
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
         ..Default::default()
     };
     let rep = Session::new(water(), o)

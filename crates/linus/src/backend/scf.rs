@@ -127,7 +127,7 @@ impl CalcContext {
     /// device J/K's setup runs mostly on the device: the host's setup runs beside it, each on
     /// its share of the session's threads ([`threads::split_beside`]; with one thread, and with
     /// the CPU's J/K, one after another), and the device kernels the J/K setup queues compile
-    /// after both, on all of the threads (timed as `jk_setup_kernels`, their count the resource
+    /// after both, on all of the threads (timed as `setup_kernels`, their count the resource
     /// `jk_setup_kernels_compiled`; a kernel it launches during its setup compiles the queue then). The shell pairs `pairs` are released once both
     /// are done (a device PCM's setup releases them after screening them).
     pub(crate) fn scf_setups(
@@ -176,7 +176,7 @@ impl CalcContext {
                 let host = host?;
                 // the kernels the J/K setup queued, on all of the session's threads
                 if let Some(d) = device {
-                    let n = timers.time("jk_setup_kernels", || d.compile_deferred_kernels())?;
+                    let n = timers.time("setup_kernels", || d.compile_deferred_kernels())?;
                     timers.resource("jk_setup_kernels_compiled", n as f64);
                 }
                 (host, jk)
@@ -196,7 +196,15 @@ impl CalcContext {
         // h = T + V (the device's, or the host's where the device declined), then the ECPs
         if let Some(job) = v {
             let v = match job {
-                Setup::Ready(j) => timers.time("one_electron_v_device", || j.compute())?,
+                Setup::Ready(j) => {
+                    let t = std::time::Instant::now();
+                    let v = j.compute();
+                    // part of the one-electron terms' time
+                    let secs = t.elapsed().as_secs_f64();
+                    timers.add("one_electron_v_device", secs);
+                    timers.add("one_electron", secs);
+                    v?
+                }
                 Setup::Declined(why) => Setup::Declined(why),
             };
             let (v, place, reason) = match v {
@@ -250,9 +258,13 @@ impl CalcContext {
     ) -> Result<HostParts, LinusError> {
         let (s, h, v) = if v_on_device {
             let (s, t) = timers.time("one_electron", || self.overlap_kinetic());
-            let job = timers.time("one_electron_v_pack", || {
-                self.nuclear_attraction(pairs, charges)
-            })?;
+            let t0 = std::time::Instant::now();
+            let job = self.nuclear_attraction(pairs, charges);
+            // part of the one-electron terms' time
+            let secs = t0.elapsed().as_secs_f64();
+            timers.add("one_electron_v_pack", secs);
+            timers.add("one_electron", secs);
+            let job = job?;
             (s, t, Some(job))
         } else {
             let (s, h) = timers.time("one_electron", || self.one_electron_no_ecp(pairs));

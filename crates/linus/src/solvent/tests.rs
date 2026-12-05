@@ -202,7 +202,7 @@ fn session_hessian_df_by_finite_differences() {
                 aux: "def2-universal-jkfit".into(),
             }
             .into(),
-            threads: Some(4),
+            threads: Some(crate::driver::options::Auto::Value(4)),
             solvent: Some(SolventSettings {
                 eps: Some(Some(7.4257)),
                 model: Some(model),
@@ -270,7 +270,7 @@ fn scf_modes_energy_gradient() {
                 aux: "def2-universal-jkfit".into(),
             }
             .into(),
-            threads: Some(threads),
+            threads: Some(crate::driver::options::Auto::Value(threads)),
             solvent: Some(SolventSettings {
                 eps: Some(Some(7.4257)),
                 model: Some(model),
@@ -409,7 +409,7 @@ fn scf_modes_energy_gradient() {
             k_grid: GridChoice::Linus { level: 1 },
         }
         .into(),
-        threads: Some(2),
+        threads: Some(crate::driver::options::Auto::Value(2)),
         solvent: Some(SolventSettings {
             eps: Some(Some(7.4257)),
             lebedev: Some(crate::driver::options::Auto::Value(110)),
@@ -568,7 +568,7 @@ fn pcm_polarizability_and_ir_intensities() {
                 xc: (method != "hf").then_some(GridChoice::Pyscf { level: 2 }),
                 ..Default::default()
             },
-            threads: Some(4),
+            threads: Some(crate::driver::options::Auto::Value(4)),
             solvent: Some(SolventSettings {
                 eps: Some(Some(7.4257)),
                 model: Some(model),

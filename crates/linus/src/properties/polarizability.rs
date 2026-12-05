@@ -19,6 +19,7 @@
 //! ([`crate::derivatives::hessian::HessianOptions::dipole_derivatives`]), whose stationary form
 //! needs its U^c.
 
+use crate::derivatives::hessian::add_cphf_setup;
 use crate::driver::ground::GroundState;
 use crate::driver::{CalcContext, Purpose, Session, UnconvergedResponse};
 use crate::properties::dipole::ElectricField;
@@ -26,7 +27,7 @@ use crate::two_electron::{ResponseRequest, ResponseUse};
 use faer::{Mat, Par};
 use linus_base::error::{LinusError, ResponseEnd, ResponseFailure};
 use linus_base::terms::ResponseJk;
-use linus_core::timing::Timers;
+use linus_core::timing::{Span, Timers};
 use linus_ints::DerivOrder;
 use linus_scf::reference::Reference;
 use linus_scf::response::operator::ResponseOperator;
@@ -78,8 +79,8 @@ impl CalcContext {
     /// that already serves these products ([`ResponseJk::serve`]: an IR run's Hessian's, kept
     /// alive past the Hessian with its stored exchange operator); None: one of its own, double
     /// precision. Timed as `pol_cphf` (its setup `pol_cphf_setup`), its products' J/K and XC
-    /// kernel as `pol_cphf_jk` and `pol_cphf_xc` (with the builder's and a device kernel's
-    /// phases as `pol_resp_*` and `pol_cphf_xc_dev_*`).
+    /// kernel as `pol_cphf_jk` (split into `_j`, `_k` and `_shared`, with the builder's phases
+    /// under them) and `pol_cphf_xc` (a device kernel's phases as `pol_cphf_xc_dev_*`).
     #[allow(clippy::needless_range_loop, reason = "indexes several arrays in step")]
     pub(crate) fn field_response(
         &self,
@@ -130,7 +131,12 @@ impl CalcContext {
         // (a device semilocal kernel for these products: larger blocks and its ground state
         // kept across the calls, crate::backend::gpu::xc::response_kernel; VV10's on top)
         let vv10 = self.vv10_kernel(xc, &co, "pol", timers)?;
-        let kernel = self.response_kernel(xc, vv10, &co, kernel_use, timers)?;
+        // the kernel's setup (a device kernel's) is part of the CPHF's setup
+        let t_kernel = std::time::Instant::now();
+        let mut kt = Timers::default();
+        let kernel = self.response_kernel(xc, vv10, &co, kernel_use, &mut kt)?;
+        add_cphf_setup(timers, "pol", None, t_kernel.elapsed().as_secs_f64());
+        timers.merge_under(&Span::new("pol_cphf_setup"), &kt);
         // the response operator (crate::response::operator): the J/K, the CPKS kernel and the
         // solvent's reaction field (crate::solvent)
         let operator = ResponseOperator::new(&co, jk, a_x)
@@ -145,26 +151,32 @@ impl CalcContext {
         let fu = sol.fu.expect("the solve keeps its products");
         let resid = problem.residuals(&rhs, &u, &fu, par);
         drop(fu);
-        // the products' phases: J/K and XC kernel (cphf_jk, cphf_xc, ...), the builder's own
-        // (resp_*) and a device kernel's (xc_dev_*), under pol_
+        // the products' phases: J/K (split into J, K and shared) and XC kernel (jk, xc, ...) and
+        // a device kernel's (xc_dev_*) under pol_cphf, the builder's own under pol_cphf_jk (its
+        // resources as pol_resp_*)
         let (jk, phases) = problem.into_parts();
         let builder = jk.timers();
         drop(jk);
         let device = kernel.as_ref().and_then(|k| k.device_timers());
-        for (prefix, t) in [
-            ("pol_", Some(phases)),
-            ("pol_", builder),
-            ("pol_cphf_", device),
+        for (span, t) in [
+            ("pol_cphf", Some(phases)),
+            ("pol_cphf_jk", builder),
+            ("pol_cphf", device),
         ] {
             for (k, v, _) in t.iter().flat_map(|t| &t.entries) {
-                timers.add(&format!("{prefix}{k}"), *v);
+                timers.add(Span::new(span).child(k).key(), *v);
             }
             for (k, v) in t.iter().flat_map(|t| &t.resources) {
-                timers.resource(&format!("{prefix}{k}"), *v);
+                let k = if span == "pol_cphf_jk" {
+                    format!("pol_{k}")
+                } else {
+                    format!("{span}_{k}")
+                };
+                timers.resource(&k, *v);
             }
         }
         if let Some(k) = &kernel {
-            k.record_vv10("pol_cphf", timers);
+            k.record_vv10("pol_cphf_xc", timers);
         }
         // f [U^c . b^d + U^c . r^d] per channel (crate::response::stationary), the second-order
         // assembly's GEMMs of the stacked matrices; symmetric at convergence
@@ -209,7 +221,10 @@ impl Session {
         let mut timers = Timers::default();
         let par = self.par();
         let pool = &self.cx.pool;
-        let xc = pool.install(|| self.cx.xc_on(gs.grid(), &mut timers))?;
+        // (a grid built here is the polarizability's: pol_grid)
+        let mut grids = Timers::default();
+        let xc = pool.install(|| self.cx.xc_on(gs.grid(), &mut grids))?;
+        timers.merge_under(&Span::new("pol"), &grids);
         let reference = gs.reference(pool, par);
         let fr = pool.install(|| {
             self.cx
@@ -281,7 +296,7 @@ mod tests {
                     xc: (method != "hf").then_some(crate::driver::GridChoice::Pyscf { level: 2 }),
                     ..Default::default()
                 },
-                threads: Some(4),
+                threads: Some(crate::driver::options::Auto::Value(4)),
                 scf: crate::driver::ScfSettings {
                     e_tol: Some(crate::driver::options::Auto::Value(1e-12)),
                     g_tol: Some(crate::driver::options::Auto::Value(1e-10)),

@@ -74,7 +74,6 @@ pub fn validate(
 pub(crate) fn scf_mode(
     calc: &CalcContext,
     so: &SolventSettings,
-    purpose: crate::driver::Purpose,
 ) -> Result<(PcmScfMode, Option<BasisSet>), LinusError> {
     // (an SCF for a response refuses the density-fitted PCM before it starts:
     // derivatives::capabilities)
@@ -82,7 +81,7 @@ pub(crate) fn scf_mode(
     if mode == PcmScfMode::Exact {
         return Ok((mode, None));
     }
-    let adef = calc.aux_basis(calc.plan.jk().aux().expect("density-fitted J"), purpose)?;
+    let adef = calc.aux_basis(calc.plan.jk().aux().expect("density-fitted J"))?;
     Ok((
         mode,
         Some(BasisSet::new(
@@ -127,7 +126,7 @@ pub(crate) fn check_dense_memory(
         format!(
             "the {} surface has {n} points: its dense matrices need {:.1} GiB while they are built, more than the \
              {:.1} GiB of the {} allow; use fewer points per sphere (solvent.lebedev, now up to {per_sphere}), give \
-             linus more memory (memory_gib, or --memory on the command line), or a smaller molecule",
+             linus more memory (memory_gib), or a smaller molecule",
             resolved.model.name(),
             need / GIB,
             limit as f64 / GIB,
@@ -179,7 +178,7 @@ pub(crate) fn open_environment(
     let resolved = so.resolve(&calc.mol.z).map_err(LinusError::Input)?;
     // the nuclear potential of the effective charges (Z minus ECP core electrons; an ECP has no
     // long-range part); radii come from the elements
-    let (mode, aux) = scf_mode(calc, so, setup.purpose)?;
+    let (mode, aux) = scf_mode(calc, so)?;
     let pcm = PcmSetup {
         resolved,
         mode,
@@ -315,7 +314,7 @@ impl CalcContext {
         let resolved = so.resolve(&self.mol.z).map_err(LinusError::Input)?;
         check_dense_memory(self, &resolved, &self.mol.positions)?;
         // derivatives need the exact surface integrals unless the SCF was the density-fitted PCM
-        let p = match scf_mode(self, so, gs.purpose())? {
+        let p = match scf_mode(self, so)? {
             (PcmScfMode::Df, aux) => PcmScf::with_mode(
                 resolved,
                 &self.mol.effective_z(),

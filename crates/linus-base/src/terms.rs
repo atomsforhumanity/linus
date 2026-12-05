@@ -27,7 +27,7 @@
 
 use crate::error::LinusError;
 use faer::{Mat, MatRef, Par};
-use linus_core::timing::Timers;
+use linus_core::timing::{JkSplit, Timers};
 use linus_ints::operator::Operator;
 
 // ------------------------------------------------------------------ J and K
@@ -90,6 +90,9 @@ pub struct JkOutput {
     /// energy is defined first and K is its derivative without being linear in D (compensated
     /// grid-K: K = K\[D0\] + K^grid\[D - D0\]). None: 1/2 D_k . K_k.
     pub k_energy: Option<Vec<f64>>,
+    /// The seconds of the build that went to J alone and to K alone (whole J or K passes, not
+    /// split by guess; zero where one pass produces both): the caller's `jk` timings.
+    pub seconds: JkSplit,
 }
 
 pub trait JkBuilder: Send {
@@ -172,8 +175,16 @@ pub trait ResponseJk: Send {
     fn release(&mut self);
     /// Rebuild what [`ResponseJk::release`] freed.
     fn restore(&mut self, par: Par);
-    /// The builder's own timers, if it keeps any (merged into the caller's report).
+    /// The builder's own timers, if it keeps any (merged into the caller's report under the
+    /// response's `<stage>_cphf_jk`: phases named by the part of the J/K they belong to, `j_*`,
+    /// `k_*` or `shared_*`).
     fn timers(&self) -> Option<Timers>;
+    /// The seconds of the last [`ResponseJk::fock_occ`] that went to J alone and to K alone
+    /// (whole J or K passes; the rest of the call is shared). Default: none told apart (all
+    /// shared).
+    fn last_seconds(&self) -> JkSplit {
+        JkSplit::default()
+    }
     /// Go on serving the products of another response of the same occupied orbitals and
     /// exchange (an IR run's electric-field CPHF after its Hessian's), recorded in
     /// `resolved.record.backend.response` under `purpose` from here on, with its own timers from zero:
@@ -357,7 +368,7 @@ pub trait EnvironmentTerm: Send {
 /// first-order density (one channel: a closed shell, dD = 2 dD_alpha; two: the spins summed),
 /// as `[s][k]` (n x nocc_s). Implemented by the solvent (the solvent's `PcmScf`).
 pub trait EnvironmentResponse: Send + Sync {
-    /// The timer of its products in the operator's timers (for example `cphf_solvent`).
+    /// The timer of its products in the operator's timers (for example `solvent`).
     fn timer(&self) -> &'static str;
 
     /// The products for the occupied orbitals `c_occ[s]` of the channels.

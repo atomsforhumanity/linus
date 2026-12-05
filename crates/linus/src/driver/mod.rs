@@ -248,17 +248,16 @@ impl CalcContext {
         })
     }
 
-    /// The auxiliary basis `aux` of `jk` for an SCF converged for `purpose` ("auto" resolved by
-    /// the purpose; composites "a|b" merged).
-    pub fn aux_basis(&self, aux: &AuxBasis, purpose: Purpose) -> Result<BasisDef, LinusError> {
-        self.plan.load_basis(aux.for_purpose(purpose))
+    /// The auxiliary basis `aux` of `jk` ("auto" resolved; composites "a|b" merged).
+    pub fn aux_basis(&self, aux: &AuxBasis) -> Result<BasisDef, LinusError> {
+        self.plan.load_basis(aux.resolved())
     }
 
-    /// The auxiliary basis set `aux` for `purpose` placed on the atoms, checked (every element
+    /// The auxiliary basis set `aux` placed on the atoms, checked (every element
     /// present, angular momentum at most [`MAX_L_AUX`]): the geometry's
     /// ([`crate::context::IntegralContext::aux`]), loaded and placed once for all its phases.
-    pub fn aux_set(&self, aux: &AuxBasis, purpose: Purpose) -> Result<Arc<BasisSet>, LinusError> {
-        let name = aux.for_purpose(purpose);
+    pub fn aux_set(&self, aux: &AuxBasis) -> Result<Arc<BasisSet>, LinusError> {
+        let name = aux.resolved();
         self.integrals.aux(name, || {
             let adef = self.plan.load_basis(name)?;
             let b = BasisSet::new(&adef, &self.mol.z, &self.mol.positions, true)?;
@@ -496,7 +495,7 @@ impl CalcContext {
             .sum();
         Ok(ScfSetup {
             purpose,
-            grid: self.plan.grid(purpose),
+            grid: self.plan.grid(),
             memory: ScfMemory::new(self.plan.memory(), reserved, fixed),
         })
     }
@@ -624,7 +623,7 @@ impl Session {
         // the auxiliary basis of the energy (names, elements, angular momentum) and the
         // dispersion parameters and elements, before any SCF
         let aux = match cx.plan.jk().aux() {
-            Some(aux) => Some(cx.aux_set(aux, Purpose::Energy)?),
+            Some(aux) => Some(cx.aux_set(aux)?),
             None => None,
         };
         // the device kernels' coverage of the basis sets, in the placement (D40)
@@ -708,15 +707,15 @@ impl Session {
         &self.cx.mol
     }
 
-    /// The auxiliary basis `aux` for `purpose`.
-    pub fn aux_basis(&self, aux: &AuxBasis, purpose: Purpose) -> Result<BasisDef, LinusError> {
-        self.cx.aux_basis(aux, purpose)
+    /// The auxiliary basis `aux` ("auto" resolved).
+    pub fn aux_basis(&self, aux: &AuxBasis) -> Result<BasisDef, LinusError> {
+        self.cx.aux_basis(aux)
     }
 
-    /// The auxiliary basis set `aux` for `purpose` placed on the atoms, checked (every element
+    /// The auxiliary basis set `aux` placed on the atoms, checked (every element
     /// present, angular momentum at most [`MAX_L_AUX`]).
-    pub fn aux_set(&self, aux: &AuxBasis, purpose: Purpose) -> Result<BasisSet, LinusError> {
-        Ok((*self.cx.aux_set(aux, purpose)?).clone())
+    pub fn aux_set(&self, aux: &AuxBasis) -> Result<BasisSet, LinusError> {
+        Ok((*self.cx.aux_set(aux)?).clone())
     }
 
     /// Core Hamiltonian (with the ECPs) and overlap.
@@ -761,6 +760,12 @@ impl Session {
     /// Wall-clock seconds per phase (and resources) of the last calculation.
     pub fn timers(&self) -> &Timers {
         &self.timers
+    }
+
+    /// The threads the session's calculations run on (`threads`, `auto` resolved when it
+    /// opened).
+    pub fn threads(&self) -> usize {
+        self.cx.plan.threads()
     }
 
     /// The settings in effect (normalized).
@@ -819,7 +824,7 @@ impl Session {
     pub fn scf_grid(&self) -> GridChoice {
         match &self.ground {
             Some(g) => g.grid().clone(),
-            None => self.cx.plan.grid(Purpose::Energy),
+            None => self.cx.plan.grid(),
         }
     }
 
@@ -1193,10 +1198,10 @@ impl Session {
         timers.merge(&res.timers);
         if let Some(v) = &vv10 {
             // part of "xc": all of VV10, its pair sums, densities and potential matrices
-            timers.add("vv10", v.total());
-            timers.add("vv10_pairs", v.t_pairs);
-            timers.add("vv10_density", v.t_density);
-            timers.add("vv10_vmat", v.t_vmat);
+            timers.add("xc_vv10", v.total());
+            timers.add("xc_vv10_pairs", v.t_pairs);
+            timers.add("xc_vv10_density", v.t_density);
+            timers.add("xc_vv10_vmat", v.t_vmat);
         }
         // the whole SCF stage (setup, iterations, final energy); `total` is set per call
         timers.add("energy", t0.elapsed().as_secs_f64());
@@ -1275,28 +1280,14 @@ mod tests {
         assert_eq!(c.elements[&19], un.elements[&19]);
         assert!(!tz.elements.contains_key(&19));
         assert!(BasisDef::load_composite("def2-svp", &path).is_ok());
+        assert_eq!(AuxBasis::Auto.resolved(), AUX_DEFAULT);
+        assert_eq!(AuxBasis::from("AUTO").resolved(), AUX_DEFAULT);
+        assert_eq!(AuxBasis::from("cc-pvqz-jkfit").resolved(), "cc-pvqz-jkfit");
+        // linus's own grid family, never another program's, unless set
+        assert_eq!(GridChoice::Auto.resolved(), GridChoice::DEFAULT);
+        assert!(matches!(GridChoice::DEFAULT, GridChoice::Linus { .. }));
         assert_eq!(
-            AuxBasis::Auto.for_purpose(Purpose::Energy),
-            AUX_ENERGY_DEFAULT
-        );
-        assert_eq!(
-            AuxBasis::from("AUTO").for_purpose(Purpose::Hessian),
-            AUX_HESSIAN_DEFAULT
-        );
-        assert_eq!(
-            AuxBasis::from("cc-pvqz-jkfit").for_purpose(Purpose::Hessian),
-            "cc-pvqz-jkfit"
-        );
-        assert_eq!(
-            GridChoice::Auto.for_purpose(Purpose::Gradient),
-            GridChoice::ENERGY_DEFAULT
-        );
-        assert_eq!(
-            GridChoice::Auto.for_purpose(Purpose::Hessian),
-            GridChoice::HESSIAN_DEFAULT
-        );
-        assert_eq!(
-            GridChoice::Pyscf { level: 4 }.for_purpose(Purpose::Hessian),
+            GridChoice::Pyscf { level: 4 }.resolved(),
             GridChoice::Pyscf { level: 4 }
         );
     }

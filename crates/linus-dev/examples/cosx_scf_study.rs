@@ -77,7 +77,7 @@ fn main() {
             xc: Some(GridChoice::Orca { defgrid: 2 }),
             ..Default::default()
         },
-        threads: Some(nt),
+        threads: Some(linus::driver::options::Auto::Value(nt)),
         ..Default::default()
     };
     let calc = Session::new(mol.clone(), o).unwrap();
@@ -90,7 +90,7 @@ fn main() {
         let n = basis.nbf;
         let pairs = PairSet::build(basis, PairOptions::default());
         let (s, h) = calc.one_electron(&pairs);
-        let auxb = linus_ints::BasisSet::new(&calc.aux_basis(&"def2-universal-jfit".into(), calc.scf_purpose()).unwrap(), &mol.z, &mol.positions, true).unwrap();
+        let auxb = linus_ints::BasisSet::new(&calc.aux_basis(&"def2-universal-jfit".into()).unwrap(), &mol.z, &mol.positions, true).unwrap();
         let levels: Vec<u8> = std::env::var("LEVELS").unwrap_or("1,2,3".into()).split(',').map(|x| x.parse().unwrap()).collect();
         let levels = [levels[0], levels[1], levels[2]];
         let mut copts = CosxConfig::scf();

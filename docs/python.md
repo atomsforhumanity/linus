@@ -18,9 +18,13 @@ follows that order: the command line, `compute` and `Session`, then many calcula
 ## Installing
 
 Two distributions of the same version install the package `linus`; install one of them, not
-both (as with CuPy's per-CUDA packages):
+both (as with CuPy's per-CUDA packages). They install the Python package only: there is no
+`linus` command after `pip install` (the command-line program is built from the repository,
+[cli.md](cli.md#getting-the-command-line-program); everything it does, Python does with
+`linus.compute` and `linus.Session`).
 
 ```bash
+python3 -m venv .venv && . .venv/bin/activate    # on Debian/Ubuntu: apt install python3-venv first
 pip install afh-linus             # the CPU build
 pip install afh-linus-cuda13      # the same with the GPU backend (NVIDIA GPUs, CUDA 13)
 pip install qccompute             # runners: lists, a result store, workers
@@ -34,20 +38,17 @@ pip install qccompute             # runners: lists, a result store, workers
   toolkit's `lib64` on the loader path, or `LD_LIBRARY_PATH`). Without them, `backend: "cpu"`
   (the default) and `"auto"` still run on the CPU, and `"gpu"` fails with a `backend` error that
   names what is missing.
+- With [uv](https://docs.astral.sh/uv/), whose environments have no `pip`: `uv venv` and
+  `uv pip install afh-linus` (or `uv add afh-linus` in a uv project).
 - `linus.GPU_BUILD` says which one is installed: True in `afh-linus-cuda13`, False in
   `afh-linus` (`linus.__version__` is the same in both).
 - Both are wheels for Linux x86-64 with glibc 2.28 or newer (manylinux_2_28) and CPython 3.11 or
   newer (abi3), with the basis sets inside. They need numpy, pydantic and qcdata 0.24; qccompute
   0.23 runs linus as the program `linus`.
 
-## The command line
+## The input, and the command line
 
-The same calculation from a shell, with the result as JSON ([cli.md](cli.md) has every option and
-result key):
-
-```bash
-linus water.xyz --method b3lyp-d3bj --basis def2-svp --jk df --grad --threads 8 --json
-```
+A calculation is a `qcdata.ProgramInput`:
 
 ```python
 import numpy as np
@@ -56,13 +57,34 @@ import qcdata, linus
 water = qcdata.Structure.open("water.xyz")        # Å in the file, bohr in memory
 inp = qcdata.ProgramInput(program="linus", calctype="gradient", structure=water,
                           model={"method": "b3lyp-d3bj", "basis": "def2-svp"},
-                          keywords={"jk": "df", "threads": 8})
+                          keywords={"jk": "df"})
+```
+
+The command-line program, if you built it ([cli.md](cli.md#getting-the-command-line-program); pip
+does not install it), runs the same calculation from a shell, with the result as JSON:
+
+```bash
+linus water.xyz --method b3lyp-d3bj --basis def2-svp --jk df --grad --json
 ```
 
 The model holds the method and the basis set; the keywords hold every other setting, with
 groups as dicts (`{"scf": {"convergence": "tight"}, "freq": {"thermo": "qrrho"}}`). A setting
 linus does not know is an error with a suggestion, and so is a setting that cannot take effect
-(a `grid` for Hartree-Fock, `freq` settings without a Hessian).
+(a `grid` for Hartree-Fock, `freq` settings without a Hessian). `linus.default_options()` lists
+every setting at its default, `linus.settings_schema()` describes each one.
+
+- **Threads.** `threads` defaults to `"auto"`: the physical cores this process may use (its CPU
+  affinity mask and cgroup CPU quota; SMT siblings count once; on Apple silicon the performance
+  cores), at most 8. linus scales well to 8 cores and gains only about 2x more from 8 to 64; set
+  `threads` to a number to use more, or fewer on a shared machine. The count used is
+  `out.execution.threads` and `out.resolved.settings["threads"]` (`out.resolved.reasons`: which
+  probe gave it). Results are bitwise the same at any count. Under a qccompute runner the runner
+  decides instead ([Threads](#many-calculations-qccompute)).
+- **The same grid and auxiliary basis for every calctype.** An energy, a gradient and a Hessian of
+  one molecule resolve the same XC grid (`linus:3`, linus's own) and auxiliary basis
+  (`def2-universal-jkfit`), so the energy is the same whichever you ask for, to 1e-10 Eh (the SCF
+  thresholds stay the calctype's: a Hessian converges its SCF further than an energy needs, which
+  moves the energy by about 1e-11 Eh; [grids.md](grids.md)). To compare with PySCF on its grid, set `grid: "pyscf:3"`.
 
 ## One calculation: `linus.compute`
 
@@ -72,8 +94,8 @@ out.results.energy, out.results.gradient # Eh, Eh/bohr (natoms x 3)
 out.results.energy_components            # nuclear repulsion, one-electron, Coulomb, exchange, XC, dispersion, solvation
 out.resolved.settings                    # every setting the run used, `auto`s resolved (`out.resolved.reasons`: why)
 out.record["scf"]["history"]             # the run record: SCF iterations, probes, memory plan, backend, sizes
-out.execution.timings, out.execution.threads, out.execution.peak_memory_gib
-out.execution.cpu_model, out.execution.libc, out.execution.devices   # where it ran (the GPU's name, if any)
+out.execution.timings, out.execution.threads, out.execution.peak_memory_gib   # seconds per phase (docs/timings.md)
+out.execution.devices                    # the GPU it ran on, if any (cpu_model and libc: set by a runner, None here)
 out.logs                                 # with output.verbose: the SCF's progress (never printed in process)
 ```
 
@@ -263,7 +285,9 @@ with qccompute.Runner(threads=16, gpus=["0"]) as runner:
 ```
 
 - **Threads**: a calculation runs on its `threads` keyword, else on the count its runner gives it
-  capped at 8 (one CCD; a direct `linus.compute` without the keyword runs on 1). Results are
+  capped at 8 (one CCD), else on 1 when the runner grants no threads. linus's own default
+  (`"auto"`, the machine's physical cores) applies only to a direct `linus.compute`,
+  `linus.Session` or the command line, so a runner that packs many jobs on a node keeps doing so. Results are
   bitwise the same at every thread count. How a runner sets the count (a list's share, a session's,
   1 for a calculation given GPUs) is qccompute's
   [Threads](https://qccompute.docs.afh.org/next/threads/) page. A GPU calculation still does
@@ -457,15 +481,15 @@ request or the failed `output` of `linus.compute`. `Session.compute_many` raises
 
 | class | also a | kind | when |
 |---|---|---|---|
-| `InputError` | `ValueError` | `input`, `basis` | settings, a molecule or a request linus cannot run as given; codes `unknown_key`, `not_applicable`, `no_effect`, `session_closed` |
-| `UnsupportedError` | `NotImplementedError` | `unsupported` | a valid request linus does not implement (an RIJCOSX Hessian, ROHF, a calctype other than energy, gradient, hessian) |
+| `InputError` | `ValueError` | `input`, `basis` | settings, a molecule or a request linus cannot run as given; codes `unknown_key`, `not_applicable`, `no_effect`, `out_of_range` (`threads`), `ambiguous_value` (`dispersion: "d3"`), `session_closed`, else `invalid_value` (`basis_set` for a basis set file) |
+| `UnsupportedError` | `NotImplementedError` | `unsupported` | a valid request linus does not implement (an RIJCOSX Hessian, ROHF, a calctype other than energy, gradient, hessian; methods such as MP2, CCSD(T), double hybrids or TDDFT, named in the message with the [feature-request form](https://github.com/atomsforhumanity/linus/issues/new/choose)); code `not_implemented` |
 | `ConvergenceError` | | `convergence` | an SCF or a response did not converge (the frame has the SCF history) |
 | `ResourceError` | `MemoryError` | `resource` | not enough memory for the request as set up; codes `host_memory`, `device_memory`, with `error.details` `required_gib` and `available_gib` (both as the memory budget, `memory_gib` or `device_memory_gib`: resubmit with `required_gib`) |
-| `NumericalError` | `ArithmeticError` | `numerical` | non-finite energies, singular matrices |
-| `BackendError` | | `backend` | the GPU backend failed; code `device_lost` when it poisoned the device context |
+| `NumericalError` | `ArithmeticError` | `numerical` | non-finite energies, singular matrices; code `numerical_failure` |
+| `BackendError` | | `backend` | the GPU backend failed; code `device_lost` when it poisoned the device context, else `backend_failure` |
 
-A bug inside linus (a Rust panic) raises an internal error and closes that session; the process
-and its other sessions go on.
+A bug inside linus (a Rust panic) raises an internal error (code `internal_error`) and closes
+that session; the process and its other sessions go on. Every error carries a code.
 
 ## The API at a glance
 

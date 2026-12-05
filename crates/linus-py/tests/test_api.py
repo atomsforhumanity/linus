@@ -54,10 +54,10 @@ def test_result_is_consistent(b3lyp):
 
 def test_settings_and_defaults(water):
     out = linus.compute(program_input(water, method="b3lyp", threads=2))
-    assert out.success and out.warnings == [] and out.resolved.settings["grid"]["xc"] == "pyscf:3"
+    assert out.success and out.warnings == [] and out.resolved.settings["grid"]["xc"] == "linus:3"
     assert out.resolved.settings["threads"] == 2 and "method" not in out.resolved.settings
     d = linus.default_options()
-    # every setting at its default, "auto" where the calculation decides (tight thresholds for energies)
+    # every setting at its default, "auto" where the calculation decides
     assert d["scf"]["convergence"] == "auto" and d["scf"]["e_tol"] == "auto" and d["jk"]["kind"] == "df"
     assert d["scf"]["guess"] == "sad" and d["scf"]["max_iter"] == 288 and d["scf"]["soscf"] is False
     # DFT Hessians: first-order grid response by default (fixed grid only on request); one setting for it
@@ -263,10 +263,10 @@ def test_error_kinds_and_front_validation(water):
 
 
 def test_gradient_matches_finite_differences_and_hessian_is_wired(water):
-    # one grid for the gradient and the Hessian (the default grid depends on the calculation), and
-    # exact J/K (the default RI-JK's auxiliary basis depends on it too)
+    # the default grid, the same for the gradient, the Hessian and the energies of the finite
+    # differences; exact J/K and SCF thresholds tighter than the default for the differences
     kw = dict(method="b3lyp", basis="sto-3g", jk="exact", threads=4, scf={"e_tol": 1e-11, "g_tol": 1e-9})
-    with linus.Session(program_input(water, "hessian", grid=3, **kw)) as s:
+    with linus.Session(program_input(water, "hessian", **kw)) as s:
         g = s.compute(calctype="gradient").results.gradient
         hs = s.compute().results
         e_only = s.compute(calctype="energy").results

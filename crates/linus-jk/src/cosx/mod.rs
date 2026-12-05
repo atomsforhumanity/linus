@@ -1184,6 +1184,7 @@ impl JkBuilder for CosxK {
         if !req.want_k {
             return Ok(JkOutput::default());
         }
+        let t0 = std::time::Instant::now();
         let nd = req.dens.len();
         // move to the next grid once the density has nearly converged (unless the SCF decides:
         // switch_dmax = 0, see JkBuilder::next_approximation)
@@ -1229,6 +1230,7 @@ impl JkBuilder for CosxK {
                     j: vec![],
                     k,
                     k_energy: None,
+                    seconds: linus_core::timing::JkSplit::k(t0.elapsed().as_secs_f64()),
                 });
             }
         }
@@ -1243,6 +1245,7 @@ impl JkBuilder for CosxK {
             j: vec![],
             k,
             k_energy: None,
+            seconds: linus_core::timing::JkSplit::k(t0.elapsed().as_secs_f64()),
         })
     }
 }

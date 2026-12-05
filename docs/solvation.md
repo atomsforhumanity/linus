@@ -75,7 +75,7 @@ Solvent names: linus ships the CRC permittivities of the SMD solvents and about 
 liquids (`linus --list-solvents`, `linus.available_solvents()`); the rest of the CRC table
 (1303 liquids) resolves through qcref's copy where qcref is installed (the Python package finds
 it; the CLI reads `$LINUS_SOLVENT_TABLE`, the path of qcref's `data/solvents/crc.csv`), with the
-same rules and values, and `resolved.record.solvent.eps_table` then names the table.
+same rules and values, and `resolved.record.solvent.eps_table` then identifies the table (`sha256:` of the file, not its path).
 
 Options: `eps`, `name` (the solvent's name; needs the solvent database that comes with SMD), `model`,
 `preset`, `lebedev`, `discretization`, `radii` (Å per element before scaling, by symbol or
@@ -164,7 +164,7 @@ range-separated hybrid Hessians as well.
 Setup (surface, S, D, factorization) and the dense solves are small. The cost is the surface
 integrals over all shell pairs x points: per SCF iteration two dependent passes in the `exact`
 mode (`pcm_potential`, `pcm_fock` in the timings), one fused pass in the `predicted` mode
-(`pcm_potential_fock`, about the cost of the Fock pass alone), and the gradient's derivative
+(`pcm_predicted_fock`, about the cost of the Fock pass alone), and the gradient's derivative
 integrals (`grad_solvent_ints`). Energy + gradient with 8 cores, RIJ+COSX, C-PCM(THF), `pyscf`
 preset, beside ORCA 6.0.0 on the same 8 cores (8 MPI ranks; RIJCOSX with def2/J, DefGrid2,
 TightSCF, `CPCM(THF)`):

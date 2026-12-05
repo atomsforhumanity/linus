@@ -199,7 +199,7 @@ fn driver_energies_of_jk_methods_agree() {
                     linus::driver::options::Reference::Unrestricted
                 }
             }),
-            threads: Some(2),
+            threads: Some(linus::driver::options::Auto::Value(2)),
             scf: linus::driver::ScfSettings {
                 convergence: Some(linus::driver::options::Auto::Value(
                     linus::driver::ConvergencePreset::VeryTight,
@@ -276,7 +276,7 @@ fn hessians_of_range_separated_hybrids() {
                 xc: Some(GridChoice::Pyscf { level: 3 }),
                 ..Default::default()
             },
-            threads: Some(4),
+            threads: Some(linus::driver::options::Auto::Value(4)),
             ..Default::default()
         };
         Session::new(mol.clone(), o)

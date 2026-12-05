@@ -23,7 +23,7 @@ fn driver_matches_pyscf_and_accepts_responses() {
             nlc: Some(GridChoice::Pyscf { level: 1 }),
             ..Default::default()
         },
-        threads: Some(4),
+        threads: Some(crate::driver::options::Auto::Value(4)),
         scf: crate::driver::ScfSettings {
             convergence: Some(crate::driver::options::Auto::Value(
                 crate::driver::ConvergencePreset::VeryTight,

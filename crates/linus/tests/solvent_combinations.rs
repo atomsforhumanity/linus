@@ -29,7 +29,7 @@ fn opts(method: &str, jk: JkMethod, model: PcmModel) -> CalcOptions {
             xc: (method != "hf").then_some(GridChoice::Pyscf { level: 1 }),
             ..Default::default()
         },
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
         solvent: pcm(model, 7.4257),
         scf: linus::driver::ScfSettings {
             e_tol: Some(linus::driver::options::Auto::Value(1e-11)),

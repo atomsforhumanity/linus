@@ -148,9 +148,8 @@ pub fn df_gradient(
     if !with_k {
         // pure functionals: E_2e = 1/2 gamma^T V^-1 gamma is the RI-J energy; its gradient is
         // integral-direct in Hermite space (split-RI-J kernels, crate::two_electron::df::rij_gradient)
-        let t0 = std::time::Instant::now();
         let dm = Mat::from_fn(n, n, |i, j| dt[i * n + j]);
-        let g = crate::df::rij_gradient::rij_gradient(
+        return crate::df::rij_gradient::rij_gradient(
             basis,
             pairs,
             aux,
@@ -159,8 +158,6 @@ pub fn df_gradient(
             par,
             timers,
         );
-        timers.add("grad_df_3c", t0.elapsed().as_secs_f64());
-        return g;
     }
     let t0 = std::time::Instant::now();
     let ap = PairSet::aux(aux, PairOptions::with_order(DerivOrder::One));
@@ -181,10 +178,10 @@ pub fn df_gradient(
         "the metric of another auxiliary basis set"
     );
     let chol = metric.factor();
-    timers.add("grad_df_mo_metric", t0.elapsed().as_secs_f64());
+    timers.add("mo_metric", t0.elapsed().as_secs_f64());
     let ts = std::time::Instant::now();
     let mo = Mo3c::new(basis, pairs, aux3c);
-    timers.add("grad_df_mo_pairs", ts.elapsed().as_secs_f64());
+    timers.add("mo_pairs", ts.elapsed().as_secs_f64());
     // occupied orbitals row-major
     let cs: Vec<(usize, Vec<f64>)> = occ
         .iter()
@@ -281,9 +278,9 @@ pub fn df_gradient(
         }
     }
     drop(buf);
-    timers.add("grad_df_mo", t0.elapsed().as_secs_f64());
-    timers.add("grad_df_mo_ints", t_ints);
-    timers.add("grad_df_mo_half", t_half);
+    timers.add("mo", t0.elapsed().as_secs_f64());
+    timers.add("mo_ints", t_ints);
+    timers.add("mo_half", t_half);
     let t1 = std::time::Instant::now();
     // fit: c = V^-1 gamma, X~ = V^-1 X, Y~ = V^-1 Y by two triangular solves (V = L L^T) on a
     // column-major copy (in place on the row-major naux x o^2 layout faer's solves are slow;
@@ -398,8 +395,8 @@ pub fn df_gradient(
         &mut g2,
         &mut plan.workspace(),
     );
-    timers.add("grad_df_2c", t2c.elapsed().as_secs_f64());
-    timers.add("grad_df_fit", t1.elapsed().as_secs_f64());
+    timers.add("fit_2c", t2c.elapsed().as_secs_f64());
+    timers.add("fit", t1.elapsed().as_secs_f64());
     let t2 = std::time::Instant::now();
     // pass 2: 3-center derivative contractions per auxiliary block
     let mut g = g2;
@@ -427,7 +424,7 @@ pub fn df_gradient(
             timers,
         ),
     );
-    timers.add("grad_df_3c", t2.elapsed().as_secs_f64());
+    timers.add("3c", t2.elapsed().as_secs_f64());
     g
 }
 
@@ -471,7 +468,7 @@ fn pass2_lanes(
     // the pair layout of the 3-center kernel, before the G buffers
     let tp = std::time::Instant::now();
     plan3.prepare_gradient();
-    timers.add("grad_df_3c_pairs", tp.elapsed().as_secs_f64());
+    timers.add("3c_pairs", tp.elapsed().as_secs_f64());
     let mut ws3 = plan3.workspace(rayon::current_num_threads());
     let mut gk = vec![[0.0; 3]; plan3.natom()];
     let maxf2 = (G_BLOCK_BYTES / (8 * n2).max(1)).clamp(8, naux.max(8));
@@ -616,9 +613,9 @@ fn pass2_lanes(
             }
         }
     }
-    timers.add("grad_df_3c_build_g", t_g);
-    timers.add("grad_df_3c_kernel", t_k);
-    timers.add("grad_df_3c_erf", t_w);
+    timers.add("3c_build_g", t_g);
+    timers.add("3c_kernel", t_k);
+    timers.add("3c_erf", t_w);
     timers.resource("grad_df_3c_blocks", blocks2.len() as f64);
     g
 }

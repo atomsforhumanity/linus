@@ -50,7 +50,7 @@ fn session(mol: Structure, method: &str, edit: impl Fn(&mut CalcOptions)) -> Ses
             xc: (method != "hf").then_some(GridChoice::Pyscf { level: 3 }),
             ..Default::default()
         },
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
         scf: linus::driver::ScfSettings {
             convergence: Some(linus::driver::options::Auto::Value(
                 ConvergencePreset::Extreme,

@@ -30,7 +30,7 @@ crate::driver::schema::settings_group! {
     /// The implicit solvent: a polarizable continuum model with Gaussian surface charges
     /// (absent: gas phase). Shorthand: a solvent name or a permittivity.
     pub struct SolventSettings at "solvent." {
-        /// The solvent, by name (`--list-solvents`; the rest of the CRC table through
+        /// The solvent, by name (`linus.available_solvents()`, `linus --list-solvents`; the rest of the CRC table through
         /// `LINUS_SOLVENT_TABLE`): its permittivity and, for SMD, its descriptors.
         name: Option<String> = None, [common, model];
         /// The static permittivity (overrides the named solvent's; at least 1).
@@ -245,7 +245,7 @@ fn unknown_solvent(name: &str) -> String {
         .collect();
     let hint = linus_base::error::did_you_mean(&name.to_lowercase(), &names);
     format!(
-        "unknown solvent '{name}'.{hint} {} linus.available_solvents() and `linus --list-solvents` list the shipped ones (or give eps)",
+        "unknown solvent '{name}'.{hint} {} linus.available_solvents() lists the shipped ones in Python, `linus --list-solvents` on the command line (or give eps)",
         db::full_table_note()
     )
 }

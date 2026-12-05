@@ -34,7 +34,8 @@ def test_compute_returns_a_program_output_and_raises_failures():
     assert isinstance(out, qcdata.ProgramOutput) and out.success
     assert out.results.gradient.shape == (3, 3) and out.results.scf_iterations > 0
     assert out.record["warm_start"] is False and out.record["scf"]["guess"]["source"] == "sad"
-    assert "method" not in out.resolved.settings and out.execution.threads == 1
+    assert "method" not in out.resolved.settings and out.execution.threads == out.resolved.settings["threads"]
+    assert 1 <= out.execution.threads <= 8  # threads auto: the physical cores it may use, at most 8
     assert sum(out.results.energy_components.values()) == pytest.approx(out.results.energy, abs=1e-10)
     # decision 9: a failure raises a qcdata.ProgramError with the failed output
     bad = failure(inp(scf={"maxiter": 3}))
@@ -43,7 +44,7 @@ def test_compute_returns_a_program_output_and_raises_failures():
     # a calculation that ran and failed: its partial results, record and execution
     conv = failure(inp(scf={"max_iter": 2, "escalate": False}))
     assert conv.error.kind == "convergence" and conv.record["scf"]["history"]
-    assert conv.results.provenance.program_version == linus.__version__ and conv.execution.threads == 1
+    assert conv.results.provenance.program_version == linus.__version__ and conv.execution.threads == out.execution.threads
     # D41: a one-off declares its calctype only
     hess_only = failure(inp(response={"tol": 1e-6}))
     assert hess_only.error.code == "not_applicable"
@@ -140,7 +141,7 @@ def test_resources_and_given_orbitals():
 def test_threads_without_the_keyword_are_capped_at_8():
     """Under a grant of 32 threads (qc* decision 16) a calculation without the `threads` keyword
     runs on linus's 8 (the plan's `estimates.threads`), with the memory need of 8; an explicit
-    keyword runs as given. A direct call keeps the default of 1."""
+    keyword runs as given. A direct call takes linus's own default, the physical cores (at most 8)."""
 
     class Grant:
         threads, memory_gib = 32, None
@@ -159,7 +160,8 @@ def test_threads_without_the_keyword_are_capped_at_8():
     assert req32 > req8
     with linus.Session(inp(calctype="energy", threads=8), ctx=Grant()) as s:
         assert s.plan()["record"]["memory"]["required_gib"] == req8
-    assert linus.compute(inp(calctype="energy")).execution.threads == 1
+    direct = linus.compute(inp(calctype="energy"))
+    assert direct.execution.threads == direct.resolved.settings["threads"] and "threads" in direct.resolved.reasons
 
 
 def test_plan_and_program():

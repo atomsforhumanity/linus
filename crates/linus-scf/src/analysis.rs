@@ -440,6 +440,7 @@ mod tests {
                 j: req.dens.iter().map(z).collect(),
                 k: req.dens.iter().map(z).collect(),
                 k_energy: None,
+                seconds: Default::default(),
             })
         }
     }

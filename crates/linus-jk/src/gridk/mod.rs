@@ -553,11 +553,13 @@ impl JkBuilder for GridK {
         if !req.want_k {
             return Ok(JkOutput::default());
         }
+        let t0 = std::time::Instant::now();
         let b = self.build(req.dens, par)?;
         Ok(JkOutput {
             j: vec![],
             k: b.k,
             k_energy: Some(b.energy),
+            seconds: linus_core::timing::JkSplit::k(t0.elapsed().as_secs_f64()),
         })
     }
 

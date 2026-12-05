@@ -96,9 +96,9 @@ def timings(base=R):
                 continue
             if "timings" in r:
                 t = r["timings"]
-                vv = tget(t, "vv10", "grad_vv10", "nlc_grid")
-                ex = tget(t, "jk", "k_final", "grad_2e", "grad_cosx", "grad_rij")
-                xc = tget(t, "xc", "grad_xc") - tget(t, "vv10")
+                vv = tget(t, "xc_vv10", "grad_xc_vv10", "nlc_grid")
+                ex = tget(t, "jk", "k_final", "grad_2e")
+                xc = tget(t, "xc", "grad_xc") - tget(t, "xc_vv10")
                 print(f"| {d['mol']} | {d['basis']} | {d['method']} | {d['calc']} | {k} | {r['wall']:.1f} | {r['iterations']} | {ex:.1f} | {xc:.1f} | {vv:.1f} | {100 * vv / r['wall']:.1f}% | {r['energy']:.8f} |")
             else:
                 nl = f"NL grad {r['t_nl_gradient']:.1f}" if r.get("t_nl_gradient") else ""

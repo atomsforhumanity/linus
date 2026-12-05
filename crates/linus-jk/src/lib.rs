@@ -35,6 +35,8 @@ use rayon::prelude::*;
 pub struct DenseResponseJk {
     jk: Box<dyn JkBuilder>,
     occ: Vec<Mat<f64>>,
+    /// The last product's J/K seconds (the builder's).
+    last: linus_core::timing::JkSplit,
 }
 
 impl DenseResponseJk {
@@ -43,6 +45,7 @@ impl DenseResponseJk {
         DenseResponseJk {
             jk,
             occ: occ.iter().map(|c| c.to_owned()).collect(),
+            last: Default::default(),
         }
     }
 }
@@ -85,6 +88,7 @@ impl ResponseJk for DenseResponseJk {
             },
             par,
         )?;
+        self.last = out.seconds;
         drop(dens);
         // J of the total density of each perturbation (the sum of the channels' J)
         let jt: Vec<Mat<f64>> = match nch {
@@ -114,6 +118,10 @@ impl ResponseJk for DenseResponseJk {
 
     fn timers(&self) -> Option<linus_core::timing::Timers> {
         None
+    }
+
+    fn last_seconds(&self) -> linus_core::timing::JkSplit {
+        self.last
     }
 }
 
@@ -166,6 +174,7 @@ impl JkBuilder for IncoreJk {
         let mut out = JkOutput::default();
         for d in req.dens {
             let dv = linus_base::linalg::mat_to_rowmajor(d.as_ref());
+            let t = std::time::Instant::now();
             if req.want_j {
                 let jv: Vec<f64> = (0..n * n)
                     .into_par_iter()
@@ -179,6 +188,8 @@ impl JkBuilder for IncoreJk {
                     .collect();
                 out.j.push(mat_from_rowmajor(n, n, &jv));
             }
+            out.seconds.j += t.elapsed().as_secs_f64();
+            let t = std::time::Instant::now();
             if req.want_k {
                 let kv: Vec<f64> = (0..n * n)
                     .into_par_iter()
@@ -196,6 +207,7 @@ impl JkBuilder for IncoreJk {
                     .collect();
                 out.k.push(mat_from_rowmajor(n, n, &kv));
             }
+            out.seconds.k += t.elapsed().as_secs_f64();
         }
         Ok(out)
     }
@@ -220,7 +232,9 @@ impl JkBuilder for CompositeJk {
                 want_j: true,
                 want_k: false,
             };
+            let t = std::time::Instant::now();
             out.j = self.j.compute(&r, par)?.j;
+            out.seconds.j = t.elapsed().as_secs_f64();
         }
         if req.want_k {
             let r = JkRequest {
@@ -229,7 +243,9 @@ impl JkBuilder for CompositeJk {
                 want_j: false,
                 want_k: true,
             };
+            let t = std::time::Instant::now();
             let k = self.k.compute(&r, par)?;
+            out.seconds.k = t.elapsed().as_secs_f64();
             (out.k, out.k_energy) = (k.k, k.k_energy);
         }
         Ok(out)

@@ -335,6 +335,7 @@ mod tests {
                 j: d.clone(),
                 k: d,
                 k_energy: None,
+                seconds: Default::default(),
             })
         }
     }

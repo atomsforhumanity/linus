@@ -12,6 +12,7 @@
 //! gradient after the overlap, recorded). Timed as `grad_2e_setup` (`_pack`, `_device`) and
 //! `grad_2e` (with the device's `grad_2e_direct_j`, `grad_2e_direct_k`).
 
+use crate::backend::gpu::df::jk_part;
 use crate::backend::gpu::{device_error, setup};
 use crate::backend::Setup;
 use crate::derivatives::terms::{GradientInputs, GradientTerm, Lane};
@@ -20,9 +21,8 @@ use crate::driver::CalcContext;
 use linus_base::error::LinusError;
 use linus_base::linalg::mat_to_rowmajor;
 use linus_base::terms::exchange_parts;
-use linus_core::timing::Timers;
+use linus_core::timing::{JkSplit, Timers};
 use linus_gpu::direct::{DirectGradHost, DirectGradOptions, GpuDirectGrad, GradExchange};
-use linus_gpu::engine::Phases;
 use linus_gpu::Gpu;
 use linus_ints::operator::Operator;
 use std::sync::Arc;
@@ -72,9 +72,12 @@ impl GradientTerm for GpuExactGradient<'_> {
         let t0 = Instant::now();
         let host = DirectGradHost::new(&calc.basis, &pairs, opts, exchange);
         let t = t0.elapsed().as_secs_f64();
-        timers.add("grad_2e_setup_pack", t);
-        timers.add("grad_2e_setup", t);
-        timers.add("grad_2e", t);
+        // the setup serves the J and the K pass: shared (J's without exact exchange)
+        let with_k = a_x != 0.0;
+        let part = jk_part(with_k);
+        timers.add(&format!("grad_2e_{part}_setup_pack"), t);
+        timers.add(&format!("grad_2e_{part}_setup"), t);
+        timers.add_jk("grad_2e", t, JkSplit::default().of_request(true, with_k, t));
         Ok(match setup(Family::GradientJk, host)? {
             Setup::Ready(h) => {
                 self.host = Some(h);
@@ -111,9 +114,15 @@ impl GradientTerm for GpuExactGradient<'_> {
             Ok((eng, d))
         });
         let t_setup = t0.elapsed().as_secs_f64();
-        timers.add("grad_2e_setup_device", t_setup);
-        timers.add("grad_2e_setup", t_setup);
-        timers.add("grad_2e", t_setup);
+        let with_k = exchange_parts(self.xop).0 != 0.0;
+        let part = jk_part(with_k);
+        timers.add(&format!("grad_2e_{part}_setup_device"), t_setup);
+        timers.add(&format!("grad_2e_{part}_setup"), t_setup);
+        timers.add_jk(
+            "grad_2e",
+            t_setup,
+            JkSplit::default().of_request(true, with_k, t_setup),
+        );
         let (mut eng, dens) = match setup(Family::GradientJk, dens)? {
             Setup::Ready(x) => x,
             Setup::Declined(why) => return Ok(Setup::Declined(why)),
@@ -122,12 +131,17 @@ impl GradientTerm for GpuExactGradient<'_> {
             "grad_2e_setup_device_gib",
             eng.device_bytes() as f64 / 1073741824.0,
         );
-        let g = timers
-            .time("grad_2e", || eng.gradient(gpu, &dens, r.restricted))
+        // the J-engine's derivative pass and the exchange's (device times): J and K
+        let t0 = Instant::now();
+        let g = eng
+            .gradient(gpu, &dens, r.restricted)
             .map_err(|e| device_error(Family::GradientJk, e))?;
-        for (name, s) in eng.times().phases() {
-            timers.add(&format!("grad_2e_direct_{name}"), s);
-        }
+        let t = eng.times();
+        timers.add_jk(
+            "grad_2e",
+            t0.elapsed().as_secs_f64(),
+            JkSplit { j: t.j, k: t.k },
+        );
         Ok(Setup::Ready(g))
     }
 }

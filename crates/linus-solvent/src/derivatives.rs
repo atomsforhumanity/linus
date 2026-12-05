@@ -205,10 +205,10 @@ impl PcmScf {
 /// dD_s = A_s C_s^T + C_s A_s^T given by their factors `a[s][k]` and the occupied orbitals
 /// `c_occ[s]`, dV\[dD\] C_s as `[s][k]`, dV the solvent's Fock response to the total
 /// first-order density dD = sum_s w_s dD_s (one channel: a closed shell, w = 2; two: the spins,
-/// w = 1). Timed as `cphf_solvent`.
+/// w = 1). Timed as `solvent` (under the response: `hess_cphf_solvent`, `pol_cphf_solvent`).
 impl EnvironmentResponse for PcmScf {
     fn timer(&self) -> &'static str {
-        "cphf_solvent"
+        "solvent"
     }
 
     fn induced_fock_occ(

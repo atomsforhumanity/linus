@@ -49,7 +49,7 @@ const GIB: f64 = 1073741824.0;
 /// measured by size; one 8-thread job per CCD gives the best throughput. The plan's
 /// `estimates.threads`, and linus's own cap under a runner: a calculation given more threads and
 /// no `threads` keyword uses this many (qc* decision 16; Python's `linus.Session`).
-pub const THREADS_USED_WELL: usize = 8;
+pub const THREADS_USED_WELL: usize = linus_base::cpus::THREADS_AUTO_CAP;
 
 /// One estimate: its value, its relative error band and how it was made.
 #[derive(Clone, Debug, Serialize)]

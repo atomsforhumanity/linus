@@ -617,7 +617,6 @@ impl CalcContext {
         let mut why = |path: &str, r: String| {
             reasons.insert(path.to_string(), r);
         };
-        let purpose = run.purpose.name();
         let jk = self.plan.jk();
         // the default J/K switched to the device's exact one (`CalcContext::plan_jk`)
         if let Some(r) = self.plan.jk_switch() {
@@ -626,17 +625,13 @@ impl CalcContext {
         }
         // the J/K method
         if let Some(aux) = jk.aux() {
-            set(
-                &mut v,
-                "jk.aux",
-                Value::String(aux.for_purpose(run.purpose).into()),
-            );
+            set(&mut v, "jk.aux", Value::String(aux.resolved().into()));
             if o.jk.aux() == AuxBasis::Auto {
                 why(
                     "jk.aux",
                     match jk {
                         JkMethod::RijSnk { .. } => "auto: rij_snk's default".to_string(),
-                        _ => format!("auto: the {purpose} default"),
+                        _ => "auto: the default for every calctype".to_string(),
                     },
                 );
             }
@@ -683,6 +678,17 @@ impl CalcContext {
                     "auto: B and B^omega stored when both fit the budget, else one-sided".into(),
                 );
             }
+        }
+        // the threads: `auto` resolved when the session opened
+        set(&mut v, "threads", serde_json::json!(self.plan.threads()));
+        if let Some(source) = self.plan.threads_source() {
+            why(
+                "threads",
+                format!(
+                    "auto: the physical cores this process may use ({source}), at most {}",
+                    linus_base::cpus::THREADS_AUTO_CAP
+                ),
+            );
         }
         // the hardware
         let device = self.backend.device();
@@ -774,7 +780,10 @@ impl CalcContext {
         if self.is_dft() {
             set(&mut v, "grid.xc", grid_value(run.scf_grid));
             if xc == GridChoice::Auto {
-                why("grid.xc", format!("auto: the {purpose} default"));
+                why(
+                    "grid.xc",
+                    "auto: linus's own grid, the default for every calctype".into(),
+                );
             }
         }
         if self.method.vv10 {
@@ -819,6 +828,7 @@ impl CalcContext {
             // the tolerances carry it
             unset(&mut v, "scf.convergence");
             if !targeted && (o.scf.e_tol().is_auto() || o.scf.g_tol().is_auto()) {
+                let purpose = run.purpose.name();
                 why("scf.e_tol", format!("auto: the {purpose} default"));
                 why("scf.g_tol", format!("auto: the {purpose} default"));
             }

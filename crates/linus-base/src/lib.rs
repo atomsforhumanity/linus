@@ -6,7 +6,7 @@
 //!   the did-you-mean hints) and the SCF's convergence thresholds they report ([`convergence`]);
 //! - dense linear algebra ([`linalg`]), the only route to faer's products, solves and
 //!   factorizations (thread-count determinism; clippy.toml);
-//! - memory limits and probes ([`memory`]);
+//! - memory limits and probes ([`memory`]), and the cores a calculation may use ([`cpus`]);
 //! - a calculation's progress lines, to stderr or collected for the output's logs ([`progress`]);
 //! - the method families' terms ([`terms`]): the traits through which the SCF and the response
 //!   call the J/K, XC and environment families, so that the algorithms and the families are
@@ -18,6 +18,7 @@
 
 mod basis;
 pub mod convergence;
+pub mod cpus;
 pub mod error;
 pub mod linalg;
 pub mod memory;

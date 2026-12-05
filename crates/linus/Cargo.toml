@@ -31,6 +31,8 @@ rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# content digests of the files a path switch names (record.debug_env, the solvent table)
+sha2 = "0.10"
 
 [dev-dependencies]
 approx.workspace = true

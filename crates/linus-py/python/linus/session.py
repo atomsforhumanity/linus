@@ -91,7 +91,9 @@ def _calctype(c: Any) -> CalcType:
         raise InputError(f"unknown calctype {c!r}; linus computes the calctypes energy, gradient and hessian") from None
     if ct not in _RANK:
         raise UnsupportedError(f"linus computes the calctypes energy, gradient and hessian, not {ct.value} (programs "
-                               "with subprograms, such as qcopt, run optimizations, scans and paths over a session)")
+                               "with subprograms, such as qcopt, run optimizations, scans and paths over a session); "
+                               "ask for a calculation linus lacks on the feature-request form, "
+                               "https://github.com/atomsforhumanity/linus/issues/new/choose")
     return ct
 
 
@@ -143,7 +145,8 @@ def apply_grant(keywords: Mapping[str, Any], ctx: Any, warnings: list[ProgramWar
       out of the calculation key): the smaller of the keyword and the grant, or the grant when
       the keyword is unset or ``auto``, except that threads without the keyword are at most
       linus's own cap, the 8 it uses well (``estimates.threads``; qc* decision 16: a program may
-      use fewer threads where more don't help). A runner grants a memory keyword in place of its share,
+      use fewer threads where more don't help), and 1 without a threads grant: under a runner,
+      ``threads: "auto"`` (linus's default, the machine's physical cores) never applies. A runner grants a memory keyword in place of its share,
       at most what it has, so the grant is the keyword unless the runner capped it; a capped
       keyword warns (``resource_capped``). A memory grant comes before linus's own default (the
       cgroup limit or the RAM). Applied on every call: each `compute` and each session opens
@@ -158,8 +161,10 @@ def apply_grant(keywords: Mapping[str, Any], ctx: Any, warnings: list[ProgramWar
         return s
     for k in ("threads", "memory_gib", "device_memory_gib"):
         v = _grant(s.get(k), getattr(ctx, k, None), k, warnings)
-        if k == "threads" and v is not None and s.get(k) in (None, "auto"):
-            v = min(v, _linus.THREADS_USED_WELL)
+        if k == "threads" and s.get(k) in (None, "auto"):
+            # a runner's calculation: its grant (at most 8), or 1 without one; never linus's own
+            # default (the machine's cores), so that packing many jobs on a node is the runner's
+            v = 1 if v is None else min(v, _linus.THREADS_USED_WELL)
         if v is not None:
             s[k] = v
     backend = s.get("backend", {})
@@ -255,7 +260,7 @@ class Session:
         #: The calctypes the session may run.
         self.calctypes: frozenset[CalcType] = frozenset(CalcType(c) for c in self._engine.calctypes)
         options = self._engine.options
-        self._threads = int(options.get("threads") or _linus.default_options()["threads"])
+        self._threads = int(self._engine.threads)
         output = options.get("output") or {}
         self._outputs = frozenset(k for k in _OUTPUT_SETTINGS if output.get(k))
         self._shells = tuple(self._engine.basis_shells())

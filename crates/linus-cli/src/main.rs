@@ -535,7 +535,15 @@ fn summary(r: &Report) -> String {
     let mut set = vec![];
     let jk = &st["jk"];
     set.push(match jk.get("aux") {
-        Some(a) => format!("jk {} ({})", text(&jk["kind"]), text(a)),
+        // a composite "a|b": each element from the first set that has it
+        Some(a) => match text(a).split_once('|') {
+            Some((first, rest)) => format!(
+                "jk {} ({first}; the elements it lacks from {})",
+                text(&jk["kind"]),
+                rest.replace('|', ", then ")
+            ),
+            None => format!("jk {} ({})", text(&jk["kind"]), text(a)),
+        },
         None => format!("jk {}", text(&jk["kind"])),
     });
     if let Some(g) = jk.get("k_grid") {
@@ -566,7 +574,7 @@ fn summary(r: &Report) -> String {
         sci(&st["scf"]["e_tol"]),
         sci(&st["scf"]["g_tol"])
     ));
-    let threads = r.options.threads();
+    let threads = st["threads"].as_u64().unwrap_or(1);
     set.push(format!(
         "{threads} thread{}",
         if threads == 1 { "" } else { "s" }
@@ -893,9 +901,9 @@ mod tests {
     #[test]
     fn last_wins_and_requests() {
         let o = opts_of("--threads 2 --set threads=3").unwrap();
-        assert_eq!(o.threads(), 3);
+        assert_eq!(o.threads(), Auto::Value(3));
         let o = opts_of("--set threads=3 --threads 2").unwrap();
-        assert_eq!(o.threads(), 2);
+        assert_eq!(o.threads(), Auto::Value(2));
         let f = tmp(
             "o.json",
             r#"{"backend": "auto", "jk": {"aux": "def2-universal-jkfit"}}"#,
@@ -1004,7 +1012,7 @@ mod tests {
         .unwrap_or_else(|f| panic!("{}", f.msg));
         let v: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["calctype"], "gradient");
-        assert_eq!(v["settings"]["grid"]["xc"], "pyscf:3");
+        assert_eq!(v["settings"]["grid"]["xc"], "linus:3");
         assert_eq!(v["placement"]["xc"]["on"], "cpu");
         assert!(v.get("energy").is_none());
         let out = execute(&args("--list-settings scf")).unwrap_or_else(|f| panic!("{}", f.msg));

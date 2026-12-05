@@ -23,7 +23,7 @@
 //!   name, as `wb97x-d3bj`); [`CalcOptions::check`] rejects what the calculation cannot honour
 //!   before any expensive work.
 //! - The resolvers of `auto` settings ([`CalcOptions::grid_for`] per [`GridRole`],
-//!   [`AuxBasis::for_purpose`], [`CalcOptions::convergence_for`], [`CalcOptions::memory`]) live
+//!   [`AuxBasis::resolved`], [`CalcOptions::convergence_for`], [`CalcOptions::memory`]) live
 //!   here, next to the settings they resolve; the plan (`crate::driver::plan`) is their only
 //!   caller.
 
@@ -58,8 +58,8 @@ pub fn norm_key(s: &str) -> String {
 /// specification. Serialized as its string form (`"linus:3"`; [`GridChoice::label`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum GridChoice {
-    /// Chosen by the calculation (the default): [`GridChoice::ENERGY_DEFAULT`] for energies and
-    /// gradients, [`GridChoice::HESSIAN_DEFAULT`] for Hessians, frequencies and IR intensities.
+    /// linus's choice (the default): [`GridChoice::DEFAULT`], the same for energies, gradients
+    /// and Hessians.
     Auto,
     /// PySCF's grid of `level` (0-9).
     Pyscf {
@@ -179,17 +179,14 @@ impl<'de> Deserialize<'de> for GridChoice {
 }
 
 impl GridChoice {
-    /// Grid of energies and gradients unless set: PySCF's level 3 (the PySCF comparisons rely
-    /// on it; reviewed and kept on 2026-11-07). For speed, `GridChoice::Linus { level: 2 }` has
-    /// about half the points (5-30% less wall time) at twice the gradient error and a slightly
-    /// larger energy error (39-atom anion: 4e-5 vs 1.6e-5 Eh); see docs/grids.md.
-    pub const ENERGY_DEFAULT: GridChoice = GridChoice::Pyscf { level: 3 };
-    /// Grid of analytic Hessians, frequencies and IR intensities unless set: linus level 3
-    /// (SSF partitioning, Treutler-Ahlrichs radial grids, 434-point valence shells): harmonic
-    /// frequencies within 0.15 cm^-1 of the converged grid on the lactide benchmarks, at about
-    /// the points of PySCF's level 3, which is off by up to 1.7 cm^-1 there
-    /// (bench/results/2026-11-07-hess-accuracy).
-    pub const HESSIAN_DEFAULT: GridChoice = GridChoice::Linus { level: 3 };
+    /// The XC grid unless set, of energies, gradients and Hessians alike (so that an energy is
+    /// the same number whichever of them computes it): linus level 3 (SSF partitioning,
+    /// Treutler-Ahlrichs radial grids, 434-point valence shells). Built for second derivatives:
+    /// harmonic frequencies within 0.15 cm^-1 of the converged grid on the lactide benchmarks
+    /// (bench/results/2026-11-07-hess-accuracy), where PySCF's level 3 is off by up to 1.7
+    /// cm^-1; energies and gradients as accurate as PySCF's level 3 at fewer points
+    /// (docs/grids.md). linus never uses another program's grid unless it is set.
+    pub const DEFAULT: GridChoice = GridChoice::Linus { level: 3 };
     /// Grid of the CPKS XC kernel on linus's XC grids (the default one among them, [`kernel_grid_for`]):
     /// linus level 1 (about a quarter of the points). The kernel's grid error barely reaches the frequencies (L-lactide
     /// B3LYP: kernel on linus:1 or ORCA-like DefGrid1 instead of the SCF grid changes them by
@@ -277,19 +274,18 @@ impl GridChoice {
         }
     }
 
-    /// The grid a calculation for `purpose` uses (resolves [`GridChoice::Auto`]).
-    pub fn for_purpose(&self, purpose: Purpose) -> GridChoice {
-        match (self, purpose) {
-            (GridChoice::Auto, Purpose::Hessian) => GridChoice::HESSIAN_DEFAULT,
-            (GridChoice::Auto, _) => GridChoice::ENERGY_DEFAULT,
-            (g, _) => g.clone(),
+    /// The grid a calculation uses ([`GridChoice::Auto`] resolved to [`GridChoice::DEFAULT`]).
+    pub fn resolved(&self) -> GridChoice {
+        match self {
+            GridChoice::Auto => GridChoice::DEFAULT,
+            g => g.clone(),
         }
     }
 
-    /// The grid specification ([`GridChoice::Auto`]: that of energies).
+    /// The grid specification ([`GridChoice::Auto`]: [`GridChoice::DEFAULT`]'s).
     pub fn spec(&self) -> GridSpec {
         match self {
-            GridChoice::Auto => GridChoice::ENERGY_DEFAULT.spec(),
+            GridChoice::Auto => GridChoice::DEFAULT.spec(),
             GridChoice::Pyscf { level } => GridSpec::pyscf(*level),
             GridChoice::Linus { level } => GridSpec::linus(*level),
             GridChoice::Orca { defgrid } => GridSpec::orca_defgrid(*defgrid),
@@ -340,7 +336,7 @@ pub fn nlc_grid_for(nlc: &GridChoice, xc: &GridChoice) -> GridChoice {
 }
 
 /// The CPKS kernel's grid (`grid.kernel`) of a Hessian whose XC grid is `xc` (resolved: `auto` is
-/// [`GridChoice::HESSIAN_DEFAULT`]): `kernel` unless it is `Auto`. `Auto` follows the XC grid's
+/// [`GridChoice::DEFAULT`]): `kernel` unless it is `Auto`. `Auto` follows the XC grid's
 /// family, as [`nlc_grid_for`] does, and never whether `grid.xc` was given (decision F5): a
 /// reference program's grid (PySCF levels, ORCA's DefGrids, Psi4) is the kernel's too, as in that
 /// program; linus's grids and full specifications give [`GridChoice::CPKS_DEFAULT`], or
@@ -430,8 +426,7 @@ pub enum JkMethod {
     RijCgk { aux: AuxBasis, k_grid: GridChoice },
 }
 
-/// An auxiliary basis setting: `"auto"` (chosen by the calculation's purpose,
-/// [`AuxBasis::for_purpose`]) or a basis set name (`"a|b"`: a composite, each element from the
+/// An auxiliary basis setting: `"auto"` (linus's default, [`AuxBasis::resolved`]) or a basis set name (`"a|b"`: a composite, each element from the
 /// first set that has it). Serialized as the string.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuxBasis {
@@ -448,13 +443,11 @@ impl AuxBasis {
         }
     }
 
-    /// The basis set a calculation for `purpose` uses ([`AUX_ENERGY_DEFAULT`] or
-    /// [`AUX_HESSIAN_DEFAULT`] for `auto`).
-    pub fn for_purpose(&self, purpose: Purpose) -> &str {
-        match (self, purpose) {
-            (AuxBasis::Auto, Purpose::Hessian) => AUX_HESSIAN_DEFAULT,
-            (AuxBasis::Auto, _) => AUX_ENERGY_DEFAULT,
-            (AuxBasis::Named(n), _) => n,
+    /// The basis set a calculation uses ([`AUX_DEFAULT`] for `auto`, whatever the calctype).
+    pub fn resolved(&self) -> &str {
+        match self {
+            AuxBasis::Auto => AUX_DEFAULT,
+            AuxBasis::Named(n) => n,
         }
     }
 }
@@ -620,9 +613,10 @@ settings_group! {
         /// with it ([gpu.md](gpu.md); `resolved.reasons["jk.kind"]`).
         kind: JkKind = JkKind::Df, [common, approximation];
         /// The auxiliary basis of `df` and of the J of `rij_snk` and `rij_cgk`. `auto`:
-        /// def2-universal-jkfit for energies and gradients, `cc-pvtz-jkfit|def2-universal-jkfit`
-        /// for Hessians (df, rij_cgk); def2-universal-jfit (rij_snk). `"a|b"` takes each element
-        /// from the first set that has it.
+        /// def2-universal-jkfit for every calctype (df, rij_cgk); def2-universal-jfit (rij_snk).
+        /// `"a|b"` is a composite: each element from the first set that has it
+        /// (`cc-pvtz-jkfit|def2-universal-jkfit`: cc-pVTZ-jkfit's smaller RI error in frequencies,
+        /// def2-universal-jkfit for the elements cc-pVTZ-jkfit lacks).
         aux: AuxBasis = AuxBasis::Auto, [common, approximation];
         /// The grid of `rij_snk`'s seminumerical exchange: `cosx:N` (ORCA-like COSX grids of
         /// DefGrid N), `gridx:A,B,C` (COSX grid levels of the first and last SCF iterations and
@@ -1083,7 +1077,13 @@ pub fn parse_dispersion(s: &str) -> Result<Option<Dispersion>, LinusError> {
     Ok(Some(match k.as_str() {
         "none" | "" => return Ok(None),
         "d3bj" => Dispersion::D3bj,
-        "d3" => return Err(LinusError::Input(D3_AMBIGUOUS.into())),
+        "d3" => {
+            return Err(LinusError::Setting {
+                code: "ambiguous_value",
+                path: "dispersion".into(),
+                message: D3_AMBIGUOUS.into(),
+            })
+        }
         "d3bj-atm" | "d3bjatm" | "d3bj-abc" | "d3bjabc" => Dispersion::D3bjAtm,
         "d4" => Dispersion::D4,
         "d3zero" | "d3-zero" | "d30" | "d3-0" | "zero" | "d3zero-atm" | "d3m" | "d3mbj" | "d3-m" => {
@@ -1580,10 +1580,9 @@ settings_group! {
     /// The grids of DFT: the XC quadrature, VV10's and the CPKS kernel's. Shorthand: a grid,
     /// the XC grid (`"linus:3"`, or a PySCF level).
     pub struct GridSettings at "grid." {
-        /// The XC quadrature of the SCF, gradients and Hessians: a PySCF level `N`/`pyscf:N`
-        /// (0-9), `linus:N` (1-4), `orca:N` (ORCA 6.0.0's DefGrid 1-3), `psi4`, or a grid's full
-        /// specification `{"kind": "spec", ...}`. `auto`: pyscf:3 for energies and gradients,
-        /// linus:3 for Hessians.
+        /// The XC quadrature of the SCF, gradients and Hessians: `linus:N` (1-4), a PySCF level
+        /// `N`/`pyscf:N` (0-9), `orca:N` (ORCA 6.0.0's DefGrid 1-3), `psi4`, or a grid's full
+        /// specification `{"kind": "spec", ...}`. `auto`: linus:3, for every calctype.
         xc: GridChoice = GridChoice::Auto, [common, approximation];
         /// The grid of VV10 nonlocal correlation (-V functionals). `auto`: by the XC grid's
         /// family: linus:1 with the default and linus grids, pyscf:3 with PySCF grids, ORCA's NL
@@ -1995,11 +1994,11 @@ impl Shorthand for SolventSettings {
 settings_group! {
     /// The settings of a calculation (module docs; docs/cli.md lists every key).
     pub struct CalcOptions at "" {
-        /// `hf` or a functional (`--list-functionals`; libxc names, mixtures such as
+        /// `hf` or a functional (`linus.available_functionals()`, `linus --list-functionals`; libxc names, mixtures such as
         /// `"0.5*b3lyp + 0.5*hf"`). A dispersion suffix (`b3lyp-d3bj`, `-d3(bj)`, `-d3bj-atm`,
         /// `-d4`) sets `dispersion`, unless linus knows the whole name (`wb97x-d3bj`).
         method: String = "hf".to_string(), [common, model];
-        /// The orbital basis set (`--list-basis`); the def2 sets carry ECPs for Rb-Rn.
+        /// The orbital basis set (`linus.available_basis_sets()`, `linus --list-basis`); the def2 sets carry ECPs for Rb-Rn.
         basis: String = "def2-svp".to_string(), [common, model];
         /// Empirical dispersion: `d3bj`, `d3bj-atm`, `d4` or `none`. `auto`: implied by the
         /// method's name, else none. Bare `d3` is ambiguous (zero damping in Psi4 and qcdata,
@@ -2014,8 +2013,11 @@ settings_group! {
         /// Directories of BSE JSON basis set files searched first (a string or a list), then
         /// `$LINUS_BASIS_DIR`, a development build's source tree and the installation's sets.
         basis_dir: BasisDirs = BasisDirs::default(), [expert, resource];
-        /// Threads of the calculation's own pool.
-        threads: usize = 1, [common, resource];
+        /// Threads of the calculation's own pool. `auto`: the physical cores this process may
+        /// use (its CPU affinity mask and cgroup CPU quota; SMT siblings count once; on Apple
+        /// silicon the performance cores), at most 8. Results are bitwise the same at any count.
+        /// Under a runner (qccompute) an unset `threads` takes the runner's grant instead.
+        threads: Auto<usize> = Auto::Auto, [common, resource];
         /// The memory the calculation may use; every host budget derives from it. `auto`: the
         /// total RAM, or the cgroup limit if lower.
         memory_gib: Auto<f64> = Auto::Auto, [common, resource, unit = "GiB"];
@@ -2050,14 +2052,15 @@ settings_group! {
 
 impl Shorthand for CalcOptions {}
 
-/// Auxiliary basis of `jk.kind: df` when `jk.aux` is "auto" (the default), by purpose:
-/// Weigend's def2-universal-jkfit (ORCA's def2/JK) for energies and gradients; for Hessians
-/// cc-pVTZ-jkfit, with def2-universal-jkfit for the elements it lacks: its RI error in the
-/// frequencies of the lactide benchmarks (B3LYP/def2-SVP, against exact J/K) is 0.18-0.26
-/// cm^-1 instead of 0.61-0.78 cm^-1 (bench/results/2026-11-07-hess-accuracy).
+/// Auxiliary basis of `jk.kind: df` (and of `rij_cgk`'s J) when `jk.aux` is "auto" (the
+/// default), the same for energies, gradients and Hessians: Weigend's def2-universal-jkfit
+/// (ORCA's def2/JK). Its RI error in energies and gradients is a third to a sixth of
+/// cc-pVTZ-jkfit's (L-lactide and a 39-atom anion, B3LYP/def2-SVP against exact J/K:
+/// bench/results/2026-12-04-firstrun); in the frequencies of the lactide benchmarks it is
+/// 0.61-0.78 cm^-1 against cc-pVTZ-jkfit's 0.18-0.26 (bench/results/2026-11-07-hess-accuracy),
+/// which `jk.aux: "cc-pvtz-jkfit|def2-universal-jkfit"` gives where frequencies matter most.
 pub const AUX_AUTO: &str = "auto";
-pub const AUX_ENERGY_DEFAULT: &str = "def2-universal-jkfit";
-pub const AUX_HESSIAN_DEFAULT: &str = "cc-pvtz-jkfit|def2-universal-jkfit";
+pub const AUX_DEFAULT: &str = "def2-universal-jkfit";
 
 /// Highest angular momentum of auxiliary basis functions (`linus_ints::eri3c::MAX_L_AUX`).
 pub const MAX_L_AUX: usize = linus_ints::eri3c::MAX_L_AUX;
@@ -2110,6 +2113,9 @@ impl CalcOptions {
         if let Some(method) = self.method.clone() {
             let method = method.trim().to_string();
             let (base, suffix) = split_dispersion(&method);
+            if let Some(e) = linus_base::error::not_implemented_method(&base) {
+                return Err(e);
+            }
             self.method = Some(base);
             if let Some(sfx) = suffix {
                 let implied = DispersionSetting::parse(&sfx)?;
@@ -2203,6 +2209,19 @@ impl CalcOptions {
         }
     }
 
+    /// The calculation's threads: `threads` as set, else the physical cores this process may
+    /// use, at most 8 ([`linus_base::cpus::default_threads`]), with the probe that gave that
+    /// number (None: set).
+    pub fn threads_resolved(&self) -> (usize, Option<&'static str>) {
+        match self.threads() {
+            Auto::Value(n) => (n, None),
+            Auto::Auto => {
+                let c = linus_base::cpus::default_threads();
+                (c.cores, Some(c.source))
+            }
+        }
+    }
+
     /// The basis set search path: `basis_dir`, then the defaults
     /// ([`linus_ints::basis::search_path`]).
     pub fn basis_path(&self) -> Vec<PathBuf> {
@@ -2218,17 +2237,13 @@ impl CalcOptions {
         BasisDef::load_composite(name, &path).map_err(LinusError::from)
     }
 
-    /// The grid of `role` in a calculation for `purpose`, every `auto` resolved (None: the role
-    /// does not apply, e.g. [`GridRole::Exchange`] without rij_snk).
-    pub fn grid_for(&self, role: GridRole, purpose: Purpose) -> Option<GridChoice> {
+    /// The grid of `role`, every `auto` resolved (None: the role does not apply, e.g.
+    /// [`GridRole::Exchange`] without rij_snk).
+    pub fn grid_for(&self, role: GridRole) -> Option<GridChoice> {
         let xc = self.grid.xc();
         match role {
-            GridRole::Xc => Some(xc.for_purpose(purpose)),
-            GridRole::Response => Some(kernel_grid_for(
-                &self.grid.kernel(),
-                &xc.for_purpose(Purpose::Hessian),
-                false,
-            )),
+            GridRole::Xc => Some(xc.resolved()),
+            GridRole::Response => Some(kernel_grid_for(&self.grid.kernel(), &xc.resolved(), false)),
             GridRole::Nlc => Some(nlc_grid_for(&self.grid.nlc(), &xc)),
             GridRole::Exchange => self.jk_method().k_grid().cloned(),
         }
@@ -2237,7 +2252,7 @@ impl CalcOptions {
     /// The CPKS kernel grid of a Hessian whose SCF ran on `scf_grid`, if it differs from it
     /// ([`kernel_grid_for`]; `meta_gga`: the functional is a meta-GGA).
     pub fn response_grid_for(&self, scf_grid: &GridChoice, meta_gga: bool) -> Option<GridChoice> {
-        let xc = self.grid.xc().for_purpose(Purpose::Hessian);
+        let xc = self.grid.xc().resolved();
         Some(kernel_grid_for(&self.grid.kernel(), &xc, meta_gga)).filter(|g| g != scf_grid)
     }
 
@@ -2401,8 +2416,22 @@ impl CalcOptions {
                 )));
             }
         }
-        if self.threads() == 0 {
-            return Err(LinusError::Input("threads must be at least 1".into()));
+        if let Auto::Value(n) = self.threads() {
+            let logical = linus_base::cpus::usable_logical_cpus();
+            let most = THREADS_MOST_PER_CPU * logical;
+            if n == 0 || n > most.max(THREADS_MOST) {
+                return Err(LinusError::Setting {
+                    code: "out_of_range",
+                    path: "threads".into(),
+                    message: format!(
+                        "{n} threads: at least 1 and at most {} on this machine ({logical} logical \
+                         CPUs available to this process; more threads than cores only add \
+                         per-thread memory); leave threads auto for the physical cores, at most {}",
+                        most.max(THREADS_MOST),
+                        linus_base::cpus::THREADS_AUTO_CAP
+                    ),
+                });
+            }
         }
         if self.reference() == Reference::Restricted && nalpha != nbeta {
             return Err(LinusError::Unsupported(format!(
@@ -2530,11 +2559,18 @@ pub fn expand_group_shorthand(path: &str, v: &Value) -> Result<Map<String, Value
     }
 }
 
+/// The most threads per logical CPU available to the process (`threads` above that and above
+/// [`THREADS_MOST`] is an input error: each thread holds its own buffers, so a mistyped count
+/// would fail later, and less clearly, on memory).
+pub const THREADS_MOST_PER_CPU: usize = 4;
+/// `threads` up to this many is accepted on any machine (deliberate oversubscription in tests).
+pub const THREADS_MOST: usize = 64;
+
 // ---------------------------------------------------------------------------------- debugging
 
 /// `LINUS_*` environment variables read by the library (development and study switches; the
-/// documented settings are all in [`CalcOptions`]), reported in a result's `resolved.record.debug_env`
-/// when set.
+/// documented settings are all in [`CalcOptions`]), reported in a result's
+/// `resolved.record.debug_env` when set ([`debug_env`]).
 pub const DEBUG_ENV: [&str; 8] = [
     "LINUS_BASIS_DIR",
     "LINUS_SOLVENT_TABLE",
@@ -2546,12 +2582,68 @@ pub const DEBUG_ENV: [&str; 8] = [
     "LINUS_SCF_TRACE",
 ];
 
-/// The `LINUS_*` variables that are set (every one, not only [`DEBUG_ENV`]: a variable this
-/// version no longer reads is worth seeing too).
+/// The library's switches that are set ([`DEBUG_ENV`]; no other variable), each with what can
+/// change a result and nothing machine-local: the value of a value switch (`LINUS_ISA`,
+/// `LINUS_KERNEL`, `LINUS_NO_GEN`, `LINUS_ECP_LEVEL`); for the inputs named by a path, a digest
+/// of what they hold, never the path (`LINUS_BASIS_DIR`: `sha256:` of its files' names and
+/// contents; `LINUS_SOLVENT_TABLE`: `sha256:` of the file; `unreadable` when it cannot be read);
+/// `set` for the switches whose value cannot change a number (`LINUS_COSX_LOG`, and
+/// `LINUS_SCF_TRACE`, the file a trace is written to) and for any value that looks like a path.
 pub fn debug_env() -> std::collections::BTreeMap<String, String> {
-    std::env::vars()
-        .filter(|(k, _)| k.starts_with("LINUS_"))
+    DEBUG_ENV
+        .iter()
+        .filter_map(|&name| {
+            let v = std::env::var_os(name)?;
+            let v = v.to_string_lossy();
+            let shown = match name {
+                "LINUS_BASIS_DIR" | "LINUS_SOLVENT_TABLE" => content_digest(&v),
+                "LINUS_COSX_LOG" | "LINUS_SCF_TRACE" => "set".to_string(),
+                _ if v.contains(['/', '\\']) => "set".to_string(),
+                _ => v.into_owned(),
+            };
+            Some((name.to_string(), shown))
+        })
         .collect()
+}
+
+/// `sha256:<hex>` of a file's bytes, or of a directory's (or a search path's: `:`-separated
+/// directories in order) regular files, each by name and bytes in name order: what identifies
+/// the data a path switch points at, without the path. Cached per path for the process.
+pub fn content_digest(path: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<String, String>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(d) = cache.lock().ok().and_then(|c| c.get(path).cloned()) {
+        return d;
+    }
+    let digest = (|| -> std::io::Result<String> {
+        let mut h = Sha256::new();
+        for part in std::env::split_paths(std::ffi::OsStr::new(path)) {
+            let meta = std::fs::metadata(&part)?;
+            if meta.is_file() {
+                h.update(std::fs::read(&part)?);
+                continue;
+            }
+            let mut files: Vec<_> = std::fs::read_dir(&part)?
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+                .collect();
+            files.sort();
+            for f in files {
+                h.update(f.file_name().unwrap_or_default().as_encoded_bytes());
+                h.update([0]);
+                h.update(std::fs::read(&f)?);
+            }
+        }
+        Ok(format!("sha256:{:x}", h.finalize()))
+    })()
+    .unwrap_or_else(|_| "unreadable".to_string());
+    if let Ok(mut c) = cache.lock() {
+        c.insert(path.to_string(), digest.clone());
+    }
+    digest
 }
 
 #[cfg(test)]
@@ -2686,7 +2778,8 @@ mod tests {
         );
         let e = CalcOptions::from_json(json!({"method": "b3lyp-d3"})).unwrap_err();
         assert!(
-            matches!(e, LinusError::Input(_)) && e.to_string() == D3_AMBIGUOUS,
+            e.code() == Some("ambiguous_value")
+                && e.to_string() == format!("dispersion: {D3_AMBIGUOUS}"),
             "{e}"
         );
         // names linus knows whole stay whole
@@ -2824,23 +2917,17 @@ mod tests {
         let o =
             CalcOptions::from_json(json!({"jk": {"kind": "rij_snk", "k_grid": "auto"}})).unwrap();
         assert_eq!(
-            o.grid_for(GridRole::Exchange, Purpose::Energy),
+            o.grid_for(GridRole::Exchange),
             Some(GridChoice::Cosx { defgrid: 2 })
         );
         let o = CalcOptions::default();
+        assert_eq!(o.grid_for(GridRole::Xc), Some(GridChoice::DEFAULT));
         assert_eq!(
-            o.grid_for(GridRole::Xc, Purpose::Hessian),
-            Some(GridChoice::HESSIAN_DEFAULT)
-        );
-        assert_eq!(
-            o.grid_for(GridRole::Response, Purpose::Hessian),
+            o.grid_for(GridRole::Response),
             Some(GridChoice::CPKS_DEFAULT)
         );
-        assert_eq!(
-            o.grid_for(GridRole::Nlc, Purpose::Energy),
-            Some(NLC_DEFAULT)
-        );
-        assert_eq!(o.grid_for(GridRole::Exchange, Purpose::Energy), None);
+        assert_eq!(o.grid_for(GridRole::Nlc), Some(NLC_DEFAULT));
+        assert_eq!(o.grid_for(GridRole::Exchange), None);
         let o = CalcOptions::from_json(json!({"grid": "pyscf:4"})).unwrap();
         assert_eq!(
             o.response_grid_for(&GridChoice::Pyscf { level: 4 }, true),
@@ -2848,17 +2935,17 @@ mod tests {
         );
         let d = CalcOptions::default();
         assert_eq!(
-            d.response_grid_for(&GridChoice::HESSIAN_DEFAULT, true),
+            d.response_grid_for(&GridChoice::DEFAULT, true),
             Some(GridChoice::CPKS_META_GGA)
         );
         assert_eq!(
-            d.response_grid_for(&GridChoice::HESSIAN_DEFAULT, false),
+            d.response_grid_for(&GridChoice::DEFAULT, false),
             Some(GridChoice::CPKS_DEFAULT)
         );
         // the family rule (F5): the value auto resolves to, given, resolves the kernel as auto does
         let o = CalcOptions::from_json(json!({"grid": "linus:3"})).unwrap();
         assert_eq!(
-            o.response_grid_for(&GridChoice::HESSIAN_DEFAULT, false),
+            o.response_grid_for(&GridChoice::DEFAULT, false),
             Some(GridChoice::CPKS_DEFAULT)
         );
         let o = CalcOptions::from_json(json!({"grid": "linus:4"})).unwrap();
@@ -2868,9 +2955,9 @@ mod tests {
         );
         for g in ["orca:2", "psi4", "5"] {
             let o = CalcOptions::from_json(json!({ "grid": g })).unwrap();
-            let xc = o.grid_for(GridRole::Xc, Purpose::Hessian).unwrap();
+            let xc = o.grid_for(GridRole::Xc).unwrap();
             assert_eq!(o.response_grid_for(&xc, false), None, "{g}");
-            assert_eq!(o.grid_for(GridRole::Response, Purpose::Hessian), Some(xc));
+            assert_eq!(o.grid_for(GridRole::Response), Some(xc));
         }
         let o = CalcOptions::from_json(json!({"grid": {"xc": "linus:4", "kernel": "linus:4"}}))
             .unwrap();

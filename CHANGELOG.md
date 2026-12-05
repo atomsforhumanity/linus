@@ -5,6 +5,137 @@ and result (`schema_version`) and the Python package; before 1.0 any minor relea
 them, and every change is listed here. The Rust crates are unstable and not published. Versions follow [Semantic Versioning](https://semver.org); the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.6] - 2026-12-05
+
+A first-run release: a first run now behaves sensibly. Energies,
+gradients and Hessians share one grid and one auxiliary basis, so a molecule's energy is the same
+(to 1e-11 Eh) whichever of them you ask for; calculations use the machine's physical cores by
+default (at most 8); J and K are timed separately; methods linus does not implement and other
+mistakes get clearer errors, each with a code; and results no longer carry paths of the machine.
+Update if you run more than one calctype on a molecule, rely on the default thread count, read the
+timings, or store or share results. Energies move by the grid and default Hessians by the
+auxiliary basis where the entries below say so (numerics epoch 18).
+
+### Known issues
+
+- With density fitting (`jk: "df"`), range-separated hybrid functionals fit the long-range exchange with a less
+  accurate formula than other exchange, so weak interactions of third-row and heavier atoms come out too strongly
+  bound (0.15 kcal/mol for Ar2 with ωB97M-V/def2-QZVP); exact integrals (`jk: "exact"`) are not affected. A fix is
+  planned for 0.1.7 ([issue 5](https://github.com/atomsforhumanity/linus/issues/5)).
+
+### Added
+
+- **J and K timed apart, and every timing documented.** The result's `timings` (Python:
+  `out.execution.timings`) split each two-electron phase into the seconds of J alone, of K alone
+  and of the work both share: `jk_j`, `jk_k`, `jk_shared` (the SCF), `grad_2e_j`, `_k`, `_shared`
+  (the gradient), `hess_2e_*` (the Hessian's explicit terms), `hess_cphf_jk_*` and
+  `pol_cphf_jk_*` (the CPHF/CPKS products), on the CPU and the GPU; the three parts sum to their
+  key. Where one pass makes both (the exact J/K's integral-direct pass, a density-fitted gradient
+  with exchange) its time is shared, not split. New stage keys `gradient` and `hessian`, and
+  `fock` (the Fock matrices, energy and orbital gradient, until now in `diis`).
+  [docs/timings.md](docs/timings.md) lists every key, which key contains it, and which J/K kinds
+  time J and K apart; a key whose name extends another is a part of it.
+
+
+### Changed
+
+- **One grid and one auxiliary basis for energies, gradients and Hessians.** `grid: "auto"` is
+  `linus:3` for every calctype (energies and gradients used PySCF's level 3, `pyscf:3`), and
+  `jk.aux: "auto"` is def2-universal-jkfit for every calctype (Hessians used
+  `cc-pvtz-jkfit|def2-universal-jkfit`). Before, a Hessian run and an energy run of the same
+  molecule, method and basis set gave different energies (caffeine, B3LYP-D3BJ/def2-SVP:
+  -679.9237420 against -679.9236469 Eh); now the energy, gradient and Hessian runs agree to 9.4e-12
+  Eh (-679.9236501073462, ...556, ...553): the SCF thresholds stay each calctype's (`scf.convergence:
+  "auto"`), since the Hessian's on every calctype made a default energy 31-45 % slower for an energy
+  that moves by at most 1.4e-11 Eh. linus never uses another program's grid unless it is set:
+  comparisons with PySCF set `grid: "pyscf:3"` (or their level). The CPKS kernel grid and the other
+  Hessian-only settings are unchanged. Cost and accuracy ([docs/grids.md](docs/grids.md#why-one-default);
+  B3LYP, RI-JK, 8 cores): a default energy costs what it did (L-lactide def2-SVP 0.90 -> 0.83 s, def2-TZVP 2.69 -> 2.54
+  s, the 39-atom anion 8.91 -> 8.69 s, a 113-atom TS 115.6 -> 111.5 s; energy + gradient within
+  -4 to +4 %), with the same SCF iterations. The energies of energies and gradients move by the grid
+  (up to 52 µEh on these molecules); `linus:3`'s gradients are 1.3-3.6 times more accurate than
+  PySCF level 3's. Default Hessians move by the auxiliary basis: their energies by 1e-4 to 4.4e-4 Eh and
+  their frequencies by up to 0.56 cm⁻¹ (L-lactide; 0.28 on the 39-atom anion; 0.2-0.6 in the
+  golden cases, 1.6 for a two-level ωB97X response), and they run 4-5 % faster; set `jk.aux:
+  "cc-pvtz-jkfit|def2-universal-jkfit"` for the previous Hessian default (0.18-0.26 cm⁻¹ RI error in
+  the lactide frequencies against def2-universal-jkfit's 0.61-0.78), which is also 3-6 times less
+  accurate in energies. `resolved.reasons` says "the default for every calctype" for `grid.xc` and
+  `jk.aux`, and the command line's summary explains a composite `a|b` auxiliary basis (each element
+  from the first set that has it).
+- **`threads` defaults to `"auto"`**: the physical cores this process may use (its CPU affinity
+  mask and cgroup CPU quota, SMT siblings counted once; on Apple silicon the performance cores,
+  `hw.perflevel0.physicalcpu`), at most 8, for `linus.compute`, `linus.Session` and the command
+  line (it was 1: caffeine's energy took 11.8 s instead of 2.1 s on 8 cores). An integer still
+  sets the count exactly. The count used is in `resolved.settings.threads` (its probe in
+  `resolved.reasons.threads`) and `execution.threads`. Results are bitwise the same at any count.
+  Under a qccompute runner nothing changes: a calculation without the keyword runs on the runner's
+  grant (at most 8), or on 1 when the runner grants no threads. `threads` below 1 or above
+  max(64, 4 x the logical CPUs available) is an input error (code `out_of_range`) instead of a
+  `host_memory` error from the per-thread buffers.
+- **Methods linus does not implement say so.** `mp2`, `ccsd(t)`, `dlpno-ccsd(t)`, `tddft`,
+  `casscf`, double hybrids (`b2plyp`, `dsd-*`), the 3c composites (`r2scan-3c`), semiempirical
+  and tight-binding methods (`gfn2-xtb`, `pm7`) and excited-state settings (`tddft`, `nroots`)
+  are `unsupported` errors (code `not_implemented`) that name the method and point to the
+  feature-request form, instead of "unknown functional ... Did you mean 'b-p'?".
+- **Every error has a code** (`error_code`, the exceptions' `code`): besides the existing ones,
+  `ambiguous_value` (`dispersion: "d3"`, which had none), `out_of_range` (`threads`),
+  `not_implemented` (kind `unsupported`), `thread_pool`, and the kind's general code otherwise
+  (`invalid_value`, `basis_set`, `backend_failure`, `numerical_failure`, `internal_error`,
+  `stop_requested`).
+- **Error messages name the Python way**: the settings by their names (`memory_gib`,
+  `jk: "rij_snk"`), and the listings as `linus.default_options()`,
+  `linus.available_basis_sets()`, `linus.available_functionals()` and
+  `linus.available_solvents()` before the command line's `--list-*` (they named command-line flags
+  such as `--memory` and `--jk df`).
+- **Timing keys renamed so that their names show their nesting** (no old names are kept):
+  `jk_setup` -> `setup_jk` (its parts `setup_jk_*`; the GPU's `jk_setup_kernels` ->
+  `setup_kernels`, `xc_setup` -> `setup_xc`, `vv10_setup` -> `setup_vv10`); `vv10*` -> `xc_vv10*`,
+  `grad_vv10` -> `grad_xc_vv10`; `hess_xc_grid` -> `hess_xc_grid_response`, now part of `hess_xc`;
+  `cphf_jk`, `cphf_xc`, `cphf_vo`, `cphf_solver`, `cphf_orth`, `cphf_solvent` -> `hess_cphf_jk`,
+  `hess_cphf_xc`, `hess_cphf_vo`, `hess_cphf_solver`, `hess_cphf_solver_orth`,
+  `hess_cphf_solvent` (`pol_cphf_orth` -> `pol_cphf_solver_orth`); the response J/K's phases
+  `resp_main_*`, `resp_iter_*` and `pol_resp_*` -> `hess_cphf_jk_*` and `pol_cphf_jk_*` under their
+  J, K or shared part; `cphf_xc_setup` -> `hess_cphf_setup_xc`, `pol_cphf_setup_xc`;
+  `hess_cphf_vv10*` -> `hess_cphf_xc_vv10*`; `pol_cphf_xc_dev_total` -> `pol_cphf_xc_device` (its
+  phases `pol_cphf_xc_device_*`; the call count is the resource `pol_cphf_xc_dev_calls`);
+  `grad_df_*` -> `grad_2e_shared_*` (`grad_df_2c` -> `grad_2e_shared_fit_2c`); `rij_grad_*`,
+  `grad_rij` -> `grad_2e_j_*`, `grad_2e_j`; `grad_cosx`, `grad_cosx_grid`, `cosx_grad*` ->
+  `grad_2e_k`, `grad_2e_k_grid`, `grad_2e_k_cosx*`; `grad_gridk`, `grad_gridk_setup` ->
+  `grad_2e_k`, `grad_2e_k_setup`; `hess_df_*` -> `hess_2e_{j,k,shared}_*`; the GPU's
+  `grad_2e_setup*`, `hess_2e_setup`, `hess_2e_*` -> `grad_2e_{shared,j}_setup*`,
+  `hess_2e_{j,k,shared}_*`, `jk_gridk_*` -> `jk_k_gridk_*`, `jk_jdirect_*` -> `jk_j_jdirect_*`;
+  `pcm_potential_fock` -> `pcm_predicted_fock`. Gone: `cosx_grad_main_*` (thread-seconds, not
+  wall seconds), the GPU's `jk_direct_*` and `grad_2e_direct_*` (now `jk_j`/`jk_k` and
+  `grad_2e_j`/`grad_2e_k`). `grid` is the SCF's grid only; a grid built later has its stage's key
+  (`grad_grid`, `hess_grid`, `pol_grid`), so `energy`'s parts add up to `energy`. `diis` is the
+  DIIS extrapolation alone (`fock` above). Parts now inside their key: `hess_2e` holds the exact
+  J/K's J^x/K^x (until now in `hess_fock_deriv`), `hess_cphf` and `pol_cphf` their setups,
+  `hess_vv10` its ground state's setup, `one_electron` and `grad_1e` their GPU parts.
+
+### Fixed
+
+- **No machine paths in results.** `resolved.record.debug_env` held every
+  `LINUS_*` variable of the environment with its value, so a harness's variables (absolute paths,
+  a registry address) went into every stored and exported result. It now holds only the library's
+  own switches that are set: the value of `LINUS_ISA`, `LINUS_KERNEL`, `LINUS_NO_GEN` and
+  `LINUS_ECP_LEVEL`; `sha256:` of the files `LINUS_BASIS_DIR` and `LINUS_SOLVENT_TABLE` name, never
+  the path; `set` for `LINUS_COSX_LOG` and `LINUS_SCF_TRACE`. `resolved.record.solvent.eps_table`
+  is the `sha256:` of the CRC table instead of its path. The Python results' provenance now carries
+  the build (`results.provenance.extras.build`: `cpu` or `cuda13`) and the numerics epoch.
+- The documentation said that `linus.compute` returns an unconverged SCF as a failed output; it
+  raises `linus.ConvergenceError` with the failed output as `e.output`.
+
+### Documentation
+
+- `pip install afh-linus` installs the Python package, not the `linus` command: README.md,
+  docs/python.md, docs/usage.md and docs/cli.md say so and how to build the command-line program
+  ([cli.md](docs/cli.md#getting-the-command-line-program)); the install instructions give the
+  `python3-venv` and uv routes.
+- The quick start no longer shows `out.execution.cpu_model` and `.libc`, which only a runner fills.
+- `va.frequencies` and qcdata's `va.vibrational_frequencies` are explained (the same with linus's
+  default projection); an XYZ round trip of a geometry is not bit-exact (usage.md, section 10).
+
+
 ## [0.1.5] - 2026-12-04
 
 A packaging release: `pip install afh-linus` now works on macOS (Apple silicon and Intel) and on
@@ -2112,6 +2243,7 @@ was the SCF's; the SCF stage is `timings.energy`, and `timings.calculation` is g
 `df_store_gib`, `df_bytes_per_elem`, `df_one_sided`, `mem_hwm_gb_*` and the block counts moved
 from `timings` to `resources`; the result gained `success`, `molecule` and `resolved`.
 
+[0.1.6]: https://github.com/atomsforhumanity/linus/releases/tag/v0.1.6
 [0.1.5]: https://github.com/atomsforhumanity/linus/releases/tag/v0.1.5
 [0.1.4]: https://github.com/atomsforhumanity/linus/releases/tag/v0.1.4
 [0.1.3]: https://github.com/atomsforhumanity/linus/releases/tag/v0.1.3

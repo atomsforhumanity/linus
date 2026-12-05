@@ -76,8 +76,11 @@ def test_solvent_table_fallback(cli, water, tmp_path):
     table = linus.solvent_table()
     assert table is not None and table.name == "crc.csv" and table.parent.name == "solvents"
     assert not any(s[0].lower() == "morpholine" for s in linus.available_solvents())
+    import hashlib
+
+    digest = "sha256:" + hashlib.sha256(table.read_bytes()).hexdigest()  # the table, never its path
     rec = run(water, basis="sto-3g", solvent="morpholine").record
-    assert rec["solvent"]["eps"] == 7.42 and rec["solvent"]["eps_table"] == str(table)
+    assert rec["solvent"]["eps"] == 7.42 and rec["solvent"]["eps_table"] == digest
     assert "eps_table" not in run(water, basis="sto-3g", solvent="water").record["solvent"]
     with pytest.raises(linus.InputError, match="not in the CRC table"):
         linus.Session(program_input(water, basis="sto-3g", solvent="no such liquid"))
@@ -88,8 +91,8 @@ def test_solvent_table_fallback(cli, water, tmp_path):
     assert p.returncode == 2 and "LINUS_SOLVENT_TABLE" in json.loads(p.stdout)["error"]
     p = subprocess.run([cli, "--json"], input=req, capture_output=True, text=True, env={**env, "LINUS_SOLVENT_TABLE": str(table)})
     res = json.loads(p.stdout)["resolved"]["record"]
-    assert p.returncode == 0 and res["solvent"]["eps"] == 7.42 and res["solvent"]["eps_table"] == str(table)
-    assert res["debug_env"]["LINUS_SOLVENT_TABLE"] == str(table)
+    assert p.returncode == 0 and res["solvent"]["eps"] == 7.42 and res["solvent"]["eps_table"] == digest
+    assert res["debug_env"]["LINUS_SOLVENT_TABLE"] == digest and str(table) not in p.stdout
 
 
 def test_report_fields_resolved_and_resources(water):
@@ -103,7 +106,8 @@ def test_report_fields_resolved_and_resources(water):
     assert rec["scf"]["convergence"]["g_tol"] == 1e-7  # the gradient's default
     assert r.wavefunction.orbitals.core_electrons is None  # no ECP
     st = out.resolved.settings
-    assert st["jk"]["aux"] == "def2-universal-jkfit" and st["grid"]["xc"] == "pyscf:3" and st["memory_gib"] == 4
+    assert st["jk"]["aux"] == "def2-universal-jkfit" and st["grid"]["xc"] == "linus:3"
+    assert st["memory_gib"] == 4
     assert st["jk"]["df_storage"] == "f64" and rec["df"]["precision"] == "f64" and rec["memory"]["source"] == "memory_gib"
     assert rec["memory"]["df_tensor_budget_gib"] == pytest.approx(3.0)
     # timings are seconds only; total is the whole call; sizes in the record
@@ -113,7 +117,7 @@ def test_report_fields_resolved_and_resources(water):
     h = linus.compute(program_input(water, "hessian", method="b3lyp", basis="sto-3g", jk="df", response={"tol": 1e-8}))
     st = h.resolved.settings
     assert h.record["cphf_iterations"] > 0 and st["response"]["tol"] == 1e-8
-    assert st["jk"]["aux"] == "cc-pvtz-jkfit|def2-universal-jkfit" and st["grid"]["kernel"] == "linus:1"
+    assert st["jk"]["aux"] == "def2-universal-jkfit" and st["grid"]["kernel"] == "linus:1"
     assert h.record["response"]["single_precision"] is False and st["precision"]["response"] == "fp64"
     assert h.record["numerics_epoch"] == linus.NUMERICS_EPOCH and h.record["homo_lumo_gap"] > 0
 
@@ -144,7 +148,9 @@ def test_non_aufbau_state_after_the_escalation():
     from qcdata import Structure
 
     c2 = Structure(symbols=["C", "C"], geometry=[[0, 0, 0], [0, 0, 1.243 / 0.529177210544]])
-    f = run(c2, "gradient", method="pbe", jk="df", grid={"xc": "orca:3"}, scf={"convergence": "extreme", "max_iter": 300})
+    # ORCA's grid and auxiliary basis (def2/J, def2-universal-jkfit), as ORCA ran it
+    f = run(c2, "gradient", method="pbe", jk={"kind": "df", "aux": "def2-universal-jkfit"}, grid={"xc": "orca:3"},
+            scf={"convergence": "extreme", "max_iter": 300})
     assert f.results.gradient[1][2] == pytest.approx(-0.038282036, abs=1e-6)
     na = f.record["scf"]["non_aufbau"]
     assert na == [{"spin": "restricted", "holes": [4], "particles": [6], "inversion": pytest.approx(3.687e-4, abs=1e-6)}]

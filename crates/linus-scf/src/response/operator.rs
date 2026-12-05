@@ -18,8 +18,9 @@
 //!
 //! Each term's product is computed whole and then added to the J/K's. The order of these
 //! additions is what the results' bits depend on, so it is the operator's, not its callers'.
-//! Each term's time goes to the operator's timers (`cphf_jk`, `cphf_xc`, and the environment's
-//! own name, `cphf_solvent`).
+//! Each term's time goes to the operator's timers (`jk`, split into `jk_j`, `jk_k` and
+//! `jk_shared` by [`ResponseJk::last_seconds`]; `xc`; and the environment's own name,
+//! `solvent`), which the caller places under its response (`hess_cphf_jk`, `pol_cphf_xc`).
 //!
 //! Two-level responses (large Hessians with density fitting) run their iterations with a
 //! cheaper J/K: [`ResponseOperator::begin_iterations`] frees the main J/K's stored data and then
@@ -113,12 +114,13 @@ impl<'a> ResponseOperator<'a> {
         // (c_j J[sum_s dD_s] - c_k K[dD_s]) C_s; one channel: dD is the alpha density, c_j = 2
         let c_j = if self.c_occ.len() == 1 { 2.0 } else { 1.0 };
         let mut fs = jk.fock_occ(a, c_j, self.c_k, par)?;
-        self.timers.add("cphf_jk", t0.elapsed().as_secs_f64());
+        let split = jk.last_seconds();
+        self.timers.add_jk("jk", t0.elapsed().as_secs_f64(), split);
         if let Some(xc) = self.kernel {
             let t0 = std::time::Instant::now();
             // one channel: the kernel of the total first-order density 2 dD at 2 C_o C_o^T
             add_products(&mut fs, &xc.contract_occ(&self.c_occ, a)?);
-            self.timers.add("cphf_xc", t0.elapsed().as_secs_f64());
+            self.timers.add("xc", t0.elapsed().as_secs_f64());
         }
         if let Some(env) = &self.environment {
             let t0 = std::time::Instant::now();
@@ -168,8 +170,7 @@ impl<'a> ResponseOperator<'a> {
         self.jk.timers()
     }
 
-    /// The products' phases so far (`cphf_jk`, `cphf_xc`, the environment's; and those its
-    /// solver adds).
+    /// The products' phases so far (`jk`, `xc`, the environment's; and those its solver adds).
     pub fn timers_mut(&mut self) -> &mut Timers {
         &mut self.timers
     }
@@ -247,7 +248,7 @@ mod tests {
 
     impl EnvironmentResponse for Scaled {
         fn timer(&self) -> &'static str {
-            "cphf_test_env"
+            "test_env"
         }
         fn induced_fock_occ(
             &self,
@@ -305,7 +306,7 @@ mod tests {
             })
         };
         assert!(same(&op.induced_fock_occ(&a, Par::Seq).unwrap(), &want));
-        assert!(op.timers.get("cphf_test_env").is_some());
+        assert!(op.timers.get("test_env").is_some());
         // two levels: the main J/K released, the iteration J/K's products, then the main's again
         let (it, it_log) = term(11.0);
         op.begin_iterations(|| Box::new(it));
@@ -322,7 +323,7 @@ mod tests {
         assert_eq!(n(&it_log), [1, 0, 0]);
         let (jk, timers) = op.into_parts();
         assert_eq!(jk.name(), "scaled");
-        assert!(timers.get("cphf_jk").is_some() && timers.get("cphf_xc").is_some());
+        assert!(timers.get("jk").is_some() && timers.get("xc").is_some());
     }
 
     /// The main J/K serves no product between the end of the iterations and its restore.

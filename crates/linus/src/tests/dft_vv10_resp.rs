@@ -33,7 +33,7 @@ fn driver_hessian_matches_finite_differences() {
                 nlc: Some(GridChoice::Pyscf { level: 0 }),
                 ..Default::default()
             },
-            threads: Some(4),
+            threads: Some(crate::driver::options::Auto::Value(4)),
             scf: crate::driver::ScfSettings {
                 e_tol: Some(crate::driver::options::Auto::Value(1e-12)),
                 g_tol: Some(crate::driver::options::Auto::Value(1e-11)),

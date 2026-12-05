@@ -48,7 +48,7 @@ use faer::{Mat, Par};
 use linus_base::error::LinusError;
 use linus_base::linalg::{canonical_orthogonalizer, mat_from_colmajor, mat_to_colmajor};
 use linus_base::terms::{exchange_parts, EnvironmentTerm, XcDensity};
-use linus_core::timing::Timers;
+use linus_core::timing::{JkSplit, Timers};
 use linus_gpu::scf as dev;
 use linus_gpu::{DeviceBuf, Gpu, GpuError};
 use linus_scf::accel::soscf::rotation_functions;
@@ -366,6 +366,10 @@ impl dev::FockTerms for DeviceFock<'_> {
         Ok(())
     }
 
+    fn jk_split(&self) -> [f64; 2] {
+        self.dev.jk_split()
+    }
+
     fn exchange_correlation(
         &mut self,
         gpu: &Gpu,
@@ -544,14 +548,22 @@ pub(crate) fn run(
     let mut timers = Timers::default();
     let seconds =
         |f: fn(&dev::PhaseTimes) -> f64| r.history.iter().map(|h| f(&h.times)).sum::<f64>();
-    timers.add("jk", seconds(|t| t.jk));
+    timers.add_jk(
+        "jk",
+        seconds(|t| t.jk),
+        JkSplit {
+            j: seconds(|t| t.jk_j),
+            k: seconds(|t| t.jk_k),
+        },
+    );
     timers.add("xc", seconds(|t| t.xc));
     if let Some(name) = env_name {
         timers.add(name, seconds(|t| t.environment));
     }
-    // the host loop's names: Fock assembly, gradient and DIIS; level shift, diagonalization
-    // and densities
-    timers.add("diis", seconds(|t| t.evaluate + t.diis));
+    // the host loop's names: Fock assembly, energy and orbital gradient; DIIS; level shift,
+    // diagonalization and densities
+    timers.add("fock", seconds(|t| t.evaluate));
+    timers.add("diis", seconds(|t| t.diis));
     timers.add("diag", seconds(|t| t.diag + t.density));
     timers.add("scf_setup", r.setup_seconds);
     if r.host_orthogonalizer {

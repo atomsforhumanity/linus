@@ -690,8 +690,8 @@ impl XcIntegrator {
     /// channel densities `ds` (restricted: a closed shell's alpha density, the total density
     /// being 2 D; unrestricted: the spins) and their occupied orbitals `co`, on a fixed grid
     /// the first derivatives V_s^x C_s of the channels' XC potentials and the explicit second
-    /// derivative of E_xc (one pass over the grid, timed as `hess_xc`), and with `grid_response`
-    /// the first-order grid terms (a second pass, `hess_xc_grid`):
+    /// derivative of E_xc (one pass over the grid), and with `grid_response` the first-order grid
+    /// terms (a second pass, timed as `hess_xc_grid_response`); both timed as `hess_xc`:
     ///  * dV_s^y C_s, with dV_s^y = sum_g w^y_g P_s(g) + sum_{g on B} w_g d_j P_s(g), P_s(g) the
     ///    potential-matrix integrand and y = (B, j), the grid moving with the atoms (each point
     ///    with its owner; weights from `point_weight_gradient`);
@@ -733,18 +733,20 @@ impl XcIntegrator {
         par: Par,
         timers: &mut Timers,
     ) -> XcHessianTerms {
-        let (vfix, hess) = timers.time("hess_xc", || {
+        let t0 = std::time::Instant::now();
+        let (vfix, hess) = {
             let (v, h) = self.hessian_terms_ch::<NCH>(dens, true, true, None);
             (v.project(co, par), h)
-        });
+        };
         let (vgrid, hess_grid) = if grid_response {
-            timers.time("hess_xc_grid", || {
+            timers.time("hess_xc_grid_response", || {
                 let (v, h) = self.grid_terms_ch::<NCH>(dens, true, true, None);
                 (v.project(co, par), h)
             })
         } else {
             (Vec::new(), Vec::new())
         };
+        timers.add("hess_xc", t0.elapsed().as_secs_f64());
         XcHessianTerms {
             vfix,
             vgrid,

@@ -28,7 +28,7 @@ body:
     id: hardware
     attributes:
       label: Hardware and version
-      placeholder: "e.g. 2x AMD EPYC 9654, 512 GB; NVIDIA A100 80 GB; linus 0.1.5"
+      placeholder: "e.g. 2x AMD EPYC 9654, 512 GB; NVIDIA A100 80 GB; linus 0.1.6"
     validations:
       required: false
   - type: textarea

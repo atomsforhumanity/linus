@@ -99,7 +99,7 @@ fn against_cpu_with(case: &str, charge: i32, mult: u32, o: Value) -> Option<[Rep
 }
 
 /// The SCF's device J/K setup runs beside the host's setup, each on its share of the threads;
-/// the kernels the J/K setup queues compile after both, on all of them (`jk_setup_kernels`, their
+/// the kernels the J/K setup queues compile after both, on all of them (`setup_kernels`, their
 /// count `jk_setup_kernels_compiled`).
 /// With empty kernel caches, a run at 4 threads (the compile deferred) leaves the same modules,
 /// the same image bytes, as one at 1 thread (no split), and the same energy bits.
@@ -117,7 +117,7 @@ fn the_jk_setup_kernels_compile_after_the_host_setup() {
         let Some(s) = try_session(mol, o) else { return };
         let r = s.unwrap().run(CalcType::Energy).unwrap();
         assert_eq!(
-            r.timings.contains_key("jk_setup_kernels"),
+            r.timings.contains_key("setup_kernels"),
             threads > 1,
             "{threads} threads: {:?}",
             r.timings.keys()

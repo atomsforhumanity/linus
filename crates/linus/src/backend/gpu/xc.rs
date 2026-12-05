@@ -361,7 +361,7 @@ impl ScfXc for GpuXcPotential {
 }
 
 /// The SCF's XC term on the device over the CPU integrator `cpu` (families `xc` and `vv10`;
-/// timed as `xc_setup`, with its part `xc_setup_functional`, the functional compiled and checked
+/// timed as `setup_xc`, with its part `setup_xc_functional`, the functional compiled and checked
 /// for the device), VV10 on the device when its setup fits too; declined (the integrator, VV10
 /// with it) when the semilocal setup does not fit.
 pub(crate) fn scf_potential(
@@ -371,7 +371,7 @@ pub(crate) fn scf_potential(
     timers: &mut Timers,
 ) -> Result<Setup<Box<dyn ScfXc>>, LinusError> {
     let p = device_policy(calc)?;
-    let built = timers.time("xc_setup", || {
+    let built = timers.time("setup_xc", || {
         engine(
             gpu,
             &cpu,
@@ -388,7 +388,7 @@ pub(crate) fn scf_potential(
     Ok(match setup(Family::Xc, built)? {
         Setup::Ready((eng, place, t_functional)) => {
             calc.note_functional(Family::Xc, place);
-            timers.add("xc_setup_functional", t_functional);
+            timers.add("setup_xc_functional", t_functional);
             let nl = vv10_engine(calc, &cpu, timers)?;
             Setup::Ready(Box::new(GpuXcPotential {
                 gpu: gpu.clone(),
@@ -422,7 +422,7 @@ fn spin_channels(calc: &CalcContext) -> usize {
 const XC_ON_CPU: &str = "the XC setup fell back to the CPU, and VV10 with it";
 
 /// VV10 of the SCF on the device, on the NLC grid of the CPU integrator `cpu`, when the
-/// session puts it there and the setup fits (timed as `vv10_setup`; None: the integrator's
+/// session puts it there and the setup fits (timed as `setup_vv10`; None: the integrator's
 /// own on the CPU, the reason recorded).
 fn vv10_engine(
     calc: &CalcContext,
@@ -436,7 +436,7 @@ fn vv10_engine(
         return Ok(None);
     };
     let math = vv10_math(device_policy(calc)?.vv10_scf);
-    let built = timers.time("vv10_setup", || {
+    let built = timers.time("setup_vv10", || {
         GpuVv10::new(
             gpu,
             &cpu.basis,
@@ -465,10 +465,10 @@ pub(crate) struct GpuResponseKernel {
 }
 
 impl GpuResponseKernel {
-    /// The device times of the calls so far by phase (seconds, from events), as `xc_dev_*`:
-    /// the whole call, the factors' upload and the results' download, the collocation, the
-    /// ground state Phi = F C, the perturbations' products in and out and the pointwise kernel,
-    /// and the number of calls (`xc_dev_calls`).
+    /// The device times of the calls so far (seconds, from events): the whole call as
+    /// `xc_device`, and as its parts `xc_device_*` the factors' upload and the results'
+    /// download, the collocation, the ground state Phi = F C, the perturbations' products in and
+    /// out and the pointwise kernel; the number of calls is the resource `xc_dev_calls`.
     pub(crate) fn timers(&self) -> Timers {
         let mut t = self.t.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let kept = self
@@ -511,10 +511,16 @@ impl ResponseKernel for GpuResponseKernel {
             .map_err(|e| device_error(Family::ResponseXc, e))?;
         {
             let mut t = self.t.lock().unwrap_or_else(|e| e.into_inner());
+            // the whole call (`total`) as `xc_device`, its phases as its parts
             for (name, s) in k.last.phases() {
-                t.add(&format!("xc_dev_{name}"), s);
+                match name {
+                    "total" => t.add("xc_device", s),
+                    _ => t.add(&format!("xc_device_{name}"), s),
+                }
             }
-            t.add("xc_dev_calls", 1.0);
+            let calls = t.resources.iter().find(|r| r.0 == "xc_dev_calls");
+            let calls = calls.map_or(0.0, |r| r.1);
+            t.resource("xc_dev_calls", calls + 1.0);
         }
         drop(k);
         Ok(v.iter()
@@ -530,7 +536,8 @@ impl ResponseKernel for GpuResponseKernel {
 
 /// The CPKS kernel of the CPU integrator `xc` on the device for the occupied orbitals `occ`
 /// (one channel: a closed shell, two: the spins of an open shell; family `response_xc`),
-/// declined (the CPU integrator's) when the setup does not fit; timed as `cphf_xc_setup`. Its
+/// declined (the CPU integrator's) when the setup does not fit; timed as `xc` (the caller places it:
+/// `hess_cphf_setup_xc`, `pol_cphf_setup_xc`). Its
 /// arithmetic is the device policy's for the response it serves (`kernel`: FP32 products for a
 /// single-precision response or with `precision.fp32: on`, [`DevicePolicy::cpks_xc`]); recorded in
 /// `resolved.record.backend.response`.
@@ -565,7 +572,7 @@ pub(crate) fn response_kernel<'a>(
     } else {
         (KERNEL_BLOCK_POINTS, None)
     };
-    let built = timers.time("cphf_xc_setup", || {
+    let built = timers.time("xc", || {
         engine(
             gpu,
             xc,
@@ -641,7 +648,11 @@ impl GradientTerm for GpuXcGradient<'_> {
         timers: &mut Timers,
     ) -> Result<Setup<()>, LinusError> {
         let grid = inputs.ground.grid();
-        let Some(x) = self.calc.xc_on(grid, timers)? else {
+        // (a grid built here is the gradient's: grad_grid)
+        let mut grids = Timers::default();
+        let x = self.calc.xc_on(grid, &mut grids)?;
+        timers.merge_under(&linus_core::timing::Span::new("grad"), &grids);
+        let Some(x) = x else {
             return Ok(Setup::Ready(()));
         };
         Ok(
@@ -789,7 +800,7 @@ impl GpuXcGradient<'_> {
                 }
             }
             let dt = t.elapsed().as_secs_f64();
-            timers.add("grad_vv10", dt);
+            timers.add("grad_xc_vv10", dt);
             timers.add("grad_xc", dt);
         }
         Ok(Setup::Ready(grad))

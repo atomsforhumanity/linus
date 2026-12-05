@@ -42,7 +42,7 @@ use faer::{Mat, MatRef, Par};
 use linus_base::error::LinusError;
 use linus_base::linalg::{mat_from_colmajor as from_cm, mat_to_colmajor as to_cm};
 use linus_base::terms::{JkBuilder, JkOutput, JkRequest, ResponseJk};
-use linus_core::timing::Timers;
+use linus_core::timing::{JkSplit, Timers};
 use linus_core::Arith;
 use linus_gpu::df::{
     DfFit, DfIntegrals, DfShared, DfStorage, Factor, GpuDfJk, GpuDfJkOptions, GpuJkOutput,
@@ -605,6 +605,29 @@ impl JkBuilder for GpuDfJkBuilder {
     }
 
     fn compute(&mut self, req: &JkRequest, par: Par) -> Result<JkOutput, LinusError> {
+        let t0 = std::time::Instant::now();
+        let mut out = self.compute_jk(req, par)?;
+        out.seconds = device_split(&self.eng.last).of_request(
+            req.want_j,
+            req.want_k,
+            t0.elapsed().as_secs_f64(),
+        );
+        Ok(out)
+    }
+}
+
+/// The J and K of a device density-fitted build from its device times (events on the stream):
+/// J's kernels, and K's unpacking and products; the uploads, the host storage's streaming and
+/// the downloads are the build's shared time.
+pub(crate) fn device_split(t: &linus_gpu::df::GpuDfJkCallTimes) -> JkSplit {
+    JkSplit {
+        j: t.j,
+        k: t.k_unpack + t.k_gemm1 + t.k_gemm2,
+    }
+}
+
+impl GpuDfJkBuilder {
+    fn compute_jk(&mut self, req: &JkRequest, par: Par) -> Result<JkOutput, LinusError> {
         let n = self.eng.nbf();
         let sq = |v: &Vec<f64>| from_cm(n, n, v);
         let dens: Vec<Vec<f64>> = if req.want_j {
@@ -967,7 +990,7 @@ fn scf_jk_setup_within(
 }
 
 /// The SCF's J/K on the device for the auxiliary basis `aux`, set up with `scf` (timed as
-/// `jk_setup`), with the range-separated exchange operator of the method, on `shared` (the
+/// `setup_jk`), with the range-separated exchange operator of the method, on `shared` (the
 /// layout, integrals and metric a caller built already) or a [`df_shared`] of its own;
 /// declined (the CPU's `DfJk`) when the setup does not fit.
 pub(crate) fn scf_jk(
@@ -979,7 +1002,7 @@ pub(crate) fn scf_jk(
     timers: &mut Timers,
 ) -> Result<Setup<ScfJkBuilt>, LinusError> {
     let setup_opts = scf_jk_setup(calc, scf, calc.method.omega())?;
-    let built = timers.time("jk_setup", || {
+    let built = timers.time("setup_jk", || {
         // the layout, packed integrals and metric, kept for the derivatives
         // (crate::backend::gpu::session) of an SCF converged for them
         let shared = match shared {
@@ -1211,6 +1234,8 @@ pub(crate) struct GpuResponseJk {
     n: usize,
     occ: Vec<usize>,
     timers: Timers,
+    /// The last product's J and K seconds (device time; [`ResponseJk::last_seconds`]).
+    last: JkSplit,
     records: ResponseRecords,
     purpose: &'static str,
 }
@@ -1342,6 +1367,7 @@ impl GpuResponseJk {
                 n,
                 occ: occ.iter().map(|c| c.ncols()).collect(),
                 timers: Timers::default(),
+                last: JkSplit::default(),
                 records,
                 purpose,
             },
@@ -1383,8 +1409,22 @@ impl ResponseJk for GpuResponseJk {
             .eng
             .fock_occ(&self.gpu, &refs, nd, c_j, c_k)
             .map_err(|e| device_error(Family::ResponseJk, e))?;
-        for (name, s) in self.eng.last.phases() {
-            self.timers.add(&format!("resp_gpu_{name}"), s);
+        // the device phases by their part of the J/K: J's kernels, K's unpacking, products and
+        // stored operator; the transfers and the host storage's streaming are shared
+        let t = &self.eng.last;
+        self.last = JkSplit {
+            j: t.j,
+            k: t.k_unpack + t.k_gemm1 + t.k_contract + t.k_operator_setup + t.k_operator,
+        };
+        for (name, s) in t.phases() {
+            let key = match name {
+                "j" => "j_device".to_string(),
+                // the stored operator's setup, not part of its product (`k_operator`)
+                "k_operator_setup" => "k_build_operator".to_string(),
+                n if n.starts_with("k_") => n.to_string(),
+                n => format!("shared_{n}"),
+            };
+            self.timers.add(&key, s);
         }
         if c_k != 0.0 {
             let r = self.eng.resolved();
@@ -1415,6 +1455,10 @@ impl ResponseJk for GpuResponseJk {
     fn release(&mut self) {}
 
     fn restore(&mut self, _par: Par) {}
+
+    fn last_seconds(&self) -> JkSplit {
+        self.last
+    }
 
     fn timers(&self) -> Option<Timers> {
         Some(self.timers.clone())
@@ -1477,9 +1521,9 @@ pub(crate) fn response_setup(
         ResponseUse::Hessian => 3 * calc.mol.natom(),
         ResponseUse::Polarizability => 3,
     });
-    let timer = match purpose {
-        ResponseUse::Hessian => "hess_cphf_setup",
-        ResponseUse::Polarizability => "pol_cphf_setup",
+    let stage = match purpose {
+        ResponseUse::Hessian => "hess",
+        ResponseUse::Polarizability => "pol",
     };
     let op = linus_base::terms::exchange_parts(xop).1;
     // host memory for a streamed tensor, and for the stored operator's chunks that do not fit
@@ -1489,20 +1533,26 @@ pub(crate) fn response_setup(
         operator_host: calc.plan.memory().response_operator_host_bytes(),
         device: device_memory(calc)?,
     };
-    let built = timers.time(timer, || {
-        GpuResponseJk::new(
-            gpu.clone(),
-            &calc.basis,
-            aux,
-            occ,
-            op,
-            &recipe,
-            memory,
-            expected_nd,
-            (calc.backend.responses().clone(), purpose.name()),
-            calc.device_session().and_then(|s| s.df()).as_deref(),
-        )
-    });
+    let t_setup = std::time::Instant::now();
+    let built = GpuResponseJk::new(
+        gpu.clone(),
+        &calc.basis,
+        aux,
+        occ,
+        op,
+        &recipe,
+        memory,
+        expected_nd,
+        (calc.backend.responses().clone(), purpose.name()),
+        calc.device_session().and_then(|s| s.df()).as_deref(),
+    );
+    // part of the CPHF/CPKS's time, as the CPU's response J/K setup
+    crate::derivatives::hessian::add_cphf_setup(
+        timers,
+        stage,
+        Some("jk"),
+        t_setup.elapsed().as_secs_f64(),
+    );
     let (jk, emu, auto) = match setup(Family::ResponseJk, built)? {
         Setup::Ready(x) => x,
         Setup::Declined(why) => {
@@ -1544,7 +1594,8 @@ pub(crate) fn response_setup(
 /// C_s, the RI cross terms and the second-derivative integrals on the device
 /// (`linus_gpu::hess::df`), the two-center second derivatives on the host, for the occupied
 /// orbitals of the setup; added to the Hessian as the CPU's `df_hessian_2e` is. Timed as
-/// `hess_2e` (its setup also as `hess_2e_setup`, its phases as `hess_2e_*`).
+/// `hess_2e`, split into J, K and shared by call as the CPU's (its setup as
+/// `hess_2e_shared_setup`, a call's phases as `hess_2e_<part>_*`).
 pub(crate) struct GpuHessianJk<'a> {
     calc: &'a CalcContext,
     gpu: Arc<Gpu>,
@@ -1632,8 +1683,15 @@ impl<'a> GpuHessianJk<'a> {
             Ok(h)
         });
         let t_setup = t0.elapsed().as_secs_f64();
-        timers.add("hess_2e_setup", t_setup);
-        timers.add("hess_2e", t_setup);
+        // the setup serves J and the exchange: shared (J's without exchange)
+        let with_k = calls.iter().any(|c| c.0 != 0.0);
+        let part = jk_part(with_k);
+        timers.add(&format!("hess_2e_{part}_setup"), t_setup);
+        timers.add_jk(
+            "hess_2e",
+            t_setup,
+            JkSplit::default().of_request(true, with_k, t_setup),
+        );
         let mut eng = match setup(Family::HessianJk, built)? {
             Setup::Ready(e) => e,
             Setup::Declined(why) => {
@@ -1697,9 +1755,18 @@ impl<'a> GpuHessianJk<'a> {
                 .eng
                 .compute(&self.gpu, &o, &self.f, ax, want_j, &op)
                 .map_err(|e| device_error(Family::HessianJk, e))?;
-            timers.add("hess_2e", t.elapsed().as_secs_f64());
+            // a call of J and the exchange is one pass (shared), of the Coulomb terms alone J,
+            // of the exchange alone K (as the CPU's `df_hessian_2e`)
+            let secs = t.elapsed().as_secs_f64();
+            let part = match (want_j, ax != 0.0) {
+                (true, true) => "shared",
+                (true, false) => "j",
+                (false, _) => "k",
+            };
+            let split = JkSplit::default().of_request(part != "k", part != "j", secs);
+            timers.add_jk("hess_2e", secs, split);
             for (name, v) in self.eng.last.phases() {
-                timers.add(&format!("hess_2e_{name}"), v);
+                timers.add(&format!("hess_2e_{part}_{name}"), v);
             }
             out.hess
                 .iter_mut()
@@ -1739,9 +1806,10 @@ impl HessianTerm for GpuHessianJk<'_> {
 }
 /// The two-electron gradient on the device (family `gradient_jk`): its engine set up in the
 /// gradient's device lane, beside the host's one-electron pass (the setup waits for the SCF's
-/// derivative records and uploads them there: `grad_2e_setup_wait`, `grad_2e_setup`), then its
-/// pass; declined (the CPU's `df_gradient`, after the overlap) when the setup and its workspace do
-/// not fit. Timed as `grad_2e`.
+/// derivative records and uploads them there: `grad_2e_shared_setup_wait`,
+/// `grad_2e_shared_setup`; `_j_` without exchange), then its pass; declined (the CPU's
+/// `df_gradient`, after the overlap) when the setup and its workspace do not fit. Timed as
+/// `grad_2e`, one pass for J and K: shared.
 pub(crate) struct GpuJkGradient<'a> {
     calc: &'a CalcContext,
     gpu: Arc<Gpu>,
@@ -1771,7 +1839,7 @@ impl GradientTerm for GpuJkGradient<'_> {
                 calc.plan.jk().name()
             )));
         };
-        let auxb = calc.aux_set(aux, inputs.ground.purpose())?;
+        let auxb = calc.aux_set(aux)?;
         let r = &inputs.ground.scf;
         let nch = if r.restricted { 1 } else { 2 };
         let ncols = &[r.nalpha, r.nbeta][..nch];
@@ -1787,8 +1855,8 @@ impl GradientTerm for GpuJkGradient<'_> {
 /// The device engine of the two-electron gradient for the auxiliary basis `aux`, `ncols` occupied
 /// orbitals per channel and the exchange operator `xop` (coefficients included: a_x/r for HF and
 /// global hybrids, a/r + b erf(omega r)/r for range-separated ones, the wK scheme of the CPU's
-/// `df_gradient`), declined when its setup and workspace do not fit; timed as `grad_2e_setup`
-/// (and `grad_2e`). Its derivative planes are the device policy's
+/// `df_gradient`), declined when its setup and workspace do not fit; timed as
+/// `grad_2e_shared_setup` (`grad_2e_j_setup` without exchange; part of `grad_2e`). Its derivative planes are the device policy's
 /// (`DevicePolicy::df_grad_planes`); the kernels it takes, and why, go to the record
 /// (`resolved.record.backend.gradient_jk_kernels`).
 fn gradient_engine(
@@ -1809,11 +1877,14 @@ fn gradient_engine(
         },
         ..GpuDfGradOptions::default()
     };
+    // one pass for J and K: its setup is the shared time's (J's without exchange)
+    let with_k = xop.coulomb() != 0.0 || xop.has_erf();
+    let part = format!("grad_2e_{}", jk_part(with_k));
     let t0 = std::time::Instant::now();
     // the SCF's layout, integrals, metric and derivative records (crate::backend::gpu::session),
     // once the records packed during the SCF are done
     let shared = calc.device_session().and_then(|s| s.df());
-    timers.add("grad_2e_setup_wait", t0.elapsed().as_secs_f64());
+    timers.add(&format!("{part}_setup_wait"), t0.elapsed().as_secs_f64());
     df_host_resource(timers, shared.as_deref());
     let built = GpuDfGrad::with_shared(gpu, &calc.basis, aux, &opts, shared.as_deref()).and_then(
         |mut g| {
@@ -1825,8 +1896,12 @@ fn gradient_engine(
         },
     );
     let t_setup = t0.elapsed().as_secs_f64();
-    timers.add("grad_2e_setup", t_setup);
-    timers.add("grad_2e", t_setup);
+    timers.add(&format!("{part}_setup"), t_setup);
+    timers.add_jk(
+        "grad_2e",
+        t_setup,
+        JkSplit::default().of_request(true, with_k, t_setup),
+    );
     if let Ok(g) = &built {
         let k = g.kernels(ncols, &xop);
         let reason = match (k.declined, k.kernels) {
@@ -1847,7 +1922,7 @@ fn gradient_engine(
             });
         let s = &g.setup_times;
         for (name, v) in s.phases() {
-            timers.add(&format!("grad_2e_setup_{name}"), v);
+            timers.add(&format!("{part}_setup_{name}"), v);
         }
         timers.resource(
             "grad_2e_setup_upload_gib",
@@ -1876,11 +1951,30 @@ fn gradient_with(
         .zip(&ncols)
         .map(|(c, &n)| (c.as_slice(), n))
         .collect();
-    let out = timers.time("grad_2e", || g.compute(gpu, &o, restricted, xop));
+    // one pass for J and K (shared; J alone without exchange)
+    let t0 = std::time::Instant::now();
+    let out = g.compute(gpu, &o, restricted, xop);
+    let secs = t0.elapsed().as_secs_f64();
+    let with_k = xop.coulomb() != 0.0 || xop.has_erf();
+    timers.add_jk(
+        "grad_2e",
+        secs,
+        JkSplit::default().of_request(true, with_k, secs),
+    );
     calc.note_grant(Family::GradientJk, &g.workspace_violations());
     Ok(out
         .map_err(|e| device_error(Family::GradientJk, e))?
         .gradient)
+}
+
+/// The part of a J/K timer a pass that computes J, and K when `with_k`, counts to: `shared`
+/// (one pass for both), else `j`.
+pub(crate) fn jk_part(with_k: bool) -> &'static str {
+    if with_k {
+        "shared"
+    } else {
+        "j"
+    }
 }
 
 /// The host memory of the SCF's density-fitting data handed to a derivative's device engine
@@ -1990,7 +2084,7 @@ mod tests {
         let crate::driver::JkMethod::Df { aux } = c.cx.plan.jk().clone() else {
             unreachable!()
         };
-        let auxb = c.aux_set(&aux, c.scf_purpose()).unwrap();
+        let auxb = c.aux_set(&aux).unwrap();
         let n = c.cx.basis.nbf;
         let mut eng = GpuDfJk::new(&gpu, &c.cx.basis, &auxb, &GpuDfJkOptions::default()).unwrap();
         eng.set_keep_coulomb_fit(true);
@@ -2067,7 +2161,7 @@ mod tests {
             let crate::driver::JkMethod::Df { aux } = c.cx.plan.jk().clone() else {
                 unreachable!()
             };
-            let auxb = c.aux_set(&aux, c.scf_purpose()).unwrap();
+            let auxb = c.aux_set(&aux).unwrap();
             let pairs = PairSet::build(&c.cx.basis, PairOptions::with_order(DerivOrder::Two));
             let (occ, f): (Vec<MatRef<'_, f64>>, Vec<f64>) = if r.restricted {
                 (vec![r.c_a.subcols(0, r.nalpha)], vec![2.0])
@@ -2099,7 +2193,7 @@ mod tests {
                 );
                 let gpu = c.cx.device_for(Family::HessianJk).unwrap().clone();
                 let dev = |t: &mut Timers| {
-                    let aux = c.cx.aux_set(&aux, c.scf_purpose()).unwrap();
+                    let aux = c.cx.aux_set(&aux).unwrap();
                     match GpuHessianJk::new(&c.cx, gpu.clone(), &occ, aux, xop, t).unwrap() {
                         Setup::Ready(mut h) => h.compute(&occ, t).unwrap(),
                         Setup::Declined(why) => panic!("the device's terms: {why}"),

@@ -23,7 +23,7 @@ pub(crate) fn basis_error(e: BasisError) -> LinusError {
                     .join(", ")
             };
             LinusError::Input(format!(
-                "unknown basis set '{name}' (no file in {where_}).{hint} linus.available_basis_sets() and `linus --list-basis` list them"
+                "unknown basis set '{name}' (no file in {where_}).{hint} linus.available_basis_sets() lists them in Python, `linus --list-basis` on the command line"
             ))
         }
         BasisError::MissingElement { basis, z } => LinusError::Input(missing_element(&basis, z)),

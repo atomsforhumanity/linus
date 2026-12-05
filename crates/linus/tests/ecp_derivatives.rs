@@ -30,7 +30,7 @@ fn opts(method: &str, jk: JkMethod) -> CalcOptions {
             xc: (method != "hf").then_some(GridChoice::Pyscf { level: 1 }),
             ..Default::default()
         },
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
         scf: linus::driver::ScfSettings {
             e_tol: Some(linus::driver::options::Auto::Value(1e-11)),
             g_tol: Some(linus::driver::options::Auto::Value(1e-10)),

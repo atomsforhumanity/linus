@@ -526,7 +526,7 @@ impl Backend for GpuBackend {
         match cx.plan.jk() {
             JkMethod::Exact => crate::backend::gpu::exactjk::scf_jk(cx, &self.gpu, pairs, timers),
             JkMethod::Df { aux } => {
-                let aux = cx.aux_set(aux, setup.purpose)?;
+                let aux = cx.aux_set(aux)?;
                 // the engine of the J (backend.df_j): the memory-lean device J where J alone
                 // needs no tensor and the DF engine's would not stay on the device
                 use crate::backend::gpu::jdirect::{df_j_for, DfJ};
@@ -538,7 +538,7 @@ impl Backend for GpuBackend {
                 }
             }
             JkMethod::RijCgk { aux, k_grid } => {
-                let aux = cx.aux_set(aux, setup.purpose)?;
+                let aux = cx.aux_set(aux)?;
                 crate::backend::gpu::gridk::scf_jk(cx, &self.gpu, setup, &aux, k_grid, timers)
             }
             _ => Ok(Setup::Declined(not_df(cx))),
@@ -630,7 +630,7 @@ impl Backend for GpuBackend {
         let JkMethod::Df { aux } = cx.plan.jk() else {
             return Ok(Setup::Declined(not_df(cx)));
         };
-        let aux = cx.aux_set(aux, inputs.ground.purpose())?;
+        let aux = cx.aux_set(aux)?;
         let gpu = self.gpu.clone();
         Ok(
             match crate::backend::gpu::df::GpuHessianJk::new(
@@ -669,7 +669,7 @@ impl Backend for GpuBackend {
         let JkMethod::Df { aux } = cx.plan.jk() else {
             return Ok(Setup::Declined(not_df(cx)));
         };
-        let aux = cx.aux_set(aux, req.ground.purpose())?;
+        let aux = cx.aux_set(aux)?;
         let rp = cx.df_response_plan(req, &aux);
         let setup =
             crate::backend::gpu::df::response_setup(cx, &self.gpu, req, field, &aux, &rp, timers)?;

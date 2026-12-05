@@ -75,6 +75,9 @@ pub(crate) struct Plan {
     /// `jk: exact` (`CalcContext::plan_jk`; None: the switch was not needed, or taken): the
     /// memory refusal says so.
     jk_kept: Option<String>,
+    /// The threads, `threads: auto` resolved once for the session, and the probe that gave an
+    /// automatic count (None: set; [`CalcOptions::threads_resolved`]).
+    threads: (usize, Option<&'static str>),
 }
 
 /// What a response's decisions depend on ([`Plan::response_plan`]).
@@ -138,6 +141,7 @@ impl Plan {
             basis: request.basis(),
             jk: request.jk_method(),
             algo: request.scf_algorithm(),
+            threads: request.threads_resolved(),
             request,
             device: None,
             placement: BTreeMap::new(),
@@ -396,9 +400,14 @@ impl Plan {
 
     // ---- resources and output
 
-    /// Worker threads (`threads`).
+    /// Worker threads (`threads`, `auto` resolved).
     pub(crate) fn threads(&self) -> usize {
-        self.request.threads()
+        self.threads.0
+    }
+
+    /// The probe that gave an automatic thread count (None: `threads` was set).
+    pub(crate) fn threads_source(&self) -> Option<&'static str> {
+        self.threads.1
     }
 
     /// The cap on a device's memory limit (`device_memory_gib`, GiB): as given, else
@@ -481,9 +490,9 @@ impl Plan {
 
     // ---- grids
 
-    /// The XC grid of an SCF for `purpose` (`grid.xc`, `auto` resolved).
-    pub(crate) fn grid(&self, purpose: Purpose) -> GridChoice {
-        self.request.grid.xc().for_purpose(purpose)
+    /// The XC grid (`grid.xc`, `auto` resolved: the same for every calctype).
+    pub(crate) fn grid(&self) -> GridChoice {
+        self.request.grid.xc().resolved()
     }
 
     /// VV10's grid (`grid.nlc`, `auto` resolved: [`crate::driver::nlc_grid_for`]).

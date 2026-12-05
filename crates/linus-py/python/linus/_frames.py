@@ -39,8 +39,12 @@ _REPORT_RECORD = ("numerics_epoch", "homo_lumo_gap", "vv10", "cphf_iterations", 
 
 
 def provenance() -> Provenance:
-    """linus as the producer of results."""
-    return Provenance(program="linus", program_version=_linus.__version__)
+    """linus as the producer of results: its version, and in ``extras`` the build (``cpu``:
+    afh-linus, ``cuda13``: afh-linus-cuda13, the GPU backend) and the numerics epoch. No commit:
+    the wheels and the source distribution carry none (``program_commit`` stays None)."""
+    return Provenance(program="linus", program_version=_linus.__version__,
+                      extras={"build": "cuda13" if _linus.GPU_BUILD else "cpu",
+                              "numerics_epoch": _linus.NUMERICS_EPOCH})
 
 
 #: The wavefunction's AO matrices (qcdata's `Wavefunction` fields): the request outputs that add

@@ -296,7 +296,7 @@ impl CalcContext {
         if self.placement(Family::Jk) != Some(Placement::Device) {
             return Ok(None);
         }
-        let auxb = self.aux_set(aux, purpose)?;
+        let auxb = self.aux_set(aux)?;
         Ok(provider
             .df_host_bytes(self, &auxb, purpose)
             .map(|bytes| Part {
@@ -311,12 +311,12 @@ impl CalcContext {
         Ok((if restricted { 1 } else { 2 }, [na, nb]))
     }
 
-    /// The Coulomb metric's Cholesky factor of the J/K's auxiliary basis for `purpose` (kept for
-    /// the geometry), when the J/K fits.
-    fn metric_part(&self, purpose: Purpose) -> Result<Option<Part>, LinusError> {
+    /// The Coulomb metric's Cholesky factor of the J/K's auxiliary basis (kept for the
+    /// geometry), when the J/K fits.
+    fn metric_part(&self) -> Result<Option<Part>, LinusError> {
         Ok(match self.plan.jk().aux() {
             Some(a) => {
-                let naux = self.aux_set(a, purpose)?.nbf;
+                let naux = self.aux_set(a)?.nbf;
                 Some(Part {
                     what: "DF metric",
                     bytes: naux * naux * 8,
@@ -344,7 +344,7 @@ impl CalcContext {
             },
             bytes: r.bytes,
         }));
-        parts.extend(self.metric_part(purpose)?);
+        parts.extend(self.metric_part()?);
         parts.push(Part {
             what: "SCF matrices, XC, threads, allocator",
             bytes: SCF_REST.bytes(self.basis.nbf, nch, self.plan.threads()),
@@ -358,7 +358,7 @@ impl CalcContext {
     fn scf_need(&self, purpose: Purpose) -> Result<PhaseNeed, LinusError> {
         let at = match self.plan.device().map(|d| d.memory) {
             Some(m) if self.placement(Family::Jk) == Some(Placement::Device) => JkAt::Device {
-                df_held: self.df_fits_device(purpose, m)?,
+                df_held: self.df_fits_device(m)?,
             },
             _ => JkAt::Cpu,
         };
@@ -409,7 +409,7 @@ impl CalcContext {
         let JkMethod::Df { aux } = self.plan.jk() else {
             unreachable!()
         };
-        let auxb = self.aux_set(aux, purpose)?;
+        let auxb = self.aux_set(aux)?;
         let pairs = self.integrals.pairs(&self.basis, DerivOrder::Zero);
         let (_, occ) = self.nch_occ()?;
         let cfg = linus_jk::df::DfConfig {
@@ -465,14 +465,13 @@ impl CalcContext {
     /// RI-K's refusal). False without density fitting or a device.
     fn df_fits_device(
         &self,
-        purpose: Purpose,
         memory: crate::driver::memory::DeviceMemoryPlan,
     ) -> Result<bool, LinusError> {
         let (JkMethod::Df { aux }, Some(provider)) = (self.plan.jk(), self.backend.provider())
         else {
             return Ok(false);
         };
-        let auxb = self.aux_set(aux, purpose)?;
+        let auxb = self.aux_set(aux)?;
         let qmax = linus_ints::eri3c::Aux3c::new(&auxb).qmax;
         let cut = linus_ints::eri3c::DfThresholds::default().pair;
         let pairs = self.integrals.pairs(&self.basis, DerivOrder::Zero);
@@ -643,7 +642,7 @@ impl CalcContext {
     /// the CPU's exact J/K.
     ///
     /// Sizing `jk: exact`'s engine packs the geometry's pairs on the host (every session with an
-    /// explicit `jk: exact` on a device, `--plan` too; the setup's `jk_setup_direct_pack` reports
+    /// explicit `jk: exact` on a device, `--plan` too; the setup's `setup_jk_direct_pack` reports
     /// the seconds spent here); the setup of the same pairs takes the packing, and where the plan
     /// does not put the J/K on the device after all, it is dropped here.
     pub(crate) fn plan_jk(&mut self) -> Result<(), LinusError> {
@@ -699,7 +698,7 @@ impl CalcContext {
             jk_given: given.iter().any(|p| p == "jk" || p.starts_with("jk.")),
             exact_exchange: self.method.exchange.is_some(),
             jk_on_device: self.placement(Family::Jk) == Some(Placement::Device),
-            df_fits_device: &|| self.df_fits_device(Purpose::Energy, card),
+            df_fits_device: &|| self.df_fits_device(card),
             df_host: &|| {
                 let at = JkAt::Device { df_held: false };
                 let need = self.scf_need_with(Purpose::Energy, at)?.required();
@@ -764,11 +763,11 @@ impl CalcContext {
         let mut parts = vec![self.baseline_part()];
         parts.extend(self.device_parts(KernelPhase::Gradient));
         parts.extend(self.df_device_part(purpose)?);
-        parts.extend(self.metric_part(purpose)?);
+        parts.extend(self.metric_part()?);
         if let (JkMethod::Df { aux }, Some(xop), false) =
             (self.plan.jk(), self.method.exchange, on_device)
         {
-            let auxb = self.aux_set(aux, purpose)?;
+            let auxb = self.aux_set(aux)?;
             let pairs = self.integrals.pairs(&self.basis, DerivOrder::Zero);
             // the rows of the significant shell pairs (an upper bound of the DF screening's)
             let nx: usize = (0..pairs.len())
@@ -823,7 +822,7 @@ impl CalcContext {
         let mut parts = vec![self.baseline_part()];
         parts.extend(self.device_parts(KernelPhase::Response));
         parts.extend(self.df_device_part(Purpose::Hessian)?);
-        parts.extend(self.metric_part(Purpose::Hessian)?);
+        parts.extend(self.metric_part()?);
         parts.push(Part {
             what: "response arrays",
             bytes: self.response_memory(what)? as usize,
@@ -839,7 +838,7 @@ impl CalcContext {
             if what == ResponseUse::Hessian {
                 // H-bar: at most all of it, a quarter of it or 1500 MB, a quarter of the limit
                 let naux = match self.plan.jk().aux() {
-                    Some(a) => self.aux_set(a, Purpose::Hessian)?.nbf,
+                    Some(a) => self.aux_set(a)?.nbf,
                     None => 0,
                 };
                 let ot: usize = occ[..nch].iter().sum();
@@ -1077,8 +1076,8 @@ impl CalcContext {
                 ""
             };
             format!(
-                ". Other ways: {compressed}jk \"rij_snk\" (--jk rij-snk: RI-J with seminumerical exchange, no \
-                 3-index exchange tensor)"
+                ". Other ways: {compressed}jk \"rij_snk\" (RI-J with seminumerical exchange, no 3-index \
+                 exchange tensor)"
             )
         } else {
             String::new()
@@ -1105,7 +1104,7 @@ fn host_memory_refused(
     LinusError::host_memory(
         format!(
             "{lead}the {} of this calculation needs {:.2} GiB ({}), more than the {:.2} GiB of the {}: memory_gib {:.1} \
-             or more holds every phase (--memory on the command line){ways}",
+             or more holds every phase{ways}",
             top.phase,
             top.required() as f64 / GIB,
             top.describe(),

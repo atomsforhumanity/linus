@@ -413,7 +413,8 @@ pub struct RunRecordOut {
     pub solvent: Option<ResolvedSolvent>,
     /// What ran each family of kernels.
     pub backend: ResolvedBackend,
-    /// The `LINUS_*` environment variables that were set.
+    /// The library's own `LINUS_*` switches that were set, without anything machine-local
+    /// ([`crate::driver::options::debug_env`]).
     pub debug_env: BTreeMap<String, String>,
     /// With accuracy targets (the request's, else the settings' `accuracy`; qcdata's shared
     /// record key): the `target`, the `thresholds` they set, the `estimate` of each targeted
@@ -621,7 +622,7 @@ pub struct ResolvedSolvent {
     /// The permittivity used (the solvent database's for a name).
     pub eps: Option<f64>,
     /// The full CRC table the named solvent's permittivity came from, when linus does not ship
-    /// it (`solvent::db::crc_table`; absent otherwise).
+    /// it (`solvent::db::crc_table`; absent otherwise): `sha256:` of the file, never its path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub eps_table: Option<String>,
     /// SMD's contact smoothing (Å) of G_CDS.
@@ -1535,7 +1536,7 @@ impl Session {
                         .then(|| so.name().as_deref().and_then(linus_solvent::db::lookup))
                         .flatten()
                         .and_then(linus_solvent::db::table_of)
-                        .map(|p| p.display().to_string()),
+                        .map(|p| crate::driver::options::content_digest(&p.to_string_lossy())),
                     // the default of the CDS term itself (crate::solvent::scf)
                     cds_contact_smoothing: crate::solvent::scf::cds_config(
                         so,
@@ -1746,11 +1747,12 @@ mod tests {
         assert_eq!(v["calctype"], "gradient");
         assert_eq!(v["resolved"]["record"]["scf"]["dropped_functions"], 0);
         assert_eq!(v["numerics_epoch"], crate::NUMERICS_EPOCH);
-        // the default J/K: RI-JK with the calculation's auxiliary basis (decision 6)
+        // the default J/K: RI-JK with the default auxiliary basis (decision 6), the same for
+        // every calctype
         assert_eq!(v["resolved"]["settings"]["jk"]["kind"], "df");
         assert_eq!(
             v["resolved"]["settings"]["jk"]["aux"],
-            "def2-universal-jkfit"
+            crate::driver::options::AUX_DEFAULT
         );
         assert_eq!(v["resolved"]["record"]["backend"]["xc"], "cpu");
         assert!(v["resolved"]["record"]["response"].is_null() && v["timings"]["total"].is_number());

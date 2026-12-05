@@ -377,8 +377,9 @@ fn ir_field_response_runs_on_the_hessians_operator() {
         assert!(h["operator_granted_gib"].as_f64().unwrap() > 0.0, "{b}");
         assert!(h.get("plan_violation").is_none(), "{b}");
         let t = &dg.timers;
-        assert!(t.get("pol_cphf_setup").is_none(), "a second J/K setup");
-        assert!(t.get("pol_cphf_xc_dev_calls").unwrap() >= 1.0);
+        assert!(t.get("pol_cphf_setup_jk").is_none(), "a second J/K setup");
+        let calls = t.resources.iter().find(|r| r.0 == "pol_cphf_xc_dev_calls");
+        assert!(calls.unwrap().1 >= 1.0);
         // a standalone polarizability: its own J/K, the same field kernel
         let ps = g.polarizability().unwrap();
         let ds = max_diff(&ps.alpha, &dg.polarizability);

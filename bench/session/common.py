@@ -272,11 +272,10 @@ def host_facts() -> dict:
 # `total` is the whole call; `energy` the SCF stage (setup, loop, dispersion); `scf_total` the SCF loop (iterations,
 # final energy, probes; on the device loop also its setup `scf_setup`: loop buffers and uploads); the gradient
 # stage is total - energy. Setups nest in their parents (grad_2e_setup in grad_2e, grad_xc_setup in grad_xc).
-# `grid` sums every molecular-grid build of the call: on the CPU the SCF's and the gradient's (the gradient
-# builds its own integrator at the same geometry, the same grid), on the GPU the SCF's only (the gradient takes the
-# SCF's integrator, crates/linus/src/driver/handoff.rs); the CPU's half is put in each stage.
-SETUP_KEYS = ("pairs", "one_electron", "ecp", "jk_setup", "xc_setup", "grid", "nlc_grid", "guess", "scf_setup",
-              "grad_pairs", "grad_2e_setup", "grad_xc_setup", "closed_shell_probe", "stability")
+# `grid` is the SCF's molecular-grid build, `grad_grid` a grid the gradient builds (docs/timings.md).
+SETUP_KEYS = ("pairs", "one_electron", "ecp", "setup_jk", "setup_xc", "grid", "nlc_grid", "guess", "scf_setup",
+              "grad_pairs", "grad_grid", "grad_2e_shared_setup", "grad_2e_j_setup", "grad_xc_setup",
+              "closed_shell_probe", "stability")
 
 
 def breakdown(t: dict, plat: str) -> dict:
@@ -285,22 +284,23 @@ def breakdown(t: dict, plat: str) -> dict:
     Stages (they sum to `total`): scf_setup (the SCF stage before and after its loop, with the device loop's
     setup), scf_iter (the loop's iterations, the probes included), gradient. Kinds of setup (each a part of one
     stage): ints_pairs (shell-pair data and one-electron integrals, SCF and gradient), df (the DF tensor and
-    metric: jk_setup and the gradient's grad_2e_setup), grid_xc (molecular grid and the device XC setup, SCF and
+    metric: setup_jk and the gradient's grad_2e_*_setup), grid_xc (molecular grid and the device XC setup, SCF and
     gradient), guess (SAD), dev_loop (the device SCF loop's setup)."""
     g = lambda k: t.get(k, 0.0)  # noqa: E731
     total, energy, loop = g("total"), g("energy"), g("scf_total")
-    grid_scf = g("grid") / 2 if plat == "cpu" else g("grid")
+    grid_scf = g("grid")
     out = dict(total=total, scf_setup=energy - loop + g("scf_setup"), scf_iter=loop - g("scf_setup"),
                gradient=total - energy)
     out["ints_pairs"] = g("pairs") + g("one_electron") + g("ecp") + g("grad_pairs")
-    out["df"] = g("jk_setup") + g("grad_2e_setup")
-    out["grid_xc"] = g("grid") + g("nlc_grid") + g("xc_setup") + g("grad_xc_setup")
+    out["df"] = g("setup_jk") + g("grad_2e_shared_setup") + g("grad_2e_j_setup")
+    out["grid_xc"] = g("grid") + g("grad_grid") + g("nlc_grid") + g("setup_xc") + g("grad_xc_setup")
     out["guess"] = g("guess")
     out["dev_loop"] = g("scf_setup")
     out["probes"] = g("closed_shell_probe") + g("stability")
-    out["grad_setup"] = g("grad_pairs") + g("grad_2e_setup") + g("grad_xc_setup") + (g("grid") - grid_scf)
-    out["scf_setup_parts"] = g("pairs") + g("one_electron") + g("ecp") + g("jk_setup") + grid_scf + g("nlc_grid") \
-        + g("xc_setup") + g("guess") + g("scf_setup")
+    out["grad_setup"] = (g("grad_pairs") + g("grad_2e_shared_setup") + g("grad_2e_j_setup") + g("grad_xc_setup")
+                         + g("grad_grid"))
+    out["scf_setup_parts"] = g("pairs") + g("one_electron") + g("ecp") + g("setup_jk") + grid_scf + g("nlc_grid") \
+        + g("setup_xc") + g("guess") + g("scf_setup")
     out["setup"] = out["scf_setup"] + out["grad_setup"]
     for k in SETUP_KEYS:
         out["t_" + k] = g(k)  # the raw timers

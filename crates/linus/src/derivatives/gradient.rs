@@ -78,6 +78,7 @@ impl CalcContext {
         gs: &GroundState,
         reference: &Reference,
     ) -> Result<GradientResult, LinusError> {
+        let t_stage = std::time::Instant::now();
         let mut timers = Timers::default();
         let par = self.par();
         let [p0, p1, p2, p3] = self
@@ -110,6 +111,8 @@ impl CalcContext {
         if gs.purpose() == Purpose::Gradient {
             self.release_handoff();
         }
+        // the whole gradient stage (its parts are the grad_* timers)
+        timers.add("gradient", t_stage.elapsed().as_secs_f64());
         Ok(GradientResult {
             energy: gs.scf.energy,
             gradient: g,
@@ -184,7 +187,7 @@ impl CalcContext {
         };
         // the method families' terms on the backends the plan puts them on
         // (crate::derivatives::terms), in the order the gradient sums them: the XC engine's (VV10
-        // included, on its own grid; "grad_vv10" is part of "grad_xc"), then the J/K method's
+        // included, on its own grid; "grad_xc_vv10" is part of "grad_xc"), then the J/K method's
         // two-electron gradient with the method's exact exchange
         let grid_response = self.plan.grid_response();
         let xop = self.method.exchange;
@@ -227,11 +230,21 @@ impl CalcContext {
             decide("cpu", reason);
             return Ok(None);
         }
-        let job = timers.time("grad_1e_v_pack", || {
-            self.nuclear_attraction_gradient(pairs, &charges)
-        })?;
-        let g = match job {
-            Setup::Ready(j) => timers.time("grad_1e_v_device", || j.compute(dtf))?,
+        // parts of the one-electron terms' time (grad_1e)
+        let mut part = |name: &str, secs: f64| {
+            timers.add(name, secs);
+            timers.add("grad_1e", secs);
+        };
+        let t = std::time::Instant::now();
+        let job = self.nuclear_attraction_gradient(pairs, &charges);
+        part("grad_1e_v_pack", t.elapsed().as_secs_f64());
+        let g = match job? {
+            Setup::Ready(j) => {
+                let t = std::time::Instant::now();
+                let g = j.compute(dtf);
+                part("grad_1e_v_device", t.elapsed().as_secs_f64());
+                g?
+            }
             Setup::Declined(why) => Setup::Declined(why),
         };
         Ok(match g {

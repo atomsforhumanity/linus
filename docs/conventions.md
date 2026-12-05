@@ -110,13 +110,18 @@ and qcdata (`extras["error_kind"]`):
 | `internal` | a bug in linus (a broken invariant or a panic) | `LinusError` | 1 |
 | `stopped` | a runner asked the calculation to stop (`ctx.stop_requested()`); it ended at its next step with what it reached (docs/python.md, "Stopping") | `LinusError` | (never: the command line does not stop) |
 
-Within a kind, a code says which failure it is, with qcdata's shared names (CLI `error_code`, the
-exceptions' `code`): a setting's `unknown_key`, `no_effect` and `not_applicable` (kind `input`);
+Within a kind, a code says which failure it is, with qcdata's shared names where they exist (CLI
+`error_code`, the exceptions' `code`); every error has one. A setting's `unknown_key`,
+`no_effect` and `not_applicable`, and linus's `out_of_range` (`threads`) and `ambiguous_value`
+(`dispersion: "d3"`) (kind `input`); `not_implemented` for kind `unsupported` (a method linus
+does not implement, such as MP2 or TDDFT, names the method and the feature-request form);
 `host_memory` (the host's memory: the DF tensors, the in-core integrals, the solvent's matrices, a
 Hessian's arrays) and `device_memory` (a GPU's) for kind `resource`; `scf_not_converged` (the
 SCF ran out of iterations; the code every qc* program gives it) and `response_not_converged` (a
 CPHF/CPKS solve stopped above its tolerance) for kind `convergence`; `device_lost` for a GPU fault
-that poisoned the device context (kind `backend`, Python only).
+that poisoned the device context (kind `backend`, Python only); `thread_pool` (kind `resource`:
+the threads could not start); and otherwise the kind's general code: `invalid_value` (input),
+`basis_set` (basis), `backend_failure`, `numerical_failure`, `internal_error`, `stop_requested`.
 
 ## Glossary
 

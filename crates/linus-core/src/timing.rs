@@ -2,9 +2,12 @@
 //! travel with them (sizes, counts and memory marks, not seconds), and the phase paths that name
 //! them ([`Span`]).
 //!
-//! The report's `timings` are flat keys (`scf_jk`, `hess_xc`, `grad_2e_setup`); a [`Span`] is
-//! the path behind such a key (`hess` / `xc`), so a caller can hand a sub-calculation its prefix
-//! instead of renaming the sub-calculation's keys afterwards. What a calculation decided on the
+//! The report's `timings` are flat keys (`jk`, `hess_xc`, `grad_2e_j`); a key that extends
+//! another by `_part` is a part of it (`hess_xc_grid_response` of `hess_xc`). A [`Span`] is the
+//! path behind such a key (`hess` / `xc`), so a caller can hand a sub-calculation its prefix
+//! instead of renaming the sub-calculation's keys afterwards. A J/K phase is split into the
+//! seconds of J alone, of K alone and of the work both share ([`JkSplit`], [`Timers::add_jk`]).
+//! Every key is listed, with its nesting, in docs/timings.md. What a calculation decided on the
 //! way is not carried here: it is typed in the run record ([`crate::record`]).
 
 use serde_json::Value;
@@ -35,6 +38,43 @@ impl Span {
     }
 }
 
+/// The seconds of a J/K pass that went to J alone (`j`) and to K alone (`k`), measured around
+/// whole J or K builds; the rest of the pass (one pass that produces both, setup and transfers
+/// they share) is the pass's shared time ([`Timers::add_jk`]). A pass that computes J only counts
+/// as J, one that computes K only as K.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct JkSplit {
+    pub j: f64,
+    pub k: f64,
+}
+
+impl JkSplit {
+    /// All of `secs` to J.
+    pub fn j(secs: f64) -> Self {
+        JkSplit { j: secs, k: 0.0 }
+    }
+    /// All of `secs` to K.
+    pub fn k(secs: f64) -> Self {
+        JkSplit { j: 0.0, k: secs }
+    }
+    /// The split of a pass that computed J when `want_j` and K when `want_k` in `secs`: all of
+    /// it to the one asked for when only one was, else `self` (the pass's own measurement).
+    pub fn of_request(self, want_j: bool, want_k: bool, secs: f64) -> Self {
+        match (want_j, want_k) {
+            (true, false) => JkSplit::j(secs),
+            (false, true) => JkSplit::k(secs),
+            _ => self,
+        }
+    }
+}
+
+impl std::ops::AddAssign for JkSplit {
+    fn add_assign(&mut self, o: JkSplit) {
+        self.j += o.j;
+        self.k += o.k;
+    }
+}
+
 /// Phase times (wall clock) by name, in first-use order, and the resources set along the way.
 #[derive(Clone, Debug, Default)]
 pub struct Timers {
@@ -53,6 +93,15 @@ impl Timers {
         } else {
             self.entries.push((name.to_string(), secs, 1));
         }
+    }
+    /// Add `secs` to the J/K phase `parent` and its parts: `<parent>_j` (J alone), `<parent>_k`
+    /// (K alone) and `<parent>_shared` (the rest: `secs - j - k`), which sum to `secs`.
+    pub fn add_jk(&mut self, parent: &str, secs: f64, split: JkSplit) {
+        let shared = (secs - split.j - split.k).max(0.0);
+        self.add(parent, secs);
+        self.add(&format!("{parent}_j"), split.j);
+        self.add(&format!("{parent}_k"), split.k);
+        self.add(&format!("{parent}_shared"), shared);
     }
     pub fn time<T>(&mut self, name: &str, f: impl FnOnce() -> T) -> T {
         let t = std::time::Instant::now();
@@ -84,8 +133,8 @@ impl Timers {
             self.resource(n, *v);
         }
     }
-    /// [`Timers::merge`] with every name of `other` placed under `span` (`x` becomes
-    /// `<span>_x`).
+    /// [`Timers::merge`] with every phase of `other` placed under `span` (`x` becomes
+    /// `<span>_x`); the resources keep their names (they are not phases).
     pub fn merge_under(&mut self, span: &Span, other: &Timers) {
         for (n, s, c) in &other.entries {
             let key = span.child(n);
@@ -98,7 +147,7 @@ impl Timers {
             }
         }
         for (n, v) in &other.resources {
-            self.resource(span.child(n).key(), *v);
+            self.resource(n, *v);
         }
     }
     /// Make `total` the wall time of a whole call (replacing any `total` set before).
@@ -124,7 +173,10 @@ mod tests {
     #[test]
     fn spans_name_flat_keys() {
         let hess = Span::new("hess");
-        assert_eq!(hess.child("xc").child("grid").key(), "hess_xc_grid");
+        assert_eq!(
+            hess.child("xc").child("grid_response").key(),
+            "hess_xc_grid_response"
+        );
         let mut sub = Timers::default();
         sub.add("jk", 1.0);
         sub.add("jk", 2.0);
@@ -133,6 +185,18 @@ mod tests {
         t.add("hess_jk", 0.5);
         t.merge_under(&hess, &sub);
         assert_eq!(t.entries, [("hess_jk".to_string(), 3.5, 3)]);
-        assert_eq!(t.resources, [("hess_blocks".to_string(), 4.0)]);
+        assert_eq!(t.resources, [("blocks".to_string(), 4.0)]);
+    }
+
+    #[test]
+    fn jk_parts_sum_to_the_phase() {
+        let mut t = Timers::default();
+        t.add_jk("jk", 3.0, JkSplit { j: 1.0, k: 1.5 });
+        t.add_jk("jk", 1.0, JkSplit::default().of_request(false, true, 1.0));
+        let g = |k| t.get(k).unwrap();
+        assert_eq!(
+            (g("jk"), g("jk_j"), g("jk_k"), g("jk_shared")),
+            (4.0, 1.0, 2.5, 0.5)
+        );
     }
 }

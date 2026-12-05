@@ -431,16 +431,19 @@ struct Ctx<'a> {
     phase: [std::sync::atomic::AtomicU64; 6],
 }
 
-/// Phases of the main pass, timed per batch (thread-seconds in the result's timers):
+/// Phases of the main pass, timed per batch (thread-seconds in the result's timers, not wall
+/// seconds: profiling; the calculation's report leaves them out, [`THREAD_SECONDS`]):
 /// collocation, F GEMMs, screening bounds, pair loop (screening and integrals), energy density
 /// and basis-function term, K'.
+pub const THREAD_SECONDS: [&str; 6] = PHASES;
+
 const PHASES: [&str; 6] = [
-    "cosx_grad_main_coll",
-    "cosx_grad_main_fgemm",
-    "cosx_grad_main_bounds",
-    "cosx_grad_main_pairs",
-    "cosx_grad_main_ao",
-    "cosx_grad_main_kp",
+    "cosx_main_coll",
+    "cosx_main_fgemm",
+    "cosx_main_bounds",
+    "cosx_main_pairs",
+    "cosx_main_ao",
+    "cosx_main_kp",
 ];
 
 impl Ctx<'_> {
@@ -1119,7 +1122,7 @@ pub fn exchange_gradient(
     let npoints = grid.len();
     // (the pair list keeps the primitive pairs that can pass the smallest threshold)
     let thresh_min = opts.thresh_d.map_or(opts.thresh, |t| t.min(opts.thresh_k));
-    let kb = timers.time("cosx_grad_setup", || {
+    let kb = timers.time("cosx_setup", || {
         CosxK::new(
             basis,
             grid.clone(),
@@ -1136,7 +1139,7 @@ pub fn exchange_gradient(
     let fitm = if opts.fitting {
         let t = Instant::now();
         let snum = kb.numerical_overlap(grid, &Collocator::new(basis, 0, opts.bf_cut));
-        timers.add("cosx_grad_snum", t.elapsed().as_secs_f64());
+        timers.add("cosx_fit_snum", t.elapsed().as_secs_f64());
         let llt = linus_base::linalg::cholesky(snum.as_ref(), par).map_err(|_| {
             LinusError::Numerical(
                 "COSX gradient: numerical overlap not positive definite (grid too small?)".into(),
@@ -1147,7 +1150,7 @@ pub fn exchange_gradient(
         plan.overlap(&mut linus_base::linalg::ao_view_mut(s.as_mut()));
         let mt = linus_base::linalg::cholesky_solve(llt.as_ref(), s.as_ref(), par);
         let m = mt.transpose().to_owned();
-        timers.add("cosx_grad_fit", t.elapsed().as_secs_f64());
+        timers.add("cosx_fit", t.elapsed().as_secs_f64());
         Some((llt, m))
     } else {
         None
@@ -1173,9 +1176,9 @@ pub fn exchange_gradient(
             })
             .collect()
     });
-    let coll = timers.time("cosx_grad_setup", || Collocator::new(basis, 1, opts.bf_cut));
+    let coll = timers.time("cosx_setup", || Collocator::new(basis, 1, opts.bf_cut));
     let dscr = opts.thresh_d.map(|_| {
-        timers.time("cosx_grad_setup", || {
+        timers.time("cosx_setup", || {
             let mut blocks: Vec<&Vec<f64>> = dflat.iter().collect();
             if let Some(m) = &mtd {
                 blocks.extend(m.iter());
@@ -1212,7 +1215,7 @@ pub fn exchange_gradient(
             (o, cnt)
         })
         .collect();
-    timers.add("cosx_grad_main", t.elapsed().as_secs_f64());
+    timers.add("cosx_main", t.elapsed().as_secs_f64());
     for (k, name) in PHASES.iter().enumerate() {
         timers.add(
             name,
@@ -1269,9 +1272,9 @@ pub fn exchange_gradient(
         let plan = linus_ints::OneEPlan::new(basis, linus_ints::DerivOrder::One);
         parts.fit_s = vec![[0.0; 3]; basis.natom()];
         plan.overlap_kinetic_grad(Some(&wflat), None, &mut parts.fit_s, &mut plan.workspace());
-        timers.add("cosx_grad_sgrad", t1.elapsed().as_secs_f64());
+        timers.add("cosx_fit_sgrad", t1.elapsed().as_secs_f64());
         zsym = Some(mat_to_rowmajor(zs.as_ref()));
-        timers.add("cosx_grad_fit", t.elapsed().as_secs_f64());
+        timers.add("cosx_fit", t.elapsed().as_secs_f64());
     }
     // second pass: numerical-overlap terms and weight derivatives
     parts.fit_snum = vec![[0.0; 3]; natom];
@@ -1378,13 +1381,13 @@ pub fn exchange_gradient(
             let f: Vec<f64> = fpts.concat();
             parts.weights = mgrid.weight_gradient_contract(&f);
         }
-        timers.add("cosx_grad_pass2", t.elapsed().as_secs_f64());
+        timers.add("cosx_pass2", t.elapsed().as_secs_f64());
     }
     parts.points = points.into_inner();
     if let Some(zacc) = zacc {
         let t = Instant::now();
         parts.ao_dfit = deriv_fit_ao(&kb, grid, &coll, &zacc.total(), dens, kappa, natom, par)?;
-        timers.add("cosx_grad_dfit", t.elapsed().as_secs_f64());
+        timers.add("cosx_dfit", t.elapsed().as_secs_f64());
     }
     let mut gradient = Gradient::from(parts.centres.clone());
     gradient += &parts.ao;
@@ -1396,7 +1399,7 @@ pub fn exchange_gradient(
     if opts.weight_derivs {
         gradient += &parts.weights;
     }
-    timers.add("cosx_grad", t_all.elapsed().as_secs_f64());
+    timers.add("cosx", t_all.elapsed().as_secs_f64());
     let classes = ctx.prof.as_ref().map(|c| c.stats()).unwrap_or_default();
     let classes_g = ctx.prof_g.as_ref().map(|c| c.stats()).unwrap_or_default();
     Ok(CosxGradResult {

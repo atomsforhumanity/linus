@@ -1,0 +1,283 @@
+# linus: instructions for an AI agent with a shell
+
+You were asked to read this file and follow it. Do the steps in order: check the platform,
+install linus, run the tour, show the user the result. Then you know enough to run the user's
+own molecule. The Python snippets below were run as written with linus 0.1.6.
+
+linus is an open-source Hartree-Fock and Kohn-Sham DFT program: a Rust core with a Python
+front end (`pip install afh-linus`, MIT licence). It computes energies, analytic gradients and
+analytic Hessians (frequencies, IR intensities, thermochemistry), on CPUs and NVIDIA GPUs.
+Source and documentation: https://github.com/atomsforhumanity/linus
+
+Files (BASE = https://raw.githubusercontent.com/atomsforhumanity/linus/v0.1.6):
+- BASE/linusllm.txt    this file
+- BASE/linus_tour.py   the tour: one Python file, needs only what `pip install afh-linus` brings
+
+## Rules for you, the agent
+
+- Never invent a number. Report only what a calculation printed or what is in its result.
+- If a step fails, you may retry it once with the fix the tool's own message proposes, when that
+  only touches files this procedure created (`linus-tour`, `.venv`). Otherwise show the user the
+  exact command and the exact error, and stop.
+- Do not improvise an installation. If there is no wheel for the platform, say so (step 1).
+- Threads: all the physical cores available, never more. `linus_tour.py` asks for them itself (within
+  a taskset or cgroup core mask) and prints the count. On Apple silicon that is the performance cores
+  only, as in linus's own default, and the tour prints both numbers ("the 4 performance cores of this
+  machine's 10 physical cores"). linus's own default stops at 8 cores: in your own scripts set
+  `"threads"` to the count the tour printed.
+- On a shared machine (login node, shared server) take less: `--threads 8 --memory-gib 4` for the tour
+  (caffeine needs about 2 GiB), `"threads"` and `"memory_gib"` in your scripts. Unset, linus may use
+  up to the machine's (or cgroup's) memory.
+- Do not use sudo, do not change the system Python, do not install the GPU package unasked.
+- Problems and feature requests go to https://github.com/atomsforhumanity/linus/issues ,
+  questions to https://github.com/atomsforhumanity/linus/discussions , and requests for
+  computed datasets to https://github.com/atomsforhumanity/datasets . Offer the user the link;
+  do not open issues yourself unless asked.
+
+## 1. Check the platform
+
+    uname -sm; python3 --version; ldd --version 2>/dev/null | head -1     # macOS has no ldd: nothing is printed for it
+
+PyPI has wheels of afh-linus for Linux x86-64 and 64-bit ARM (glibc 2.28 or newer: the number that
+ends the ldd line) and for macOS 11 or newer (Apple silicon and Intel), all for Python 3.11 or newer,
+and a source distribution for everything else. On ARM and Apple silicon linus runs its portable
+kernels: slower per core than on x86-64, and equal to x86-64 results to round-off, not bit for bit.
+
+- Linux or macOS and Python >= 3.11, or uv installed (it can bring its own Python): go on.
+- Windows: use WSL 2 (it is Linux x86-64) and go on inside it.
+- If pip answers "No matching distribution found for afh-linus", or uv "no wheels with a matching
+  platform tag", the Python is older than 3.11 or the platform has no wheel. If the install instead
+  starts building from source ("Building wheel for afh-linus": an old glibc, another CPU), it needs a
+  C compiler, make, curl and network access and takes several minutes: tell the user before waiting.
+  If neither works, tell the user plainly, with the platform you found, and offer two ways on:
+  1. Docker, if it is installed (the authors have not tested this route, so say that too):
+         docker run --rm -it -v "$PWD":/work -w /work python:3.12-slim bash
+     then steps 2 and 3 inside the container. Outputs land in the current folder.
+  2. A machine with a wheel: Linux or macOS, a workstation, a cluster login over SSH, a cloud VM.
+  Do not substitute another program and call it linus.
+
+## 2. Install into a fresh environment
+
+Start in the folder where the user wants the files (the current one unless told otherwise).
+
+    mkdir -p linus-tour && cd linus-tour     # all later commands run in this folder ("cd linus-tour && ..." if your shell forgets it)
+    command -v uv                            # prints a path if uv is installed; if it prints nothing, see the first note below
+    uv venv --clear .venv && uv pip install --python .venv/bin/python "afh-linus>=0.1.6"    # if uv is installed
+    .venv/bin/python --version               # the Python that counts: 3.11 or newer
+    .venv/bin/python -c "import linus, qcdata; print(linus.__version__)"
+
+- Without uv (`command -v uv` prints nothing), the second line is instead
+      python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip "afh-linus>=0.1.6"
+  If that fails with "ensurepip is not available" (Debian, Ubuntu), it leaves a half-made `.venv`:
+  `rm -rf .venv`, and ask the user to install uv or the package the message names (python3.12-venv).
+- If the installer answers that only an older afh-linus is available (uv says so; pip lists the versions
+  it found), tell the user that this file describes linus 0.1.6 and that an older one can be installed
+  if they agree (plain `afh-linus` in the same command): the tour then still runs, prints a note, and
+  cannot show J and K separately.
+- The interpreter that matters is the environment's, not `python3`; uv may bring its own. If it
+  is older than 3.11: `uv venv --clear --python 3.12 .venv`, then install again.
+- A uv environment has no pip: later packages go in with `uv pip install --python .venv/bin/python NAME`.
+- uv keeps its download cache, and any Python it fetches, under the user's home, outside `linus-tour`
+  (set `UV_CACHE_DIR` to keep the cache in this folder). An older uv without `--clear`: `rm -rf .venv` first.
+- The install brings 12 packages (130 MB on disk on Linux x86-64, 63 MB on macOS with Apple silicon)
+  but no `linus` shell command: all goes through Python, and error messages name the Python call first
+  (`linus.default_options()`, `linus.available_basis_sets()`, `.available_functionals()`,
+  `.available_solvents()`).
+
+## 3. Run the tour
+
+    curl -fsSLO https://raw.githubusercontent.com/atomsforhumanity/linus/v0.1.6/linus_tour.py
+    .venv/bin/python linus_tour.py
+
+(No curl: `.venv/bin/python -c "import urllib.request as u; u.urlretrieve('https://raw.githubusercontent.com/atomsforhumanity/linus/v0.1.6/linus_tour.py', 'linus_tour.py')"`.)
+On a shared machine (the user says so, or other people's jobs are running): add `--threads 8 --memory-gib 4`
+(fewer threads if the machine has fewer cores).
+
+The tour computes caffeine at B3LYP-D3(BJ)/def2-SVP: (1) energy, gradient, analytic Hessian,
+66 frequencies, IR intensities and the molecular orbitals in one call; (2) and (3) the energy
+on N threads and on 1 thread, compared bit for bit; (4) the energy in water (C-PCM). Measured:
+40 s on 8 x86-64 cores of a 2025 workstation CPU (the vibrational analysis 24 s). The time is
+roughly inversely proportional to the number of cores, and ARM cores are slower: the 4 performance
+cores of an Apple M5 took 119 s (the vibrational analysis 82 s; measured with linus 0.1.5). Tell
+the user the expected wait before you start; the tour prints a line before and after each step.
+
+Flags:
+- `--quick`           formamide instead of caffeine: about 2 s. Use it with fewer than 4 cores,
+                      under emulation, or when the user is in a hurry.
+- `--threads N`       default: all the physical cores the process may use (taskset, cgroup).
+- `--memory-gib N`    linus's memory limit (shared machines); 4 is enough for caffeine.
+- `--xyz FILE`        the user's molecule (section 6); `--charge Q`, `--multiplicity M` with it.
+- `--method`, `--basis`   another level of theory (defaults b3lyp-d3bj, def2-svp).
+
+Exit codes: 0 fine; 1 linus could not run the main calculation; 2 bad arguments or input file;
+3 the page was written but one step failed (the page and the printed lines say which).
+
+It writes into the current folder:
+- `linus_tour.html`: the report, one self-contained file of about 1.3 MB (the 3D views load
+  3Dmol.js from cdnjs; without network the page falls back to its own drawing).
+- `linus_tour.json`: the same numbers; its first key, `summary`, is all you need.
+- `caffeine.xyz` (or `formamide.xyz`): the geometry, so that the code shown on the page runs.
+
+## 4. Show the user the result
+
+1. Open the page: `xdg-open linus_tour.html` (Linux desktop), `open linus_tour.html` (macOS),
+   `wslview linus_tour.html` or `explorer.exe linus_tour.html` (WSL). On a remote machine or in a
+   container (on Linux: `$DISPLAY` and `$WAYLAND_DISPLAY` both empty) no browser will open: give the user the full path and say it is one file they can
+   copy to their computer and open.
+2. Summarize from the `summary` lines the tour printed, or from
+       .venv/bin/python -c "import json; print(json.dumps(json.load(open('linus_tour.json'))['summary'], indent=1))"
+   (do not print the whole JSON or the HTML into your context). Report these numbers:
+   - the energy (Eh) and the level of theory;
+   - the vibrational analysis: how many frequencies, how many imaginary, the strongest IR band;
+   - the HOMO-LUMO gap (eV);
+   - whether the energies at 1 and N threads have identical bits, with the hexadecimal value;
+   - the energy in water minus the gas-phase energy (kcal/mol);
+   and what took how long: the seconds of each step, and the "where the time went" and "integral work" lines
+   (they cover the vibrational analysis, not the whole tour; J and K are timed separately, and "J and K
+   together" is time linus reports as shared by both, which nobody should split by a guess).
+3. Say what the page shows: a 3D view in which the selected normal mode vibrates, a clickable IR
+   spectrum, the frontier orbitals as isosurfaces with an energy ladder, the timing breakdown,
+   the bit comparison, the solvation energy, and the code that produced it.
+4. If the tour printed a GPU line: mention that the package `afh-linus-cuda13` exists (section
+   5). Do not install it unless the user asks.
+5. Offer the next step: the user's own molecule.
+
+## 5. The API in one page
+
+    import linus, qcdata
+
+    mol = qcdata.Structure.open("mol.xyz")                  # XYZ file in angstrom; bohr in memory
+    # or: qcdata.Structure.open("ion.xyz", charge=1, multiplicity=2)
+    # or: qcdata.Structure(symbols=["O", "H", "H"], geometry=[[...], [...], [...]])   # bohr
+    inp = qcdata.ProgramInput(
+        program="linus", calctype="energy",                 # "energy", "gradient" or "hessian"
+        structure=mol,
+        model={"method": "b3lyp-d3bj", "basis": "def2-svp"},
+        keywords={"threads": 8},                            # 8: put the physical cores you may use;
+    )                                                       # every other setting goes in keywords too
+    out = linus.compute(inp)                                # runs in this process; raises on failure
+
+Everything is in atomic units (Eh, bohr, e*bohr) unless noted.
+
+Results (`out.results`):
+- `energy`; `energy_components` (dict: nuclear_repulsion, one_electron, coulomb, exchange, xc,
+  dispersion, and solvation_electrostatic with a solvent); `dipole_moment`; `scf_iterations`
+- `gradient` (natoms x 3, Eh/bohr) with calctype gradient or hessian
+- `hessian` (3N x 3N) and, with it, `vibrational_analysis`: `.frequencies` (cm^-1, imaginary
+  ones negative, rotations and translations removed), `.ir_intensities` (km/mol, needs
+  `"freq": {"ir": True}`), `.normal_modes_cartesian` (modes x atoms x 3), `.reduced_masses`,
+  `.n_imaginary()`, `.point_group`; and `thermochemistry[0]`: `.zero_point_energy`,
+  `.total.gibbs`, `.gibbs_correction`, `.temperature`
+- `wavefunction.orbitals`: `.energies_a`, `.occupations_a` (and `_b` for open shells)
+- `files["orbitals.molden"]`: a Molden file, with `"output": {"molden": "cartesian"}`
+
+Around the results:
+- `out.execution.timings`: seconds per named phase: `["total"]` is the whole call, `["jk_j"]` and
+  `["jk_k"]` the SCF's J and K (docs/timings.md lists every key); `out.execution.threads`,
+  `out.execution.peak_memory_gib`
+- `out.resolved.settings`: every setting the run used, each `auto` resolved (grid, auxiliary
+  basis, SCF thresholds)
+- `out.record`: the run record, a dict: `["homo_lumo_gap"]` (Eh), `["scf"]["history"]`,
+  `["solvation"]`, `["sizes"]`
+- `out.warnings`
+
+Settings that matter (all in `keywords`, except method and basis in `model`):
+- method: `hf`, `pbe`, `b3lyp`, `pbe0`, `tpssh`, `r2scan`, `m06-2x`, `cam-b3lyp`, `wb97x-v`,
+  `wb97m-v`, `b97m-v`, any libxc name. Dispersion as a suffix: `-d3bj`, `-d3bj-atm`, `-d4`
+  (`b3lyp-d3bj`, `wb97x-d3bj`). A bare `-d3` is refused as ambiguous: write `-d3bj`.
+  `linus.available_functionals()` lists the names.
+- basis: `def2-svp`, `def2-tzvp`, `def2-tzvpp`, `def2-qzvp`, `def2-svpd`, `cc-pvdz`, `cc-pvtz`,
+  `aug-cc-pvdz`, `6-31g*`, `pcseg-1`, ...: `linus.available_basis_sets()`. def2 ECPs for Rb-Rn
+  are applied automatically.
+- `threads`: default `"auto"`, the physical cores the process may use, at most 8. Set the number to use
+  them all (or fewer on a shared machine). The result has the same bits at any count.
+- `memory_gib`: the memory limit of the whole process. A calculation that cannot fit fails
+  before any work with a ResourceError that names the `memory_gib` it needs.
+- `jk`: `"df"` (density fitting, the default, right for most work), `"exact"`, `"rij_snk"`
+  (RI-J with seminumerical exchange, for large molecules; energies and gradients only).
+- `grid`: `"auto"` (default: `"linus:3"` for every calctype), `"linus:2"` (fewer points, faster),
+  `"linus:4"`; `"pyscf:N"`, `"orca:N"`, `"psi4"` reproduce those programs' grids. Not a setting for HF.
+- `solvent`: `{"name": "water", "model": "cpcm"}`; models `cpcm`, `cosmo`, `iefpcm`, `ssvpe`,
+  `smd` (adds non-electrostatic terms). `linus.available_solvents()` lists the solvents.
+- `freq` (with calctype hessian): `{"ir": True, "thermo": "qrrho", "temperature": 298.15}`.
+  There is no separate frequency calculation: a hessian carries the analysis.
+- `scf`: `{"max_iter": 300, "soscf": True, "level_shift": 0.5}` for an SCF that does not converge.
+- `output`: `{"molden": "cartesian"}` or `"spherical"`; `{"orbitals": True}` adds MO coefficients.
+- `backend`: `"cpu"` (default). `"gpu"` needs the other package, `afh-linus-cuda13` (install it
+  instead of afh-linus, never both), an NVIDIA driver 580 or newer and the CUDA 13 libraries
+  NVRTC, cuBLAS and cuSOLVER on the loader path. Its first run of each kind compiles kernels
+  (seconds to minutes). GPU results agree with the CPU to round-off, not bit for bit.
+- Open shells: set charge and multiplicity on the Structure; linus then runs UHF/UKS.
+- `linus.default_options()` shows every setting with its default. A setting linus does not
+  know, or one that cannot take effect, is an error with a suggestion, never ignored.
+
+One energy: an energy, a gradient and a Hessian of one molecule use the same grid (linus:3) and
+auxiliary basis (def2-universal-jkfit). Caffeine's Hessian run (the tour's headline energy) and its
+energy runs (bit comparison, solvation) both give -679.930568 Eh; they agree to 1e-11 Eh, not to the
+last bit, because a Hessian converges its SCF further (scf.e_tol 1e-9 against 1e-8;
+`out.resolved.settings` shows what a run used). Never subtract energies of runs with different
+resolved settings.
+
+Before a big job, ask what it needs (nothing is computed):
+
+    with linus.Session(inp) as s:
+        rec = s.plan("hessian")["record"]
+    print(rec["sizes"]["nbf"], rec["memory"]["required_gib"])
+
+One molecule at many geometries (each step starts from the last orbitals):
+
+    with linus.Session(inp) as s:
+        frame = s.compute(new_positions_bohr)      # natoms x 3; frame.results has the input's calctype
+
+Errors: every failure raises `linus.LinusError` (also a `qcdata.ProgramError`), with
+`e.error.kind`, `e.error.code` (always set: `unknown_key`, `ambiguous_value` for a bare `-d3`, ...)
+and the message. Subclasses: `InputError` (unknown setting, basis set or functional; a ValueError),
+`UnsupportedError` (code `not_implemented`: `mp2`, `tddft`, a Hessian with `rij_snk`; the message
+names what is missing), `ResourceError` (not enough memory; the message gives the `memory_gib`
+needed), `ConvergenceError` (SCF or response; `e.output.record["scf"]["history"]` has the
+iterations), `NumericalError`, `BackendError`.
+
+Reproducibility: with one wheel on one glibc, the same input gives the same bits at any
+thread count, run to run, and on different x86-64 CPUs (docs/usage.md, section 10, lists what
+can change the last bits). The tour checks the thread-count part on the user's machine.
+
+Scale, measured on 8 cores (AMD Zen 5): caffeine, 24 atoms, B3LYP-D3(BJ)/def2-SVP, 246 basis
+functions: energy 2 s, vibrational analysis 24 s, 1.5 GiB peak. Larger molecules and basis sets
+cost steeply more, and a Hessian far more than an energy: start small and tell the user the time.
+
+More: docs/usage.md (recipes), docs/python.md (the Python package), docs/timings.md,
+docs/solvation.md, docs/gpu.md, all under https://github.com/atomsforhumanity/linus/tree/main/docs
+
+## 6. The user's own molecule
+
+- From an XYZ file (coordinates in angstrom): the whole tour, page included, is
+      .venv/bin/python linus_tour.py --xyz molecule.xyz          # add --charge, --multiplicity
+  For a single quantity, write a script from section 5 instead.
+- From a SMILES string linus needs a 3D geometry first. If the user agrees to one more package
+  (`uv pip install --python .venv/bin/python rdkit`; in a pip environment `.venv/bin/python -m pip install rdkit`):
+      from rdkit import Chem
+      from rdkit.Chem import AllChem
+      m = Chem.AddHs(Chem.MolFromSmiles("NC=O"))
+      AllChem.EmbedMolecule(m, randomSeed=1); AllChem.MMFFOptimizeMolecule(m)
+      open("molecule.xyz", "w").write(Chem.MolToXYZBlock(m))
+  That is a force-field geometry, not a minimum of the DFT method. Say so.
+- Frequencies mean something only at a minimum of the same method and basis set. linus itself
+  does not optimize; the package qcopt drives it (installed the same way: `qcopt` in place of `rdkit`):
+      import qcopt, qcdata
+      lin = {"program": "linus", "model": {"method": "b3lyp-d3bj", "basis": "def2-svp"},
+             "keywords": {"threads": 8}}                # threads: as in section 5
+      opt = qcopt.compute(qcdata.ProgramInput(program="qcopt", calctype="optimization",
+                structure=qcdata.Structure.open("molecule.xyz"),
+                subprograms=[{**lin, "calctype": "gradient"}]))
+      last = opt.results.frames[-1]              # last.structure, last.results.energy
+      open("optimized.xyz", "w").write(last.structure.to_xyz())
+  Then `linus_tour.py --xyz optimized.xyz`. If the tour reports imaginary frequencies or a large
+  gradient, the geometry is not a minimum at that level: tell the user, do not hide it.
+  Transition states and IRCs also go through qcopt: docs/usage.md, section 4.
+
+Be honest about what linus does not do today. It has no restricted open-shell SCF (ROHF/ROKS:
+open shells run unrestricted), no post-Hartree-Fock methods (MP2, coupled cluster), no excited
+states (TDDFT), no periodic systems, and no Hessians with `jk: "rij_snk"`. If the user needs one
+of these, say that linus does not have it and point to the issue tracker for a feature request:
+the developers build what users ask for. Do not approximate a missing method with another one
+without saying so.

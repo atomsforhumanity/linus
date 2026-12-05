@@ -20,11 +20,10 @@ use faer::{Mat, Par};
 use linus_base::error::LinusError;
 use linus_base::linalg::mat_to_colmajor;
 use linus_base::terms::{JkBuilder, JkOutput, JkRequest};
-use linus_core::timing::Timers;
+use linus_core::timing::{JkSplit, Timers};
 use linus_gpu::direct::{
     BlockForm, DirectJkHost, DirectJkOptions, DirectJkTerm, GpuDirectJk, MatMut, MatRef,
 };
-use linus_gpu::engine::Phases;
 use linus_gpu::scf::DeviceJ;
 use linus_gpu::Gpu;
 use linus_ints::operator::Operator;
@@ -58,7 +57,7 @@ pub(crate) struct PackedExact {
     pairs: Weak<PairSet>,
     thresh: f64,
     host: DirectJkHost,
-    /// The packing's seconds (the setup's `jk_setup_direct_pack` all the same).
+    /// The packing's seconds (the setup's `setup_jk_direct_pack` all the same).
     seconds: f64,
 }
 
@@ -120,11 +119,11 @@ pub(crate) fn scf_jk(
     };
     let host = match take_packed(calc, pairs, opts.thresh) {
         Some((mut h, seconds)) => {
-            timers.add("jk_setup_direct_pack", seconds);
+            timers.add("setup_jk_direct_pack", seconds);
             h.opts.block_form = block_form;
             Ok(h)
         }
-        None => timers.time("jk_setup_direct_pack", || {
+        None => timers.time("setup_jk_direct_pack", || {
             DirectJkHost::new(&calc.basis, Some(pairs), opts)
         }),
     };
@@ -132,14 +131,14 @@ pub(crate) fn scf_jk(
         Setup::Ready(h) => h,
         Setup::Declined(why) => return Ok(Setup::Declined(why)),
     };
-    let eng = timers.time("jk_setup_direct_device", || GpuDirectJk::new(gpu, &host));
+    let eng = timers.time("setup_jk_direct_device", || GpuDirectJk::new(gpu, &host));
     let mut eng = match setup(Family::Jk, eng)? {
         Setup::Ready(e) => e,
         Setup::Declined(why) => return Ok(Setup::Declined(why)),
     };
     // a range-separated hybrid's exchange operator: its kernels compiled with the setup's
     if let Some(op) = linus_base::terms::exchange_parts(calc.method.exchange).1 {
-        let set = timers.time("jk_setup_direct_device", || eng.set_k_operator(gpu, op));
+        let set = timers.time("setup_jk_direct_device", || eng.set_k_operator(gpu, op));
         if let Setup::Declined(why) = setup(Family::Jk, set)? {
             return Ok(Setup::Declined(why));
         }
@@ -173,7 +172,22 @@ impl GpuExactJk {
     }
 
     /// J and K of `req`'s densities at the quartet threshold `thresh` (the host loop's build).
+    /// Timed as J and K by the engine's J-engine and exchange passes (device time); the
+    /// transfers are the build's shared time.
     fn build(&mut self, req: &JkRequest, thresh: f64) -> Result<JkOutput, LinusError> {
+        let t0 = std::time::Instant::now();
+        let before = held(&mut self.term)?.engine().times().clone();
+        let mut out = self.build_jk(req, thresh)?;
+        let after = held(&mut self.term)?.engine().times();
+        out.seconds = JkSplit {
+            j: after.j - before.j,
+            k: after.k - before.k,
+        }
+        .of_request(req.want_j, req.want_k, t0.elapsed().as_secs_f64());
+        Ok(out)
+    }
+
+    fn build_jk(&mut self, req: &JkRequest, thresh: f64) -> Result<JkOutput, LinusError> {
         let mut out = JkOutput::default();
         if req.dens.is_empty() || !(req.want_j || req.want_k) {
             return Ok(out);
@@ -268,14 +282,10 @@ impl ScfJk for GpuExactJk {
         self
     }
 
+    /// None: the engine's J and K device seconds are the SCF's `jk_j` and `jk_k`
+    /// ([`JkOutput::seconds`], the device loop's split).
     fn timers(&self) -> Option<Timers> {
-        let mut t = Timers::default();
-        if let Some(term) = &self.term {
-            for (name, s) in term.engine().times().phases() {
-                t.add(&format!("jk_direct_{name}"), s);
-            }
-        }
-        Some(t)
+        None
     }
 
     /// The device loop's state and incremental builds against the device memory free once

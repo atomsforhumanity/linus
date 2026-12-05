@@ -22,7 +22,7 @@ fn opts(probe: Option<usize>, pcm: bool) -> CalcOptions {
             xc: Some(GridChoice::Pyscf { level: 3 }),
             ..Default::default()
         },
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
         ..Default::default()
     };
     o.scf.stability_probe = probe.map(linus::driver::options::Auto::Value);

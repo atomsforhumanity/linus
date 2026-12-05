@@ -429,6 +429,30 @@ impl<T: Group> Group for Option<T> {
 /// The error of an unknown key `key` in the group at `prefix` (`"scf."`, `""`), with the
 /// closest key of the group, or else of any group, as a suggestion.
 pub fn unknown_key(prefix: &str, key: &str, keys: &[&str]) -> LinusError {
+    // the settings of excited-state methods (`tddft`, `nroots`, ...) ask for a method linus
+    // does not implement: say so, not "not a setting"
+    if prefix.is_empty() {
+        let k = key.to_ascii_lowercase().replace(['-', '_'], "");
+        const EXCITED: [&str; 9] = [
+            "tddft",
+            "td",
+            "tda",
+            "cis",
+            "nroots",
+            "nstates",
+            "excitedstates",
+            "roots",
+            "eom",
+        ];
+        if EXCITED.contains(&k.as_str()) {
+            return LinusError::Unsupported(format!(
+                "{key}: excited states (TDDFT, TDA, CIS) are not implemented: linus computes \
+                 Hartree-Fock and Kohn-Sham DFT ground states (energies, gradients, Hessians). Ask \
+                 for them on the feature-request form, {}",
+                linus_base::error::FEATURE_REQUEST_URL
+            ));
+        }
+    }
     let own: Vec<String> = keys.iter().map(|k| format!("{prefix}{k}")).collect();
     let mut hint = did_you_mean(&format!("{prefix}{key}"), &own);
     if hint.is_empty() {
@@ -452,7 +476,10 @@ pub fn unknown_key(prefix: &str, key: &str, keys: &[&str]) -> LinusError {
     LinusError::Setting {
         code: "unknown_key",
         path: format!("{prefix}{key}"),
-        message: format!("not a setting.{hint} (`linus --list-settings` lists them)"),
+        message: format!(
+            "not a setting.{hint} (linus.default_options() lists them in Python, `linus \
+             --list-settings` on the command line)"
+        ),
     }
 }
 
@@ -765,7 +792,7 @@ pub fn record_schema() -> Value {
             "response": obj("the response equations of a Hessian"),
             "solvent": obj("the implicit solvent as it ran"),
             "backend": obj("what ran each family of kernels, the device and its arithmetic"),
-            "debug_env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "the LINUS_* environment variables that were set"},
+            "debug_env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "the library's own LINUS_* switches that were set (no other variable): a value switch's value; sha256:<hex> of the data a path switch names (LINUS_BASIS_DIR, LINUS_SOLVENT_TABLE), never the path; set for a switch that cannot change a number (LINUS_COSX_LOG, LINUS_SCF_TRACE)"},
             "accuracy": {
                 "type": "object",
                 "description": "with accuracy targets (qcdata's shared record key): the targets, the thresholds they set, the estimated errors and whether every estimate is within its target",

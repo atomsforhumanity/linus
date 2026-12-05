@@ -1,67 +1,114 @@
 # Choosing an integration grid
 
-linus picks the DFT integration grid by what the calculation computes (`--grid auto`, the
-default; Python `grid="auto"`):
+linus picks the DFT integration grid itself (`grid: "auto"`, the default; CLI `--grid auto`),
+from its own grid family, and the same for every calculation, so a molecule's energy is the same
+whether you ask for an energy, a gradient or a Hessian:
 
 | Calculation | Default grid | Why |
 |---|---|---|
-| Energies, gradients | **PySCF level 3** (`pyscf:3`) | More accurate than the faster `linus:2` (about half its gradient error, and up to 7× smaller energy error on larger molecules), and point for point identical to PySCF's default grid, which the PySCF comparisons in `tests/` and `reference/` rely on |
-| Hessians, frequencies, IR | **linus level 3** (`linus:3`) | Built for second derivatives (SSF partitioning without atomic size adjustment, except Treutler's for the pairs of H with an atom beyond neon; 434-point valence shells): frequencies within 0.15 cm⁻¹ of the converged grid on the lactide benchmarks, where PySCF level 3 is off by up to 1.7 cm⁻¹ |
+| Energies, gradients, Hessians, frequencies, IR | **linus level 3** (`linus:3`) | linus's own grid (SSF partitioning without atomic size adjustment, except Treutler's for the pairs of H with an atom beyond neon; Treutler-Ahlrichs radial grids; 434-point valence shells). Built for second derivatives: frequencies within 0.15 cm⁻¹ of the converged grid on the lactide benchmarks, where PySCF level 3 is off by up to 1.7 cm⁻¹. For energies and gradients it is as accurate as PySCF level 3 or better, with fewer points and a slightly faster XC (below) |
 | CPKS kernel inside Hessians | `linus:1` (meta-GGAs: `linus:2`) | The response kernel of GGAs and hybrids tolerates coarse grids (< 0.005 cm⁻¹ change); a meta-GGA's does not (r2SCAN on linus:1: frequencies up to 14 cm⁻¹ from linus:4, on linus:2 up to 9); with PySCF, ORCA and Psi4 XC grids the kernel uses the XC grid, as those programs do (`grid.kernel: auto` follows the XC grid's family); set with `grid.kernel` |
 | VV10 of wB97M-V, wB97X-V, B97M-V | `linus:1` | Sub-µEh VV10 errors at the point count of ORCA 6.0.0's DefGrid3 NL grid; see [VV10 grids](#vv10-nonlocal-correlation-grids); set with `grid.nlc` |
 
-The energy/gradient default was reviewed on 2026-11-07 and kept at PySCF level 3 (the
-measurements are in the tables below).
+The auxiliary basis of RI-JK is one for every calculation too (`jk.aux: "auto"`:
+def2-universal-jkfit). The SCF thresholds stay each calculation's own (`scf.convergence:
+"auto"`: an energy stops at e_tol 1e-8 Eh and max |F_ai| < 5e-7, a gradient at 1e-9 and 1e-7, a
+Hessian at 1e-9 and 1e-9): an energy's error is quadratic in the orbital gradient, so the three
+energies agree to about 1e-11 Eh while an energy does not pay for the iterations a Hessian needs.
+To compare with another program, set its grid (`pyscf:3` for PySCF's default level, `orca:2`,
+`psi4`): linus never uses another program's grid unless it is set.
+
+## Why one default
+
+Until numerics epoch 18, energies and gradients ran on PySCF's level 3 grid with
+def2-universal-jkfit, and Hessians on `linus:3` with `cc-pvtz-jkfit|def2-universal-jkfit`. The
+energy/gradient grid had been reviewed on 2026-11-07 and kept at PySCF level 3 because it is more
+accurate than the faster `linus:2` and point for point PySCF's default, on which the PySCF
+comparisons in `tests/` relied; the Hessian's settings came from the Hessian accuracy studies
+(`linus:3` for frequencies; cc-pVTZ-jkfit for its RI error in frequencies, 0.18-0.26 cm⁻¹ against
+0.61-0.78 with def2-universal-jkfit). A user
+who ran an energy and a Hessian of the same molecule got two energies: caffeine
+(`tests/molecules/caffeine.xyz`), B3LYP-D3BJ/def2-SVP, -679.9236469 Eh from the energy and
+-679.9237420 Eh from the Hessian (9.5e-5 Eh apart). Now the energy, gradient and Hessian runs
+give -679.9236501073462, -679.9236501073556 and -679.9236501073553 Eh (9.4e-12 Eh apart, the
+SCF thresholds' difference). The comparisons with PySCF set `grid: "pyscf:3"`.
+
+Making the SCF thresholds one set too (the Hessian's) was measured and rejected: a default
+energy took 31-45 % longer (12-14 SCF iterations became 18-19) for an energy that moved by at
+most 1.4e-11 Eh. cc-pVTZ-jkfit for every calculation was rejected too: its RI error in energies is
+3 to 6 times def2-universal-jkfit's and in gradients 1.6 to 2 times (below), and it costs 3-15 %
+more; for the smallest RI error in frequencies set `jk.aux: "cc-pvtz-jkfit|def2-universal-jkfit"`.
+
+**What it costs.** Wall time of whole CLI jobs with the defaults (B3LYP, nothing else set), main
+before the change against this version, 8 threads on the 8 physical cores of one CCD (Zen 5,
+`taskset`), median of three runs, the two interleaved; other jobs ran on other cores of the
+machine meanwhile:
+
+| Case | Job | before (s) | after (s) | change | energy moved by |
+|---|---|---|---|---|---|
+| L-lactide (18 atoms) SVP | energy | 0.90 | 0.83 | −8 % | −15 µEh |
+| L-lactide TZVP | energy | 2.69 | 2.54 | −6 % | −18 µEh |
+| 39-atom anion SVP | energy | 8.91 | 8.69 | −2 % | −6 µEh |
+| 113-atom TS SVP | energy | 115.6 | 111.5 | −4 % | −52 µEh |
+| L-lactide SVP | energy + gradient | 1.22 | 1.27 | +4 % | |
+| L-lactide TZVP | energy + gradient | 3.72 | 3.56 | −4 % | |
+| 39-atom anion SVP | energy + gradient | 12.04 | 12.09 | +0 % | |
+| 113-atom TS SVP | energy + gradient | 141.4 | 142.6 | +1 % | |
+| L-lactide SVP | Hessian (frequencies) | 7.94 | 7.60 | −4 % | +101 µEh; frequencies up to 0.56 cm⁻¹ |
+| 39-atom anion SVP | Hessian (frequencies) | 206.9 | 196.3 | −5 % | +442 µEh; frequencies up to 0.28 cm⁻¹ |
+Energies and gradients take the same SCF iterations as before and move by the grid only;
+`linus:3` has fewer points than PySCF level 3 (186k against 220k on L-lactide). Hessians move by
+the auxiliary basis (def2-universal-jkfit is smaller than cc-pVTZ-jkfit for these elements).
+
+**Accuracy.** Grid error against PySCF level 7 (the same auxiliary basis and thresholds), B3LYP,
+gradient runs; and the RI error of the two auxiliary basis sets against exact J/K (`linus:3`):
+
+| Case | `pyscf:3` energy / max gradient | `linus:2` | `linus:3` (default) |
+|---|---|---|---|
+| L-lactide SVP | +6.2 µEh / 3.7e-5 Eh/bohr | +4.0 / 7.7e-5 | −9.1 / 2.9e-5 |
+| L-lactide TZVP | +5.8 / 4.7e-5 | +9.8 / 7.2e-5 | −11.8 / 3.2e-5 |
+| 39-atom anion SVP | +15.8 / 1.1e-4 | +44.4 / 2.1e-4 | +10.3 / 3.1e-5 |
+| 113-atom TS SVP | +80.8 / 3.2e-4 | −67.7 / 1.1e-3 | +28.6 / 1.0e-4 |
+
+| RI error against exact J/K (`linus:3`, SVP) | energy (µEh) | max gradient (Eh/bohr) |
+|---|---|---|
+| L-lactide, def2-universal-jkfit (default) | −46.9 | 1.4e-5 |
+| L-lactide, cc-pVTZ-jkfit\|def2-universal-jkfit | −147.8 | 2.9e-5 |
+| 39-atom anion, def2-universal-jkfit (default) | −92.9 | 1.6e-5 |
+| 39-atom anion, cc-pVTZ-jkfit\|def2-universal-jkfit | −534.6 | 2.6e-5 |
+
+`linus:3` is more accurate than PySCF level 3 in gradients on every molecule (up to 3.6 times on
+the 39-atom anion and 3.1 times on the 113-atom TS) and in energies on the two larger ones (the
+113-atom TS: 29 µEh against 81 µEh). The
+auxiliary basis is a trade: cc-pVTZ-jkfit, chosen for Hessians until epoch 18 (frequencies), has a
+larger RI error in energies (3 to 6 times) and gradients (1.6 to 2 times) than
+def2-universal-jkfit, most for the fluorinated anion, so the one default is def2-universal-jkfit.
 
 ## When to switch to `linus:2` for speed
 
-`linus:2` has about half the points of PySCF level 3. That halves the XC time and saves 5–30%
-of a whole job (most on small molecules, least on large def2-TZVP jobs, where exchange
-dominates). The price is about twice the gradient error and a larger energy error on bigger
-molecules: on L-lactide both grids are within 10 µEh, but on a 39-atom anion `linus:2` is
-38–44 µEh (0.03 kcal/mol) off the converged grid against 5–16 µEh for PySCF level 3. Use it
+`linus:2` has about half the points of `linus:3`, which halves the XC time; how much of a whole
+job that saves depends on how much of it is XC (most on small molecules and def2-SVP, least on
+large def2-TZVP RI-JK jobs, where exchange dominates). The price is a larger grid error,
+above all in gradients (113-atom TS: 1.1e-3 Eh/bohr against 1.0e-4 for `linus:3`). Use it
 when throughput matters more than the last few hundredths of a kcal/mol: screening many
-conformers, single points that only feed relative energies, or loose optimizations.
+conformers, single points that only feed relative energies, or loose optimizations; prefer
+`linus:4` for tight geometry optimizations and references.
 
 ```
 linus mol.xyz --method b3lyp --basis def2-tzvp --grid linus:2          # CLI
 ProgramInput(..., model={"method": "b3lyp", "basis": "def2-tzvp"}, keywords={"grid": "linus:2"})   # Python
 ```
 
-**Accuracy.** L-lactide (18 atoms), error against PySCF level 7, B3LYP:
+**Earlier measurements** (2026-11-07), L-lactide (18 atoms), error against PySCF level 7, B3LYP:
 
 | Grid | Points | Energy error SVP / TZVP (µEh) | max abs gradient error SVP / TZVP (Eh/bohr) |
 |---|---|---|---|
-| `pyscf:3` (default) | 220k | +6.2 / +5.8 | 3.7e-5 / 4.7e-5 |
+| `linus:3` (default) | 186k | −9.1 / −11.8 | 2.9e-5 / 3.2e-5 |
+| `pyscf:3` | 220k | +6.2 / +5.8 | 3.7e-5 / 4.7e-5 |
 | `linus:2` | 101k | +4.0 / +9.8 | 7.7e-5 / 7.2e-5 |
-| `linus:3` | 186k | −9.1 / −11.8 | 2.9e-5 / 3.2e-5 |
 | `linus:4` | 362k | +0.5 / +0.1 | 6.3e-6 / 1.1e-5 |
 | Psi4 default (`psi4`) | — | −5.4 / +2.9 | 4.1e-5 / 4.6e-5 |
 | `orca:2` (ORCA 6.0.0 DefGrid2) | 86k | +3.9 / +10.9 | — |
-
-39-atom anion (`bench/molecules/u1an39.xyz`, charge −1), error against PySCF level 7, B3LYP,
-RI-JK:
-
-| Grid | Energy error SVP / TZVP (µEh) | max abs gradient error SVP / TZVP (Eh/bohr) |
-|---|---|---|
-| `pyscf:3` (default) | +15.8 / +5.2 | 1.1e-4 / 1.3e-4 |
-| `linus:2` | +44.4 / +37.5 | 2.1e-4 / 1.9e-4 |
-
-**Speed.** Wall time of whole CLI jobs, B3LYP, RI-JK (def2-universal-jkfit), 8 threads on the
-physical cores of one CCD (not in the benchmark lock; faster of two interleaved runs):
-
-| Case | Job | `pyscf:3` (s) | `linus:2` (s) | Change | XC time `pyscf:3` → `linus:2` (s) |
-|---|---|---|---|---|---|
-| L-lactide SVP | energy | 1.15 | 0.79 | −31% | 0.73 → 0.38 |
-| L-lactide SVP | energy + gradient | 1.93 | 1.51 | −22% | 1.00 → 0.56 |
-| L-lactide TZVP | energy | 3.56 | 2.66 | −25% | 1.93 → 1.06 |
-| L-lactide TZVP | energy + gradient | 5.89 | 4.96 | −16% | 2.50 → 1.44 |
-| 39-atom anion SVP | energy | 10.02 | 8.72 | −13% | 2.79 → 1.54 |
-| 39-atom anion SVP | energy + gradient | 17.95 | 16.29 | −9% | 3.81 → 2.36 |
-| 39-atom anion TZVP | energy | 75.87 | 69.75 | −8% | 17.24 → 9.44 |
-| 39-atom anion TZVP | energy + gradient | 118.13 | 111.71 | −5% | 22.10 → 12.48 |
-
-For tight geometry optimizations, prefer `linus:3` or `linus:4`, which have the smallest gradient errors.
 
 ## VV10 (nonlocal correlation) grids
 

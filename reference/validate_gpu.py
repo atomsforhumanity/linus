@@ -1056,7 +1056,17 @@ def compare(case: dict, c: dict, g: dict, g2: dict | None, ref64: dict | None = 
         d = maxdiff(c["hessian"], g["hessian"])
         check("hessian", d, d <= case.get("hessian_tol", tol["hessian"]))
         ci, gi = c.get("cphf_iterations"), g.get("cphf_iterations")
-        if ci == gi or (default and abs(ci - gi) <= 1):
+
+        def arithmetic(r):
+            """The response's arithmetic and tolerance as the run resolved them."""
+            st = (r.get("resolved") or {}).get("settings") or {}
+            return (st.get("precision") or {}).get("response"), (st.get("response") or {}).get("tol")
+
+        # with the default precision the backends may choose different arithmetic by design (the
+        # CPU single precision to 1e-5, an FP64-rich card double to 1e-6): their solves then
+        # take different iteration counts, and only the accuracy checks below apply
+        by_design = default and arithmetic(c) != arithmetic(g)
+        if ci == gi or (default and abs(ci - gi) <= 1) or by_design:
             check("cphf_iterations", [ci, gi], True)
         else:
             # one iteration more on one side is allowed when the side with fewer iterations

@@ -6,8 +6,9 @@
 //! - **accepted** (`FockEvaluator::evaluate`): the SCF's iterate. With a builder whose cost falls
 //!   with |D| the build is incremental (J and K of D_n - D_n-1 added to the last build's, a full
 //!   build every `incremental_reset` builds or when the loop asks for one); the evaluator keeps what
-//!   the next incremental build needs, times the build ("jk", "xc" and the environment term's
-//!   name), and moves the J/K builder to its next approximation when the loop asks
+//!   the next incremental build needs, times the build ("jk", split into "jk_j", "jk_k" and
+//!   "jk_shared"; "xc" and the environment term's name; "fock": the Fock matrices, energy and
+//!   orbital gradient from them), and moves the J/K builder to its next approximation when the loop asks
 //!   (`FockEvaluator::next_approximation`). A build is also incremental when a term built from its
 //!   own history (COSX's incremental K, the PCM's predicted charges or incremental passes:
 //!   `built_incrementally`); a full build the loop asks for resets every term's history, so the
@@ -351,7 +352,7 @@ impl<'t, 'm> FockEvaluator<'t, 'm> {
             self.terms.jk.compute(&req, par)?
         };
         let t_jk = t_jk0.elapsed().as_secs_f64();
-        timers.add("jk", t_jk);
+        timers.add_jk("jk", t_jk, out.seconds);
         let (ka, kb) = self.exchange(&out.k, self.restricted);
         let ex_energy = self.exchange_energy(out.k_energy.as_ref(), self.restricted);
         let j = if self.restricted {
@@ -405,7 +406,7 @@ impl<'t, 'm> FockEvaluator<'t, 'm> {
             ex_energy,
         };
         self.complete(st, &mut ev);
-        timers.add("diis", ev.assembled_at.elapsed().as_secs_f64());
+        timers.add("fock", ev.assembled_at.elapsed().as_secs_f64());
         if self.incremental {
             self.last_out = Some(out);
         }
@@ -439,7 +440,7 @@ impl<'t, 'm> FockEvaluator<'t, 'm> {
         let k = out.k;
         let dt_k = t_k.elapsed().as_secs_f64();
         ev.t_jk += dt_k;
-        timers.add("jk", dt_k);
+        timers.add_jk("jk", dt_k, out.seconds);
         let (ka, kb) = self.exchange(&k, self.restricted);
         ev.ex_energy = self.exchange_energy(out.k_energy.as_ref(), self.restricted);
         if let Some(out) = self.last_out.as_mut() {
@@ -454,7 +455,7 @@ impl<'t, 'm> FockEvaluator<'t, 'm> {
         (ev.ka, ev.kb) = (ka, kb);
         let t = Instant::now();
         self.complete(st, ev);
-        timers.add("diis", t.elapsed().as_secs_f64());
+        timers.add("fock", t.elapsed().as_secs_f64());
         Ok(Some(dk))
     }
 
@@ -581,6 +582,7 @@ fn add_out(prev: &JkOutput, delta: JkOutput) -> JkOutput {
         j: add(&prev.j, delta.j),
         k: add(&prev.k, delta.k),
         k_energy: None,
+        seconds: delta.seconds,
     }
 }
 
@@ -620,6 +622,7 @@ mod tests {
                 j: req.dens.to_vec(),
                 k: req.dens.to_vec(),
                 k_energy: None,
+                seconds: Default::default(),
             })
         }
 

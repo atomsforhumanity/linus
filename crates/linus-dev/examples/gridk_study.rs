@@ -78,7 +78,7 @@ fn main() {
             aux: auxes[0].as_str().into(),
         }
         .into(),
-        threads: Some(nt),
+        threads: Some(linus::driver::options::Auto::Value(nt)),
         ..Default::default()
     };
     let mut calc = Session::new(mol.clone(), o).unwrap();
@@ -189,7 +189,7 @@ fn main() {
         for auxn in &auxes {
             let t = Instant::now();
             let auxdef = calc
-                .aux_basis(&auxn.as_str().into(), calc.scf_purpose())
+                .aux_basis(&auxn.as_str().into())
                 .unwrap();
             let auxb =
                 linus_ints::BasisSet::new(&auxdef, &mol.z, &mol.positions, basis.pure).unwrap();

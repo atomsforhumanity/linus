@@ -26,7 +26,7 @@ fn main() {
     let mut o = CalcOptions {
         basis: Some(a[2].clone()),
         method: Some(a[3].clone()),
-        threads: Some(threads),
+        threads: Some(linus::driver::options::Auto::Value(threads)),
         jk: JkMethod::Df { aux: (&aux).into() }.into(),
         scf: linus::driver::ScfSettings {
             convergence: Some(linus::driver::options::Auto::Value(

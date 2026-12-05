@@ -40,7 +40,7 @@ fn blocked_terms_match_dfderivjk() {
                 aux: "def2-universal-jkfit".into(),
             }
             .into(),
-            threads: Some(4),
+            threads: Some(crate::driver::options::Auto::Value(4)),
             ..Default::default()
         };
         let mut c = Session::new(mol, o).unwrap();
@@ -160,7 +160,7 @@ fn range_separated_terms_match_finite_differences() {
                 aux: "def2-universal-jkfit".into(),
             }
             .into(),
-            threads: Some(4),
+            threads: Some(crate::driver::options::Auto::Value(4)),
             ..Default::default()
         };
         let mut c = Session::new(mol.clone(), o).unwrap();
@@ -254,7 +254,7 @@ fn range_separated_without_long_range_is_global_hybrid() {
             aux: "def2-universal-jkfit".into(),
         }
         .into(),
-        threads: Some(4),
+        threads: Some(crate::driver::options::Auto::Value(4)),
         ..Default::default()
     };
     let mut c = Session::new(mol, o).unwrap();
@@ -357,7 +357,7 @@ fn hbar_pass_differences(xyz: &str, charge: i32, mult: u32) -> Vec<String> {
             aux: "def2-universal-jkfit".into(),
         }
         .into(),
-        threads: Some(4),
+        threads: Some(crate::driver::options::Auto::Value(4)),
         ..Default::default()
     };
     let mut c = Session::new(mol, o).unwrap();

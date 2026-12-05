@@ -34,7 +34,7 @@ fn run(
             xc: Some(GridChoice::Pyscf { level: 3 }),
             ..Default::default()
         },
-        threads: Some(threads),
+        threads: Some(linus::driver::options::Auto::Value(threads)),
         scf: linus::driver::ScfSettings {
             e_tol: Some(linus::driver::options::Auto::Value(1e-11)),
             g_tol: Some(linus::driver::options::Auto::Value(g_tol)),

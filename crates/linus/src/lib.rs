@@ -67,7 +67,7 @@ pub use linus_ints;
 /// CHANGELOG's "Changed: behaviour" gives the sizes). Bump it in any merge that changes results
 /// beyond the bitwise guarantee. Reported next to the version: `linus --version`, the result
 /// JSON's `numerics_epoch` and Python's `linus.NUMERICS_EPOCH`.
-pub const NUMERICS_EPOCH: u32 = 17;
+pub const NUMERICS_EPOCH: u32 = 18;
 
 /// Whether this build has the GPU backend (the `gpu` cargo feature; `backend: "gpu"` is valid).
 /// Python's `linus.GPU_BUILD`: true in the GPU distribution `afh-linus-cuda13`, false in

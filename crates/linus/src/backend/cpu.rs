@@ -207,7 +207,7 @@ impl ScfXc for CpuXc {
 }
 
 /// The XC engine's part of a gradient on the CPU (VV10 included): the integrator of the SCF
-/// grid's (timed as `grad_xc`, VV10's share as `grad_vv10`), with the grid's response when
+/// grid's (timed as `grad_xc`, VV10's share as `grad_xc_vv10`), with the grid's response when
 /// `grid_response`; nothing for Hartree-Fock.
 struct XcGradient<'a> {
     cx: &'a CalcContext,
@@ -224,7 +224,11 @@ impl GradientTerm for XcGradient<'_> {
         inputs: &GradientInputs<'_>,
         timers: &mut Timers,
     ) -> Result<Setup<Vec<[f64; 3]>>, LinusError> {
-        let Some(x) = self.cx.xc_on(inputs.ground.grid(), timers)? else {
+        // (a grid built here is the gradient's: grad_grid)
+        let mut grids = Timers::default();
+        let x = self.cx.xc_on(inputs.ground.grid(), &mut grids)?;
+        timers.merge_under(&linus_core::timing::Span::new("grad"), &grids);
+        let Some(x) = x else {
             return Ok(Setup::Ready(vec![[0.0; 3]; self.cx.mol.natom()]));
         };
         let restricted = inputs.ground.scf.restricted;
@@ -233,7 +237,7 @@ impl GradientTerm for XcGradient<'_> {
             x.gradient(inputs.da, inputs.db, restricted, self.grid_response)
         });
         if let (Some(v), Some(t0)) = (x.vv10(), t_nl) {
-            timers.add("grad_vv10", v.stats().total() - t0);
+            timers.add("grad_xc_vv10", v.stats().total() - t0);
         }
         Ok(Setup::Ready(g))
     }
@@ -278,7 +282,6 @@ impl HessianTerm for HessianJk<'_> {
         timers: &mut Timers,
     ) -> Result<(), LinusError> {
         self.cx.cpu_hessian_2e(
-            inputs.ground,
             &inputs.c_occ,
             &inputs.dsf,
             inputs.dtf,

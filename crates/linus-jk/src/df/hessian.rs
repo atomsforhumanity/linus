@@ -67,7 +67,7 @@ use faer::{Accum, Mat, MatMut, MatRef, Par};
 use linus_base::linalg::{abt_split_part, column_blocks, matmul, matmul_part, Whole};
 use linus_base::linalg::{solve_lower_in_place, solve_upper_in_place};
 use linus_base::memory::MemoryLimit;
-use linus_core::timing::Timers;
+use linus_core::timing::{JkSplit, Span, Timers};
 use linus_ints::eri3c::DfThresholds;
 use linus_ints::operator::Operator;
 use linus_ints::{
@@ -296,10 +296,83 @@ pub fn wk_hessian_2e(
 
 /// [`df_hessian_2e`] with the exchange energy -a_x/2 sum_s f_s B_s^T V^-1 B_s of the 3-center
 /// integrals B_s,P,ij = (P|xop|ij) of the operator `xop` (Coulomb metric V), and the Coulomb
-/// terms only with `want_j` (which needs xop = 1/r).
+/// terms only with `want_j` (which needs xop = 1/r). Timed as `hess_2e`, split into J, K and
+/// shared ([`linus_core::timing::Timers::add_jk`]) with the call's phases under their part:
+/// a call of the Coulomb terms alone is J (`hess_2e_j_*`), one of the exchange alone K
+/// (`hess_2e_k_*`); one of both has J's own phase (`j1`, M^x), the exchange's own (`k1`, the
+/// cross term `cross` and its H-bar, `hbar_ints` and `hbar_solve`) and shares the rest.
+#[allow(clippy::too_many_arguments)]
+fn df_hessian_2e_op(
+    basis: &BasisSet,
+    pairs: &PairSet,
+    aux: &BasisSet,
+    metric: &CoulombMetric,
+    occ: &[MatRef<'_, f64>],
+    f: &[f64],
+    a_x: f64,
+    want_j: bool,
+    xop: &Operator,
+    mem: MemoryLimit,
+    par: Par,
+    timers: &mut Timers,
+) -> DfHess2e {
+    let t0 = Instant::now();
+    let mut phases = Timers::default();
+    let out = df_hessian_2e_phases(
+        basis,
+        pairs,
+        aux,
+        metric,
+        occ,
+        f,
+        a_x,
+        want_j,
+        xop,
+        mem,
+        par,
+        &mut phases,
+    );
+    let secs = t0.elapsed().as_secs_f64();
+    let get = |k: &str| phases.get(k).unwrap_or(0.0);
+    const K_ONLY: [&str; 4] = ["k1", "cross", "hbar_ints", "hbar_solve"];
+    let split = match (want_j, a_x != 0.0) {
+        (true, true) => JkSplit {
+            j: get("j1"),
+            k: K_ONLY.iter().map(|k| get(k)).sum(),
+        },
+        (true, false) => JkSplit::j(secs),
+        (false, _) => JkSplit::k(secs),
+    };
+    timers.add_jk("hess_2e", secs, split);
+    let span = Span::new("hess_2e");
+    match (want_j, a_x != 0.0) {
+        (true, true) => {
+            let part = |name: &str| {
+                if name == "j1" {
+                    "j"
+                } else if K_ONLY.contains(&name) {
+                    "k"
+                } else {
+                    "shared"
+                }
+            };
+            for (name, v, _) in &phases.entries {
+                timers.add(span.child(part(name)).child(name).key(), *v);
+            }
+            for (name, v) in &phases.resources {
+                timers.resource(name, *v);
+            }
+        }
+        (true, false) => timers.merge_under(&span.child("j"), &phases),
+        (false, _) => timers.merge_under(&span.child("k"), &phases),
+    }
+    out
+}
+
+/// [`df_hessian_2e_op`]'s work, its phases into `timers`.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::needless_range_loop, reason = "indexes several arrays in step")]
-fn df_hessian_2e_op(
+fn df_hessian_2e_phases(
     basis: &BasisSet,
     pairs: &PairSet,
     aux: &BasisSet,
@@ -441,7 +514,7 @@ fn df_hessian_2e_op(
         }
     }
     drop(mo);
-    timers.add("hess_df_mo", t0.elapsed().as_secs_f64());
+    timers.add("mo", t0.elapsed().as_secs_f64());
     let t0 = Instant::now();
     // c = V^-1 gamma, Z_s = V^-1 (P|m i), X_s = C_s^T Z_s ([P][i][j])
     let mut cfit = gamma.clone();
@@ -475,7 +548,7 @@ fn df_hessian_2e_op(
             xs
         })
         .collect();
-    timers.add("hess_df_fit", t0.elapsed().as_secs_f64());
+    timers.add("fit", t0.elapsed().as_secs_f64());
     // peak-memory checkpoints per call (mem_hwm_gb_df_<call>_<stage>)
     let call = if want_j {
         "j"
@@ -540,7 +613,7 @@ fn df_hessian_2e_op(
     } else {
         (Vec::new(), Mat::zeros(0, 0))
     };
-    timers.add("hess_df_metric", t0.elapsed().as_secs_f64());
+    timers.add("metric", t0.elapsed().as_secs_f64());
 
     // ---- derivative-integral pair data and blocks ----
     let t0 = Instant::now();
@@ -551,7 +624,7 @@ fn df_hessian_2e_op(
     let maxnq = dblocks.iter().map(|b| b.nq).max().unwrap_or(0);
     let mut ibuf = vec![0.0; 3 * n2 * maxnq];
     let mut last_nq = usize::MAX;
-    timers.add("hess_df_setup", t0.elapsed().as_secs_f64());
+    timers.add("setup", t0.elapsed().as_secs_f64());
 
     // atom blocks of the V^-1 side (Hbar of one block in memory at a time)
     let ybl: Vec<Range<usize>> = if with_k {
@@ -685,10 +758,10 @@ fn df_hessian_2e_op(
                         });
                 }
             }
-            timers.add("hess_df_hbar_ints", t0.elapsed().as_secs_f64());
+            timers.add("hbar_ints", t0.elapsed().as_secs_f64());
             let t1 = Instant::now();
             solve_v_rows(lr, &mut hb, wbar);
-            timers.add("hess_df_hbar_solve", t1.elapsed().as_secs_f64());
+            timers.add("hbar_solve", t1.elapsed().as_secs_f64());
             hb
         } else {
             Vec::new()
@@ -722,7 +795,7 @@ fn df_hessian_2e_op(
                 par,
             );
             let h = &hbuf[..3 * n * nq * ot];
-            timers.add("hess_df_ints", t0.elapsed().as_secs_f64());
+            timers.add("ints", t0.elapsed().as_secs_f64());
             // per-channel copies H_s[k][a][q][i] (the joint array itself for one channel)
             let hs: Vec<std::borrow::Cow<[f64]>> = ch
                 .iter()
@@ -807,7 +880,7 @@ fn df_hessian_2e_op(
                         );
                     });
                 }
-                timers.add("hess_df_j1", t0.elapsed().as_secs_f64());
+                timers.add("j1", t0.elapsed().as_secs_f64());
             }
             if first && with_k {
                 let t0 = Instant::now();
@@ -895,7 +968,7 @@ fn df_hessian_2e_op(
                         );
                     }
                 }
-                timers.add("hess_df_k1", t0.elapsed().as_secs_f64());
+                timers.add("k1", t0.elapsed().as_secs_f64());
             }
             if !with_k {
                 continue;
@@ -1179,7 +1252,7 @@ fn df_hessian_2e_op(
                     q0 = q1;
                 }
             }
-            timers.add("hess_df_rz", t0.elapsed().as_secs_f64());
+            timers.add("rz", t0.elapsed().as_secs_f64());
         }
         if first {
             // Z is only needed in the first pass (K^x term 2 and the J term in jz)
@@ -1192,11 +1265,11 @@ fn df_hessian_2e_op(
     plan3.free_layouts();
     drop((rbuf, zbuf, ebuf, hbuf, hbsbuf, xp, ubuf));
     for (name, t) in [
-        ("hess_df_rz_r", t_r),
-        ("hess_df_rz_e", t_e),
-        ("hess_df_rz_z", t_z),
-        ("hess_df_rz_gram", t_g),
-        ("hess_df_rz_t2", t_t2),
+        ("rz_r", t_r),
+        ("rz_e", t_e),
+        ("rz_z", t_z),
+        ("rz_gram", t_g),
+        ("rz_t2", t_t2),
     ] {
         timers.add(name, t);
     }
@@ -1258,7 +1331,7 @@ fn df_hessian_2e_op(
             fx[s] = jv;
         });
     }
-    timers.add("hess_df_fock", t0.elapsed().as_secs_f64());
+    timers.add("fock", t0.elapsed().as_secs_f64());
 
     // ---- cross terms: J (r V^-1 r) and exchange G = M + P2^T + a V^-1 a ----
     let t0 = Instant::now();
@@ -1336,14 +1409,14 @@ fn df_hessian_2e_op(
         }
     }
     drop(ep);
-    timers.add("hess_df_cross", t0.elapsed().as_secs_f64());
+    timers.add("cross", t0.elapsed().as_secs_f64());
     linus_base::memory::mem_mark(timers, &format!("df_{call}_passes_cross"));
     drop(vinv);
     drop(gbar);
     drop(g);
 
     // ---- explicit second-derivative integrals ----
-    timers.time("hess_df_2nd_deriv", || {
+    timers.time("2nd_deriv", || {
         second_derivative_terms(
             basis, &plan3, &mut ws3, aux, &ap, &ch, &dt, &cfit, &x, a_x, with_k, xop, &mut hess,
             par,

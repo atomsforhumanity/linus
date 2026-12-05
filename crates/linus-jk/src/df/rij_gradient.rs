@@ -21,7 +21,7 @@ use linus_ints::{BasisSet, DerivOrder, Eri3DerivOptions, Eri3DerivPlan, PairOpti
 
 /// RI-J energy gradient for the total density `d` (symmetric, nbf x nbf) with the screening
 /// `thresholds` (`pair` and `prim`). Returns one row per atom up to the last with shells;
-/// timings go to `timers` ("rij_grad_gamma", "rij_grad_3c", "rij_grad_2c", "rij_grad_fit").
+/// timings go to `timers` ("gamma", "3c", "2c", "fit").
 pub fn rij_gradient(
     basis: &BasisSet,
     pairs: &PairSet,
@@ -48,9 +48,9 @@ pub fn rij_gradient(
     let mut ws = plan.workspace(rayon::current_num_threads());
     let dv = ao_view(d.as_ref());
     let mut gamma = vec![0.0; naux];
-    timers.time("rij_grad_gamma", || plan.gamma(dv, &mut gamma, &mut ws));
+    timers.time("gamma", || plan.gamma(dv, &mut gamma, &mut ws));
     // c = V^-1 gamma
-    let c = timers.time("rij_grad_fit", || {
+    let c = timers.time("fit", || {
         let v = eri3c::metric(plan.aux3c(), 0.0, &Operator::Coulomb);
         let vm = Mat::from_fn(naux, naux, |i, j| v[i * naux + j]);
         // sequential: the result must not depend on the thread count (naux^3/3 flops, ~0.1 s
@@ -66,15 +66,11 @@ pub fn rij_gradient(
     });
     // three-center term: sum_P c_P sum_mn d(P|mn) D_mn
     let mut g3 = vec![[0.0; 3]; plan.natom()];
-    timers.time("rij_grad_3c", || {
-        plan.coulomb_gradient(dv, &c, &mut g3, &mut ws)
-    });
+    timers.time("3c", || plan.coulomb_gradient(dv, &c, &mut g3, &mut ws));
     // metric term: -1/2 sum_PQ c_P c_Q d(P|Q)
     let w: Vec<f64> = c.iter().map(|x| -0.5 * x).collect();
     let mut g2 = vec![[0.0; 3]; plan.natom()];
-    timers.time("rij_grad_2c", || {
-        plan.metric_gradient(&w, &c, &mut g2, &mut ws)
-    });
+    timers.time("2c", || plan.metric_gradient(&w, &c, &mut g2, &mut ws));
     let mut g = Gradient::from(g3);
     g += &g2;
     let mut g = g.into_inner();

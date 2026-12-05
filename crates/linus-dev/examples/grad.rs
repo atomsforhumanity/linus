@@ -13,7 +13,9 @@ fn main() {
     let mut o = CalcOptions {
         basis: Some(a[2].clone()),
         method: Some(a[3].clone()),
-        threads: Some(get("--threads").map(|s| s.parse().unwrap()).unwrap_or(16)),
+        threads: Some(linus::driver::options::Auto::Value(
+            get("--threads").map(|s| s.parse().unwrap()).unwrap_or(16),
+        )),
         ..Default::default()
     };
     o.scf.e_tol = Some(linus::driver::options::Auto::Value(1e-11));

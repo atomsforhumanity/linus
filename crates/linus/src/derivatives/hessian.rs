@@ -83,7 +83,7 @@ use faer::{Mat, Par};
 use linus_base::error::{LinusError, ResponseEnd, ResponseFailure};
 use linus_base::linalg::mat_to_rowmajor;
 use linus_base::memory::mem_mark;
-use linus_core::timing::Timers;
+use linus_core::timing::{Span, Timers};
 use linus_dft::XcIntegrator;
 use linus_ints::{BasisSet, DerivOrder, OneEPlan, PairSet};
 use linus_scf::reference::Reference;
@@ -176,18 +176,37 @@ pub(crate) fn cpks_tol(tol: Option<f64>, two_level: bool) -> f64 {
 /// See `cpks_tol`.
 pub const CPKS_TOL_TWO_LEVEL: f64 = 1e-5;
 
-/// Merge the response J/K builders' own timers (e.g. DfResponseJk's integral and GEMM phases) as
-/// resp_main_* and resp_iter_*.
-fn merge_builder_timers(timers: &mut Timers, main: Option<Timers>, iter: Option<Timers>) {
+/// Merge the response J/K builders' own timers (e.g. DfResponseJk's integral and GEMM phases,
+/// named by their part of the J/K) under `<stage>_cphf_jk` (`span`): the main J/K's and, of a
+/// two-level response, the iterations'. Their resources keep the builders' names as
+/// `resp_main_*` and `resp_iter_*`.
+pub(crate) fn merge_builder_timers(
+    timers: &mut Timers,
+    span: &Span,
+    main: Option<Timers>,
+    iter: Option<Timers>,
+) {
     for (prefix, t) in [("resp_main_", main), ("resp_iter_", iter)] {
         if let Some(t) = t {
             for (k, v, _) in &t.entries {
-                timers.add(&format!("{prefix}{}", k.trim_start_matches("resp_")), *v);
+                timers.add(span.child(k).key(), *v);
             }
             for (k, v) in &t.resources {
                 timers.resource(&format!("{prefix}{}", k.trim_start_matches("resp_")), *v);
             }
         }
+    }
+}
+
+/// Adds the seconds of a CPHF/CPKS setup (`secs`) to `<stage>_cphf_setup`, part of
+/// `<stage>_cphf`, and to its part `<stage>_cphf_setup_<part>` when given (`jk`: the response
+/// J/K's; `iter_jk`, `restore_jk`: a two-level response's iteration J/K and the main one's
+/// restore).
+pub(crate) fn add_cphf_setup(timers: &mut Timers, stage: &str, part: Option<&str>, secs: f64) {
+    timers.add(&format!("{stage}_cphf_setup"), secs);
+    timers.add(&format!("{stage}_cphf"), secs);
+    if let Some(p) = part {
+        timers.add(&format!("{stage}_cphf_setup_{p}"), secs);
     }
 }
 
@@ -248,7 +267,7 @@ impl CalcContext {
         };
         let naux = match self.plan.jk().aux() {
             Some(a) => {
-                let def = self.plan.load_basis(a.for_purpose(Purpose::Hessian))?;
+                let def = self.plan.load_basis(a.resolved())?;
                 BasisSet::new(&def, &self.mol.z, &self.mol.positions, true)?.nbf as f64
             }
             None => 0.0,
@@ -456,7 +475,12 @@ impl CalcContext {
             (Some(nl), Some(g)) => Some(linus_dft::vv10_resp::Vv10Kernel::new(nl, g.clone())),
             _ => None,
         };
-        let kernel = self.response_kernel(xcs.cpks, vv10, &cor, kernel_use, timers)?;
+        // the kernel's setup (a device kernel's) is part of the CPHF's setup
+        let t_kernel = std::time::Instant::now();
+        let mut kt = Timers::default();
+        let kernel = self.response_kernel(xcs.cpks, vv10, &cor, kernel_use, &mut kt)?;
+        add_cphf_setup(timers, "hess", None, t_kernel.elapsed().as_secs_f64());
+        timers.merge_under(&Span::new("hess_cphf_setup"), &kt);
         // the response operator (crate::response::operator): the J/K, the CPKS kernel and the
         // solvent's reaction field, the last two the same at both levels of a two-level response
         let operator = ResponseOperator::new(&cor, jk, a_x)
@@ -493,12 +517,16 @@ impl CalcContext {
         drop(sx);
         // the induced Fock matrix of the occupied blocks' first-order density
         // D^x_oo,s = -C_os s1oo_s C_os^T, times C_os (only dF C_o is used below)
+        let cphf_jk = Span::new("hess_cphf_jk");
         let voo = timers.time("hess_cphf", || problem.induced_oo(&nuclear, par))?;
         if let Some(plan) = iter_plan.take() {
             // two-level: the main J/K is idle during the iterations: it frees its tensors until
             // the final product, then the iteration J/K is built
             problem.operator().begin_iterations(|| {
-                Box::new(timers.time("hess_cphf_setup", || plan.build(basis, &pairs, &cor, par)))
+                let t = std::time::Instant::now();
+                let jk = plan.build(basis, &pairs, &cor, par);
+                add_cphf_setup(timers, "hess", Some("iter_jk"), t.elapsed().as_secs_f64());
+                Box::new(jk)
             });
         }
         mem_mark(timers, "rhs");
@@ -514,12 +542,20 @@ impl CalcContext {
             None => {
                 // two-level: the final dF[U] C_o with the main operator (error quadratic in the
                 // difference of the iteration operator)
-                merge_builder_timers(timers, None, problem.operator().end_iterations());
-                timers.time("hess_cphf_setup", || problem.operator().restore(par));
+                let iter = problem.operator().end_iterations();
+                merge_builder_timers(timers, &cphf_jk, None, iter);
+                let t = std::time::Instant::now();
+                problem.operator().restore(par);
+                add_cphf_setup(
+                    timers,
+                    "hess",
+                    Some("restore_jk"),
+                    t.elapsed().as_secs_f64(),
+                );
                 timers.time("hess_cphf", || problem.induced_vo(&u, par))?
             }
         };
-        merge_builder_timers(timers, problem.operator().jk_timers(), None);
+        merge_builder_timers(timers, &cphf_jk, problem.operator().jk_timers(), None);
         mem_mark(timers, "final_product");
         // CPHF residuals r^y = rhs^y - (A+B) U^y (free: (A+B) U = (e_a - e_i) U + C_v^T vvo C_o)
         let resid = problem.residuals(&rhs, &u, &vvo, par);
@@ -533,9 +569,11 @@ impl CalcContext {
             drop(jk);
             None
         };
-        timers.merge(&phases);
+        // the products' phases (jk, split into J, K and shared; xc; the solver's) under
+        // hess_cphf
+        timers.merge_under(&Span::new("hess_cphf"), &phases);
         if let Some(k) = &kernel {
-            k.record_vv10("hess_cphf", timers);
+            k.record_vv10("hess_cphf_xc", timers);
         }
         drop(rhs);
         // the response's first-order occupied orbitals C1 = C_v U - 1/2 C_o s1oo and orbital
@@ -644,13 +682,17 @@ impl Session {
         let mut timers = Timers::default();
         timers.merge(&g.timers);
         mem_mark(&mut timers, "scf_gradient");
+        // the Hessian stage after the gradient: its own key, `hessian`, and its grids' builds as
+        // `hess_grid*` (not the SCF's `grid`)
+        let t_stage = std::time::Instant::now();
+        let mut grids = Timers::default();
         let par = self.par();
         let pool = &self.cx.pool;
         // the XC integrators (crate::xc): the SCF grid's (the geometry's, crate::context: the
         // SCF's and the gradient's), and the CPKS kernel's on its own (coarser) grid if
         // `cpks_grid` asks for one, alive through the response only
         let scf_grid = gs.grid();
-        let xc = pool.install(|| self.cx.xc_on(scf_grid, &mut timers))?;
+        let xc = pool.install(|| self.cx.xc_on(scf_grid, &mut grids))?;
         let cpks_grid = self
             .cx
             .plan
@@ -665,9 +707,10 @@ impl Session {
             .filter(|_| xc.is_some());
         // (VV10's kernel comes from the main integrator, on the NLC grid)
         let xc_cpks = match &cpks_grid {
-            Some(g) => pool.install(|| self.cx.build_xc_on(g, false, &mut timers))?,
+            Some(g) => pool.install(|| self.cx.build_xc_on(g, false, &mut grids))?,
             None => None,
         };
+        timers.merge_under(&Span::new("hess"), &grids);
         let xcs = Xcs {
             main: xc.as_deref(),
             cpks: xc_cpks.as_ref().or(xc.as_deref()),
@@ -691,6 +734,7 @@ impl Session {
                 hess.iter_mut().zip(&h).for_each(|(a, b)| *a += b);
             }
         }
+        timers.add("hessian", t_stage.elapsed().as_secs_f64());
         // the SCF's hand-off (crate::backend::gpu::session) is done with
         self.cx.release_handoff();
         let mut res = HessianResult {
@@ -768,7 +812,7 @@ mod tests {
                     Reference::Unrestricted
                 }
             }),
-            threads: Some(4),
+            threads: Some(crate::driver::options::Auto::Value(4)),
             scf: crate::driver::ScfSettings {
                 e_tol: Some(Auto::Value(1e-11)),
                 g_tol: Some(Auto::Value(1e-10)),

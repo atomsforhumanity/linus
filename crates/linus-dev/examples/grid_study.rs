@@ -33,7 +33,7 @@ fn main() {
     let dft = !opts.method().eq_ignore_ascii_case("hf");
     let (np, np0) = if dft {
         let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(opts.threads().max(1))
+            .num_threads(opts.threads_resolved().0)
             .build()
             .unwrap();
         let g = pool

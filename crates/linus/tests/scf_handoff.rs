@@ -39,7 +39,7 @@ fn opts(method: &str, unrestricted: bool) -> CalcOptions {
             ..Default::default()
         },
         reference: unrestricted.then_some(Reference::Unrestricted),
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
         scf: linus::driver::ScfSettings {
             convergence: Some(Auto::Value(ConvergencePreset::Extreme)),
             max_iter: Some(300),
@@ -277,7 +277,13 @@ fn ircl6_stability_after_the_escalation_leaves_the_saddle() {
         method: Some("pbe".into()),
         basis: Some("def2-svp".into()),
         jk: JkMethod::Exact.into(),
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
+        // the grid this escalation path was found at (the gradient's default before numerics
+        // epoch 18; the reference energy is the device loop's on that grid)
+        grid: linus::driver::options::GridSettings {
+            xc: Some(GridChoice::Pyscf { level: 3 }),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let rep = run(mol, o, CalcType::Gradient);
@@ -423,7 +429,7 @@ fn ni_aq6_full_analysis_after_the_escalation_finds_the_lower_state() {
         method: Some("hf".into()),
         basis: Some("def2-svp".into()),
         jk: JkMethod::Exact.into(),
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
         ..Default::default()
     };
     let rep = run(mol.clone(), o.clone(), CalcType::Gradient);

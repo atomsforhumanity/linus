@@ -11,6 +11,7 @@ pub mod terms;
 use faer::{Mat, Par};
 use linus_base::linalg::{ao_view, ao_view_mut};
 use linus_base::terms::{JkBuilder, JkOutput, JkRequest};
+use linus_core::timing::JkSplit;
 use linus_ints::eri4c::batch::BatchedPairs;
 use linus_ints::operator::Operator;
 use linus_ints::{
@@ -103,7 +104,9 @@ impl FastJk {
 
     /// J/K of `req` at the screening threshold `thresh`, with a workspace kept for the request's
     /// shape and the current pool.
+    /// One pass for J and K together: its seconds are shared, unless it computes only one.
     fn build(&mut self, req: &JkRequest, thresh: f64) -> JkOutput {
+        let t0 = std::time::Instant::now();
         let nbf = req.dens.first().map_or(0, |d| d.nrows());
         let shape = JkShape {
             ndens: req.dens.len(),
@@ -151,6 +154,11 @@ impl FastJk {
             j,
             k,
             k_energy: None,
+            seconds: JkSplit::default().of_request(
+                req.want_j,
+                req.want_k,
+                t0.elapsed().as_secs_f64(),
+            ),
         }
     }
 }

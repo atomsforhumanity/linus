@@ -6,13 +6,14 @@ use crate::exact::terms::SpinDensities;
 use faer::{Mat, MatRef, Par};
 use linus_base::linalg::mat_from_rowmajor;
 use linus_base::linalg::mm;
-use linus_core::timing::Timers;
+use linus_core::timing::{JkSplit, Timers};
 use linus_ints::contract::DensityTerms;
 use linus_ints::operator::Operator;
 use linus_ints::{
     eri4c::jk_deriv, BasisSet, DerivOrder, Eri4DerivOptions, Eri4DerivPlan, Eri4DerivWorkspace,
     PairSet,
 };
+use std::time::Instant;
 
 /// The four-center Hessian contribution of `terms` with `op` ((3 natom)^2), on the workspace
 /// `ws` (made on first use; one workspace serves every operator over the same pairs).
@@ -38,7 +39,8 @@ fn hess_4c(
 /// row-major), and the two-electron part of F_s^x C_s = (J^x\[D_t\] - a_x K^x\[D_s\]) C_s, added to
 /// `fxo[s][x]` (see `linus::two_electron`'s `cpu_hessian_2e` for the arguments): four-center
 /// second derivatives and J^x/K^x; range-separated hybrids: the exchange with the operator `xop`
-/// in one pass (J with 1/r).
+/// in one pass (J with 1/r). Timed as `hess_2e`, split into J, K and shared: one pass for J and
+/// K (HF, global hybrids) is shared, a range-separated hybrid's J and exchange passes are J and K.
 #[allow(clippy::too_many_arguments)]
 pub fn hessian_2e(
     basis: &BasisSet,
@@ -75,23 +77,32 @@ pub fn hessian_2e(
     };
     let terms = |a_x: f64| spins.coulomb_exchange(a_x);
     let (a_x, op) = linus_base::terms::exchange_parts(xop);
+    // seconds of the passes: J alone, K alone, and the passes of both (shared)
+    let t_all = Instant::now();
+    let mut split = JkSplit::default();
+    let timed = |f: &mut dyn FnMut()| {
+        let t = Instant::now();
+        f();
+        t.elapsed().as_secs_f64()
+    };
     let (jx, kx) = match op {
         None => {
-            add(
-                h,
-                &timers.time("hess_2e", || {
-                    hess_4c(
-                        basis,
-                        pairs,
-                        &terms(a_x),
-                        thresh,
-                        &linus_ints::operator::Operator::Coulomb,
-                        &mut None,
-                    )
-                }),
-            );
-            timers.time("hess_fock_deriv", || {
-                jk_deriv::jk_deriv(
+            // one pass for J and a_x K (J alone without exact exchange): shared
+            let mut h4 = Vec::new();
+            let t1 = timed(&mut || {
+                h4 = hess_4c(
+                    basis,
+                    pairs,
+                    &terms(a_x),
+                    thresh,
+                    &linus_ints::operator::Operator::Coulomb,
+                    &mut None,
+                )
+            });
+            add(h, &h4);
+            let mut jkx = (Vec::new(), Vec::new());
+            let t2 = timed(&mut || {
+                jkx = jk_deriv::jk_deriv(
                     basis,
                     pairs,
                     &jk_dens,
@@ -100,39 +111,39 @@ pub fn hessian_2e(
                     thresh,
                     &linus_ints::operator::Operator::Coulomb,
                 )
-            })
+            });
+            if a_x == 0.0 {
+                split.j += t1 + t2;
+            }
+            jkx
         }
         Some(op) => {
             // J with 1/r; the exchange in one pass with a/r + b erf(omega r)/r, on one workspace
             let mut ws = None;
-            add(
-                h,
-                &timers.time("hess_2e", || {
-                    hess_4c(
-                        basis,
-                        pairs,
-                        &terms(0.0),
-                        thresh,
-                        &linus_ints::operator::Operator::Coulomb,
-                        &mut ws,
-                    )
-                }),
-            );
+            let mut h4 = Vec::new();
+            split.j += timed(&mut || {
+                h4 = hess_4c(
+                    basis,
+                    pairs,
+                    &terms(0.0),
+                    thresh,
+                    &linus_ints::operator::Operator::Coulomb,
+                    &mut ws,
+                )
+            });
+            add(h, &h4);
             // the exchange with unit coefficient (the operator carries a, b)
             let tk = spins.exchange(DensityTerms::default(), 1.0);
-            add(
-                h,
-                &timers.time("hess_2e", || {
-                    hess_4c(basis, pairs, &tk, thresh, &op, &mut ws)
-                }),
-            );
+            split.k += timed(&mut || h4 = hess_4c(basis, pairs, &tk, thresh, &op, &mut ws));
+            add(h, &h4);
             let jdens: Vec<&[f64]> = if nch == 1 {
                 vec![dtf]
             } else {
                 vec![ds[0], ds[1]]
             };
-            let (jx, _) = timers.time("hess_fock_deriv", || {
-                jk_deriv::jk_deriv(
+            let mut jx = Vec::new();
+            split.j += timed(&mut || {
+                jx = jk_deriv::jk_deriv(
                     basis,
                     pairs,
                     &jdens,
@@ -141,9 +152,11 @@ pub fn hessian_2e(
                     thresh,
                     &linus_ints::operator::Operator::Coulomb,
                 )
+                .0
             });
-            let (_, kx) = timers.time("hess_fock_deriv", || {
-                jk_deriv::jk_deriv(basis, pairs, &ds[..nch], false, true, thresh, &op)
+            let mut kx = Vec::new();
+            split.k += timed(&mut || {
+                kx = jk_deriv::jk_deriv(basis, pairs, &ds[..nch], false, true, thresh, &op).1
             });
             // the layout of the global-hybrid call: K of D_a second for a closed shell
             let kx = if nch == 1 {
@@ -169,6 +182,7 @@ pub fn hessian_2e(
             fs[p] += mm(g.as_ref(), occ[s], par);
         }
     }
+    timers.add_jk("hess_2e", t_all.elapsed().as_secs_f64(), split);
 }
 
 fn mat(v: &[f64], n: usize) -> Mat<f64> {

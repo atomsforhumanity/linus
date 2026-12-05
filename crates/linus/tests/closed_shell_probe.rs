@@ -26,7 +26,7 @@ fn opts(method: &str, probe: Option<usize>) -> CalcOptions {
             xc: (method != "hf").then_some(GridChoice::Pyscf { level: 3 }),
             ..Default::default()
         },
-        threads: Some(4),
+        threads: Some(linus::driver::options::Auto::Value(4)),
         ..Default::default()
     };
     o.scf.stability_closed_probe = probe.map(linus::driver::options::Auto::Value);

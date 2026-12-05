@@ -97,13 +97,19 @@ cd crates/linus-py && maturin develop --release   # Python package `linus` (+ qc
 ```
 
 Release wheels are on PyPI as two distributions of the same version, both imported as `linus`
-(install one of them, not both):
+(install one of them, not both). They install the Python package only, not the `linus`
+command-line program: that comes from a build of this repository (below, and
+[docs/cli.md](docs/cli.md#getting-the-command-line-program)).
 
 ```bash
+python3 -m venv .venv && . .venv/bin/activate    # Debian/Ubuntu: apt install python3-venv first
 pip install afh-linus             # the CPU build
 pip install afh-linus-cuda13      # the same with the GPU backend (NVIDIA GPUs, CUDA 13)
 pip install qccompute             # to run many calculations (lists, a result store, workers)
 ```
+
+With [uv](https://docs.astral.sh/uv/), whose environments have no `pip`:
+`uv venv && uv pip install afh-linus` (or `uv add afh-linus` in a uv project).
 
 Pick `afh-linus-cuda13` to run calculations on an NVIDIA GPU (`backend: "gpu"`); it runs
 everything on the CPU too. It needs, at run time only, an NVIDIA driver with CUDA 13 support
@@ -153,27 +159,37 @@ else the source tree's `data/basis` as it was compiled: a binary installed elsew
 
 ## Quick start
 
-B3LYP-D3(BJ)/def2-SVP gradient with RI-JK on 8 threads:
-
-```bash
-linus mol.xyz --method b3lyp --dispersion d3bj --basis def2-svp --jk df --grad --threads 8 --json > out.json
-```
+B3LYP-D3(BJ)/def2-SVP gradient with RI-JK, in Python (`pip install afh-linus`):
 
 ```python
 import linus
 from qcdata import ProgramInput, Structure
 
 inp = ProgramInput(program="linus", calctype="gradient", structure=Structure.open("mol.xyz"),
-                   model={"method": "b3lyp-d3bj", "basis": "def2-svp"}, keywords={"jk": "df", "threads": 8})
+                   model={"method": "b3lyp-d3bj", "basis": "def2-svp"}, keywords={"jk": "df"})
 out = linus.compute(inp)                     # one calculation in this process: a qcdata ProgramOutput
 out.results.energy, out.results.gradient, out.results.energy_components    # Eh, Eh/bohr (natoms x 3)
+out.execution.threads                        # threads "auto": the physical cores it may use, at most 8
 
 with linus.Session(inp) as s:                # one molecule at many geometries
     for x in geometries:                     # bohr, natoms x 3: each SCF starts from the last one's orbitals
         f = s.compute(x)                     # a qcdata Frame
 ```
 
-Both forms take the same settings under the same names (`linus --help`, `--set KEY=VALUE`,
+The same with the command-line program (built from this repository: `cargo build --release`):
+
+```bash
+linus mol.xyz --method b3lyp --dispersion d3bj --basis def2-svp --jk df --grad --json > out.json
+```
+
+Energies, gradients and Hessians share the grid (`linus:3`) and the auxiliary basis
+(`def2-universal-jkfit`), so a molecule's energy is the same whichever of them you ask for (to
+1e-10 Eh: each converges its SCF as far as it needs). `threads` defaults to the physical cores the process may
+use, at most 8 (set it to share a machine; results are bitwise the same at any count).
+
+Both forms take the same settings under the same names (Python: `linus.default_options()`,
+`linus.available_functionals()`, `available_basis_sets()`, `available_solvents()`; the command
+line: `linus --help`, `--set KEY=VALUE`, `--list-settings`,
 `--list-functionals`/`--list-basis`/`--list-solvents`; `memory_gib` bounds the memory), every
 result reports what was actually used in `resolved`, and errors are typed (Python `InputError`,
 `UnsupportedError`, `ResourceError`, `ConvergenceError`, all `qcdata.ProgramError`s; CLI exit code
@@ -192,7 +208,8 @@ Design rules:
   qcdata `ProgramOutput`); the CLI emits JSON. Human-readable progress goes to stderr and is never
   the source of results. Anything written to disk is structured (JSON plus binary arrays, or
   TREXIO for wavefunctions); Molden is an export for viewers only.
-- **Explicit threading.** One thread pool per calculation, sized by the caller.
+- **Explicit threading.** One thread pool per calculation: the caller's `threads`, else the
+  physical cores the process may use (at most 8), or a runner's grant under qccompute.
 - **Correct by default, reproducible on request.** Presets reproduce other programs' grids and
   conventions exactly for validation (see `reference/`).
 - **Backend boundary at the J/K, XC and response builders.** The SCF's J/K builds

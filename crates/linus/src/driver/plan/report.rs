@@ -239,12 +239,12 @@ impl Session {
         let purpose = calctype.purpose();
         let (na, nb) = self.cx.mol.nalpha_nbeta().map_err(LinusError::Input)?;
         let restricted = self.cx.plan.restricted_for(na, nb);
-        let scf_grid = self.cx.plan.grid(purpose);
+        let scf_grid = self.cx.plan.grid();
         let convergence = self.cx.plan.convergence(purpose)?;
         // the J/K's auxiliary basis set for the calculation's purpose (a Hessian's: its own)
         let naux = match self.cx.plan.jk().aux() {
             Some(a) => {
-                let def = self.cx.plan.load_basis(a.for_purpose(purpose))?;
+                let def = self.cx.plan.load_basis(a.resolved())?;
                 Some(BasisSet::new(&def, &self.cx.mol.z, &self.cx.mol.positions, true)?.nbf)
             }
             None => None,
