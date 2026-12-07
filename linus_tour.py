@@ -3,13 +3,12 @@
 
     https://github.com/atomsforhumanity/linus        pip install afh-linus
 
-The tour runs four calculations on one molecule and writes one page of results:
+The tour runs three calculations on one molecule and writes one page of results:
 
   1. a vibrational analysis: energy, gradient, analytic Hessian, frequencies, IR intensities,
      and the molecular orbitals (drawn on the page around the HOMO-LUMO gap)
-  2. the single-point energy on N threads
-  3. the same energy on 1 thread, to compare the two results bit for bit
-  4. the energy in water (C-PCM implicit solvent)
+  2. the single-point energy in the gas phase
+  3. the same energy in water (C-PCM implicit solvent), and the difference of the two
 
 It writes, into the current directory:
 
@@ -19,7 +18,7 @@ It writes, into the current directory:
 
 Usage:
 
-  python linus_tour.py                  caffeine, B3LYP-D3(BJ)/def2-SVP (about a minute on 8 cores)
+  python linus_tour.py                  caffeine, B3LYP-D3(BJ)/def2-SVP (about half a minute on 8 cores)
   python linus_tour.py --quick          formamide instead of caffeine (a few seconds)
   python linus_tour.py --xyz mol.xyz    your own molecule (an XYZ file, coordinates in angstrom)
   python linus_tour.py --threads 4      the number of threads (default: all the physical cores available;
@@ -45,7 +44,8 @@ import subprocess
 import sys
 import time
 
-TOUR_VERSION = "1.1"  # 1.1: the timing keys of linus 0.1.6 (J and K timed apart); all physical cores by default
+TOUR_VERSION = "1.2"  # 1.2: three calculations: the energy on 1 thread and its bit comparison are gone, to keep the tour short
+#                       1.1: the timing keys of linus 0.1.6 (J and K timed apart); all physical cores by default
 EH_TO_KCAL = 627.5094740628974  # kcal/mol per Eh (CODATA 2022, as qcref.constants.HARTREE_TO_KCAL_PER_MOL)
 AU_TO_DEBYE = 2.541746473  # debye per e*bohr
 EH_TO_EV = 27.211386245988  # eV per Eh
@@ -56,7 +56,6 @@ LINKS = {
     "usage": REPO + "/blob/main/docs/usage.md",
     "python": REPO + "/blob/main/docs/python.md",
     "timings": REPO + "/blob/main/docs/timings.md",
-    "reproducibility": REPO + "/blob/main/docs/usage.md#10-reproducibility",
     "solvation": REPO + "/blob/main/docs/solvation.md",
     "gpu": REPO + "/blob/main/docs/gpu.md",
     "optimizations": REPO + "/blob/main/docs/usage.md#4-transition-states-and-geometry-optimizations",
@@ -732,11 +731,9 @@ MORE_CODE = '''def energy(**keywords):
                               model={model}, keywords=keywords)
     return float(linus.compute(inp).results.energy)
 
-e_n = energy({kw_n})
-e_1 = energy({kw_1})
-print(e_n.hex(), e_1.hex(), e_n == e_1)        # every bit of both energies
-e_w = energy({kw_n}, solvent={{"name": "water", "model": "cpcm"}})
-print((e_w - e_n) * 627.5095)                  # kcal/mol
+e_gas = energy({kw})
+e_water = energy({kw}, solvent={{"name": "water", "model": "cpcm"}})
+print((e_water - e_gas) * 627.5095)            # kcal/mol
 '''
 
 MAIN_CODE = '''import linus, qcdata
@@ -768,10 +765,6 @@ def py_literal(obj) -> str:
     return json.dumps(obj) if isinstance(obj, str) else repr(obj)
 
 
-def float_hex(x: float) -> str:
-    return float(x).hex()
-
-
 def failure_text(exc) -> str:
     err = getattr(exc, "error", None)
     kind, code = getattr(err, "kind", None), getattr(err, "code", None)
@@ -781,7 +774,7 @@ def failure_text(exc) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
-        description="A short tour of linus: four calculations on one molecule and one page of results.",
+        description="A short tour of linus: three calculations on one molecule and one page of results.",
         epilog="Output: linus_tour.html and linus_tour.json in the current directory.",
     )
     ap.add_argument("--threads", type=int, default=None, metavar="N",
@@ -918,7 +911,7 @@ def main(argv=None) -> int:
     # 1. the vibrational analysis: the lines shown on the page are the lines that run here
     main_kw = {**base_kw, "freq": {"ir": True}, "output": {"molden": "cartesian"}}
     code = MAIN_CODE.format(open_args=open_args, model=py_literal(model), keywords=py_literal(main_kw))
-    say("[1/4] vibrational analysis: energy, gradient, analytic Hessian, frequencies, IR intensities; orbitals ...")
+    say("[1/3] vibrational analysis: energy, gradient, analytic Hessian, frequencies, IR intensities; orbitals ...")
     scope: dict = {}
     t0 = time.perf_counter()
     try:
@@ -969,7 +962,7 @@ def main(argv=None) -> int:
                 "for it, and its surface on the page may be cut off or rough")
 
     def energy_step(number, title, keywords):
-        say(f"[{number}/4] {title} ...")
+        say(f"[{number}/3] {title} ...")
         t0 = time.perf_counter()
         try:
             res = linus.compute(make_input("energy", **keywords))
@@ -983,39 +976,12 @@ def main(argv=None) -> int:
         steps.append({"name": title, "calctype": "energy", "threads": res.execution.threads, "wall_s": wall})
         return res, wall
 
-    # 2. and 3. the same energy on N threads and on 1 thread
-    e_n, wall_n = energy_step(2, f"energy on {threads} thread{'s' if threads != 1 else ''}", {})
+    # 2. the energy in the gas phase, and 3. in an implicit solvent
+    e_n, wall_n = energy_step(2, "energy in the gas phase", {})
     if e_n is not None:
-        say(f"      done in {wall_n:.1f} s: E = {e_n.results.energy!r} Eh   {float_hex(e_n.results.energy)}")
-    e_1 = wall_1 = None
-    if threads > 1:
-        e_1, wall_1 = energy_step(3, "the same energy on 1 thread", {"threads": 1})
-        if e_1 is not None:
-            say(f"      done in {wall_1:.1f} s: E = {e_1.results.energy!r} Eh   {float_hex(e_1.results.energy)}")
-    else:
-        say("[3/4] skipped: the tour has one thread, so there is no second thread count to compare with")
-    check = None
-    if e_n is not None and e_1 is not None:
-        same_e = float_hex(e_n.results.energy) == float_hex(e_1.results.energy)
-        orb_n, orb_1 = e_n.results.wavefunction.orbitals, e_1.results.wavefunction.orbitals
-        eps_n = np.concatenate([np.ravel(x) for x in (orb_n.energies_a, orb_n.energies_b) if x is not None])
-        eps_1 = np.concatenate([np.ravel(x) for x in (orb_1.energies_a, orb_1.energies_b) if x is not None])
-        same_orb = eps_n.shape == eps_1.shape and eps_n.tobytes() == eps_1.tobytes()
-        dip_n, dip_1 = np.asarray(e_n.results.dipole_moment, float), np.asarray(e_1.results.dipole_moment, float)
-        same_dip = dip_n.tobytes() == dip_1.tobytes()
-        check = {
-            "threads_n": threads, "energy_n": e_n.results.energy, "energy_1": e_1.results.energy,
-            "hex_n": float_hex(e_n.results.energy), "hex_1": float_hex(e_1.results.energy),
-            "identical": bool(same_e), "difference_eh": abs(e_n.results.energy - e_1.results.energy),
-            "orbital_energies_identical": bool(same_orb), "n_orbital_energies": int(eps_n.size),
-            "dipole_identical": bool(same_dip), "wall_n_s": wall_n, "wall_1_s": wall_1,
-        }
-        say("      identical bits at 1 and " + str(threads) + " threads: " + ("yes" if same_e else
-            f"NO, the energies differ by {check['difference_eh']:.3e} Eh"))
-
-    # 4. implicit solvent
+        say(f"      done in {wall_n:.1f} s: E = {e_n.results.energy:.6f} Eh")
     solvent = None
-    e_w, wall_w = energy_step(4, "energy in water (C-PCM implicit solvent)", {"solvent": {"name": "water", "model": "cpcm"}})
+    e_w, wall_w = energy_step(3, "energy in water (C-PCM implicit solvent)", {"solvent": {"name": "water", "model": "cpcm"}})
     if e_w is not None and e_n is not None:
         rec = e_w.record.get("solvation") or {}
         delta = (e_w.results.energy - e_n.results.energy) * EH_TO_KCAL
@@ -1051,9 +1017,6 @@ def main(argv=None) -> int:
         "homo_lumo_gap_ev": orbitals["gap_ev"] if orbitals else None,
         "homo_ev": by_name["HOMO"]["energy_ev"] if orbitals else None,
         "lumo_ev": by_name["LUMO"]["energy_ev"] if orbitals and "LUMO" in by_name else None,
-        "same_bits_at_1_and_n_threads": check["identical"] if check else None,
-        "energy_hex_n_threads": check["hex_n"] if check else None,
-        "energy_hex_1_thread": check["hex_1"] if check else None,
         "solvation_energy_water_kcal_mol": solvent["delta_kcal_mol"] if solvent else None,
         "compute_s": compute_s,
         "steps": steps,
@@ -1077,11 +1040,11 @@ def main(argv=None) -> int:
                      (("grid", "grid"), ("aux", "auxiliary basis"), ("jk", "jk"), ("scf_e_tol", "scf.e_tol")) if set_e[k] != set_h[k]]
         agree = abs(diff) <= 1e-9
         if agree:
-            text = (f"the energy runs (bit check, water) and the Hessian run agree to {abs(diff):.1e} Eh: both use the grid "
+            text = (f"the energy runs (gas phase, water) and the Hessian run agree to {abs(diff):.1e} Eh: both use the grid "
                     f"{set_h['grid']} and the auxiliary basis {set_h['aux']}"
                     + (f"; they need not agree to the last bit ({'; '.join(differing)})" if differing else ""))
         else:
-            text = (f"the energy runs (bit check, water) give {e_n.results.energy:.6f} Eh, {abs(diff):.1e} Eh from the Hessian "
+            text = (f"the energy runs (gas phase, water) give {e_n.results.energy:.6f} Eh, {abs(diff):.1e} Eh from the Hessian "
                     f"run's energy" + (f": the two runs resolved different settings ({'; '.join(differing)})" if differing else "")
                     + ". Never subtract energies of runs with different resolved settings.")
         two = {
@@ -1160,13 +1123,10 @@ def main(argv=None) -> int:
         },
         "orbitals": orbitals,
         "timings": timings,
-        "threads_check": check,
         "solvent": solvent,
         "failures": failures,
         "code": code,
-        "code_more": MORE_CODE.format(model=py_literal(model),
-                                      kw_n=", ".join(f"{k}={py_literal(v)}" for k, v in base_kw.items()),
-                                      kw_1=", ".join(f"{k}={py_literal(v)}" for k, v in {**base_kw, "threads": 1}.items())),
+        "code_more": MORE_CODE.format(model=py_literal(model), kw=", ".join(f"{k}={py_literal(v)}" for k, v in base_kw.items())),
         "links": LINKS,
     }
 
@@ -1184,11 +1144,9 @@ def main(argv=None) -> int:
         say(f"  strongest IR band           {freqs[strongest]:.0f} cm-1 ({inten[strongest]:.0f} km/mol); lowest mode {freqs.min():.0f} cm-1")
     if orbitals and orbitals["gap_ev"] is not None:
         say(f"  HOMO-LUMO gap               {orbitals['gap_ev']:.2f} eV (HOMO {by_name['HOMO']['energy_ev']:.2f} eV, LUMO {by_name['LUMO']['energy_ev']:.2f} eV)")
-    if check:
-        say(f"  1 thread and {threads} threads      " + (f"identical bits ({check['hex_n']})" if check["identical"] else
-            f"DIFFERENT: {check['hex_1']} and {check['hex_n']}") + f"; {wall_1:.1f} s and {wall_n:.1f} s")
     if solvent:
-        say(f"  in water (C-PCM)            {solvent['delta_kcal_mol']:.2f} kcal/mol relative to the gas phase; {wall_w:.1f} s")
+        say(f"  in water (C-PCM)            {solvent['delta_kcal_mol']:.2f} kcal/mol relative to the gas phase; "
+            f"{wall_n:.1f} s (gas phase) and {wall_w:.1f} s (water)")
     if two and not two["agree_to_1e-9_eh"]:
         say("  two energies                " + two["text"])
     say(f"  where the time went in the vibrational analysis ({timings['total']:.1f} s)  SCF set-up {grp['setup']:.2f}, J {grp['j']:.2f}, K {grp['k']:.2f}, "
@@ -1243,7 +1201,7 @@ PAGE = r'''<!doctype html>
   --line: #e1e0d9; --axis: #c3c2b7; --accent: #6250d6; --accent-soft: rgba(98, 80, 214, .12);
   --k-setup: #8f8e87; --k-integrals: #eb6834; --k-grid: #1baf7a; --k-linalg: #2a78d6; --k-control: #eda100;
   --k-int-j: #f4aa8d; --k-int-other: #9a3c14;
-  --k-na: #b9b7ae; --orb-plus: #2a78d6; --orb-minus: #e34948; --good: #0ca30c; --bad: #d03b3b; --bond: #77766f; --atom-edge: rgba(11, 11, 11, .55);
+  --k-na: #b9b7ae; --orb-plus: #2a78d6; --orb-minus: #e34948; --bad: #d03b3b; --bond: #77766f; --atom-edge: rgba(11, 11, 11, .55);
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
@@ -1271,9 +1229,10 @@ section { margin-top: 60px; }
 .eyebrow { font-size: .8rem; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); margin: 0; }
 .lede { font-size: 1.08rem; color: var(--ink2); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 0; min-width: 0; }
-.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 22px; }
-@media (max-width: 640px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.tile .sub.mono { font-family: var(--mono); font-size: .74rem; }
+.tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-top: 22px; }
+.tiles > .tile { grid-column: span 2; }
+.tiles > .tile:nth-child(-n+2) { grid-column: span 3; }  /* five tiles: two in the first row, three in the second */
+@media (max-width: 640px) { .tiles > .tile, .tiles > .tile:nth-child(-n+2) { grid-column: span 3; } .tiles > .tile:first-child { grid-column: 1 / -1; } }
 .tile { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 13px 16px 14px; min-width: 0; }
 .tile .lab { font-size: .8rem; color: var(--muted); }
 .tile .val { font-size: 1.36rem; font-weight: 650; letter-spacing: -.01em; line-height: 1.25; margin: 2px 0; }
@@ -1393,20 +1352,6 @@ td button { padding: 1px 9px; font-size: .84rem; font-variant-numeric: tabular-n
 .stage .tbar .seg, .stage .tbar .grp .seg:first-child, .stage .tbar .grp .seg:last-child { border-radius: 0; }
 .stage .tbar > .seg:last-child, .stage .tbar > .grp:last-child > .seg:last-child { border-radius: 0 4px 4px 0; }
 @media (max-width: 640px) { .stage { grid-template-columns: minmax(0, 1fr) 4.6rem; } .stage .name { grid-column: 1 / -1; } }
-.bitrow { display: grid; grid-template-columns: 6.2rem minmax(0, 1fr) auto; gap: 2px 16px; align-items: baseline; padding: 8px 0; }
-.bitrow + .bitrow { border-top: 1px solid var(--line); }
-.bitrow .who { font-weight: 600; }
-.bitrow .hex { font-family: var(--mono); font-size: 1.02rem; overflow-wrap: anywhere; }
-.bitrow .dec { grid-column: 2; font-size: .84rem; color: var(--ink2); font-variant-numeric: tabular-nums; }
-.bitrow .t { font-size: .84rem; color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.bits { display: grid; grid-template-columns: repeat(64, minmax(0, 1fr)); gap: 1px; margin: 5px 0 1px; grid-column: 2 / -1; max-width: 560px; }
-.bits i { height: 12px; border-radius: 1.5px; background: var(--line); }
-.bits i.one { background: var(--ink2); }
-.bits i.diff { background: var(--bad); }
-.bits i.gap { margin-right: 3px; }
-.bitkey { grid-column: 2 / -1; font-size: .76rem; color: var(--muted); }
-.verdict { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); max-width: none; }
-.verdict svg { flex: none; margin-top: 2px; }
 .kv { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 18px; font-size: .95rem; }
 .kv > div { padding: 8px 0; border-top: 1px solid var(--line); }
 .kv > div:nth-child(-n+3) { border-top: 0; }
@@ -1503,19 +1448,12 @@ footer p { max-width: none; margin-bottom: 6px; }
   <details><summary id="keys-summary"></summary><div class="tablewrap" id="keys-table"></div></details>
 </section>
 
-<section id="bits">
-  <h2>Same bits at any thread count</h2>
-  <p id="bits-intro"></p>
-  <div class="card" id="bits-card"></div>
-  <p id="bits-note2" style="margin-top:14px"></p>
-  <p id="bits-note"></p>
-</section>
-
 <section id="water">
   <h2>In water</h2>
   <p id="water-intro"></p>
   <div class="card" id="water-card"></div>
   <p id="water-note" style="margin-top:14px"></p>
+  <p id="water-two"></p>
 </section>
 
 <section id="code">
@@ -1541,7 +1479,7 @@ footer p { max-width: none; margin-bottom: 6px; }
 (function () {
 "use strict";
 const D = JSON.parse(document.getElementById("tour-data").textContent);
-const M = D.molecule, V = D.vibrations, T = D.timings, B = D.threads_check, S = D.solvent, K = D.links;
+const M = D.molecule, V = D.vibrations, T = D.timings, S = D.solvent, K = D.links;
 const $ = (id) => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
 const mq = (q) => !!(window.matchMedia && window.matchMedia(q).matches);
@@ -1604,9 +1542,9 @@ put("lede", "`linus_tour.py` ran " + count(D.summary.steps.length, "calculation"
   ". Every number on this page comes from those runs. The data are embedded in this file and saved next to it as `linus_tour.json`.");
 
 const strongest = V.strongest;
-function tile(label, value, unit, sub, mono) {
+function tile(label, value, unit, sub) {
   return h("div", { class: "tile" }, h("div", { class: "lab", text: label }),
-    h("div", { class: "val" }, value, unit ? h("small", { text: " " + unit }) : null), h("div", { class: "sub" + (mono ? " mono" : ""), text: sub }));
+    h("div", { class: "val" }, value, unit ? h("small", { text: " " + unit }) : null), h("div", { class: "sub", text: sub }));
 }
 const OR = D.orbitals, EV = (x) => fx(x, 2) + " eV";
 const fmin = Math.min.apply(null, V.frequencies);
@@ -1618,8 +1556,6 @@ $("tiles").append(
     : tile("Lowest mode", freqText(fmin, 0), CM1, "no IR intensities in this run"),
   OR && OR.gap_ev !== null ? tile("HOMO\u2013LUMO gap", OR.gap_ev.toFixed(2), "eV", "HOMO " + EV(OR.ladder.find((l) => l.index === OR.homo).energy_ev) + ", LUMO " + EV(OR.ladder.find((l) => l.index === OR.lumo).energy_ev) + (OR.spin ? " (" + OR.spin + " spin)" : ""))
     : tile("HOMO\u2013LUMO gap", "No result", "", "the orbitals are missing"),
-  B ? tile("1 thread and " + count(B.threads_n, "thread"), B.identical ? "Same bits" : "Different bits", "", B.hex_n, true)
-    : tile("Thread counts", "Not compared", "", nThreads === 1 ? "the tour ran on one thread" : "a step failed"),
   S ? tile("In water (C-PCM)", fx(S.delta_kcal_mol, 1), "kcal/mol", "relative to the gas phase")
     : tile("In water (C-PCM)", "No result", "", "the step failed")
 );
@@ -2248,46 +2184,6 @@ if (OR) {
   $("keys-table").append(h("table", null, h("thead", null, h("tr", null, h("th", { text: "Key" }), h("th", { class: "n", text: "Seconds" }), h("th", { text: "Counted as" }), h("th", { text: "Stage" }), h("th", { text: "What it is" }))), tb));
 }
 
-// ---------------------------------------------------------------- same bits
-if (B) {
-  put("bits-intro", "The tour computed the same single-point energy twice, on 1 thread and on " + count(B.threads_n, "thread") +
-    ". A float64 has 64 bits, and its hexadecimal form shows every one of them.");
-  const bitsOf = (x) => { const v = new DataView(new ArrayBuffer(8)); v.setFloat64(0, x); let s = ""; for (let i = 0; i < 8; i++) s += ("00000000" + v.getUint8(i).toString(2)).slice(-8); return s; };
-  const b1 = bitsOf(B.energy_1), bn = bitsOf(B.energy_n), drawBits = (b1 === bn) === B.identical;
-  const strip = (b, other) => { const e = h("div", { class: "bits", "aria-hidden": "true" }); for (let i = 0; i < 64; i++) e.append(h("i", { class: (b[i] === "1" ? "one" : "") + (b[i] !== other[i] ? " diff" : "") + (i === 0 || i === 11 ? " gap" : "") })); return e; };
-  const row = (who, hex, e, t, b, other) => h("div", { class: "bitrow" }, h("div", { class: "who", text: who }), h("div", { class: "hex", text: hex }), h("div", { class: "t", text: sec(t) + " s" }),
-    h("div", { class: "dec", text: fx(e, 12) + " Eh" }), drawBits ? strip(b, other) : null);
-  const ok = B.identical;
-  const icon = sv("svg", { width: 20, height: 20, viewBox: "0 0 20 20", "aria-hidden": "true" }, sv("circle", { cx: 10, cy: 10, r: 10, fill: ok ? css("--good") : css("--bad") }),
-    sv("path", { d: ok ? "M5.5 10.4l3 3 6-6.6" : "M6.5 6.5l7 7M13.5 6.5l-7 7", fill: "none", stroke: "#fff", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }));
-  const verdict = h("p", { class: "verdict" }, icon, h("span", { text: ok
-    ? "Identical: all 64 bits of the two energies agree." + (B.orbital_energies_identical && B.dipole_identical ? " So do the " + B.n_orbital_energies + " orbital energies and the three components of the dipole moment." : " (The orbital energies or the dipole moment differ in some bit, which the tour did not expect: please report it.)")
-    : "Different: the two energies differ by " + B.difference_eh.toExponential(2) + " Eh. linus documents identical bits at any thread count, so this is worth reporting, with linus_tour.json attached." }));
-  $("bits-card").append(row("1 thread", B.hex_1, B.energy_1, B.wall_1_s, b1, bn), row(count(B.threads_n, "thread"), B.hex_n, B.energy_n, B.wall_n_s, bn, b1),
-    drawBits ? h("div", { class: "bitrow" }, h("div"), h("div", { class: "bitkey", text: "Each row of squares is the 64 bits of the number above it: 1 sign bit, 11 exponent bits, 52 fraction bits. A dark square is a 1." })) : null, verdict);
-  put("bits-note", "linus documents this for one build on one C math library: the same input gives the same bits at any thread count, from run to run, and on different x86-64 CPUs. " +
-    "The cases in which the last bits can change (another glibc, another build of linus, some memory settings) are listed in the [reproducibility section of the documentation](" + K.reproducibility + ").");
-  // The energy at the top of the page is the Hessian run's; these two are energy runs.
-  const diff = Math.abs(B.energy_n - V.energy), es = V.energy_settings, hs = V.settings;
-  const tol = typeof es.scf_e_tol === "number" && typeof hs.scf_e_tol === "number" && es.scf_e_tol !== hs.scf_e_tol
-    ? "the SCF energy threshold `scf.e_tol` is " + es.scf_e_tol.toExponential() + " for an energy and " + hs.scf_e_tol.toExponential() + " for a Hessian" : "";
-  if (diff > 1e-9) {
-    const other = [es.grid !== hs.grid ? "the grid `" + es.grid + "` against `" + hs.grid + "`" : "", es.aux !== hs.aux ? "the auxiliary basis `" + es.aux + "` against `" + hs.aux + "`" : "", tol].filter(Boolean);
-    put("bits-note2", "These single-point energies differ from the energy at the top of the page, which comes from the Hessian run, by " + diff.toExponential(1) + " Eh" +
-      (other.length ? ", because the two runs resolved different settings: " + other.join(", ") : "") +
-      ". `out.resolved.settings` records what each run used. Energies should be subtracted only between runs with the same settings, as in the solvation energy below.");
-  } else {
-    put("bits-note2", "These single-point energies and the energy at the top of the page, which comes from the Hessian run, agree to " + (diff > 0 ? diff.toExponential(1) + " Eh" : "the last bit") +
-      ": an energy, a gradient and a Hessian use the same grid (`" + hs.grid + "`) and the same auxiliary basis (`" + hs.aux + "`)." +
-      (diff > 0 && tol ? " They do not agree to the last bit because " + tol + ". `out.resolved.settings` records what each run used." : ""));
-  }
-} else {
-  put("bits-intro", nThreads === 1
-    ? "The tour ran on one thread, so it had no second thread count to compare with. On a machine with more cores it computes the same energy on 1 thread and on N threads and compares the two float64 values bit for bit."
-    : "This comparison did not run because one of its two energy calculations failed (see the message at the top of the page).");
-  $("bits-card").remove();
-}
-
 // ---------------------------------------------------------------- in water
 if (S) {
   put("water-intro", "The same energy calculation with the molecule in water, described by the C-PCM implicit solvent model: the molecule sits in a cavity inside a dielectric continuum" +
@@ -2298,12 +2194,28 @@ if (S) {
     cell("", "In water (C-PCM)"), cell("n", fx(S.energy, 6) + " Eh"), cell("n t", sec(S.wall_s) + " s"),
     cell("big", "Difference"), cell("n big", fx(S.delta_kcal_mol, 2) + " kcal/mol"), cell("n t", "")));
   put("water-note", (S.npoints ? "The cavity surface has " + S.npoints + " points" + (S.area_angstrom2 ? " and an area of " + S.area_angstrom2.toFixed(1) + " Å²" : "") + ". " : "") +
-    "Both are energy runs with the same settings; the gas-phase one is the energy of the bit comparison above, not the Hessian run's energy at the top of the page. " +
+    "Both are energy runs with the same settings; the gas-phase one is a calculation of its own, not the Hessian run's energy at the top of the page. " +
     "The difference is between two electronic energies at the same geometry: the electrostatic response of the solvent. It is not a complete solvation free energy. " +
     "linus also has COSMO, IEF-PCM, SS(V)PE and SMD, which adds the non-electrostatic terms: [solvation in the documentation](" + K.solvation + ").");
+  // The energy at the top of the page is the Hessian run's; the gas-phase energy here is an energy run's.
+  const diff = Math.abs(S.gas_energy - V.energy), es = V.energy_settings, hs = V.settings;
+  const tol = typeof es.scf_e_tol === "number" && typeof hs.scf_e_tol === "number" && es.scf_e_tol !== hs.scf_e_tol
+    ? "the SCF energy threshold `scf.e_tol` is " + es.scf_e_tol.toExponential() + " for an energy and " + hs.scf_e_tol.toExponential() + " for a Hessian" : "";
+  if (diff > 1e-9) {
+    const other = [es.grid !== hs.grid ? "the grid `" + es.grid + "` against `" + hs.grid + "`" : "", es.aux !== hs.aux ? "the auxiliary basis `" + es.aux + "` against `" + hs.aux + "`" : "", tol].filter(Boolean);
+    put("water-two", "The gas-phase energy here differs from the energy at the top of the page by " + diff.toExponential(1) + " Eh" +
+      (other.length ? ", because the two runs resolved different settings: " + other.join(", ") : "") +
+      ". `out.resolved.settings` records what each run used. Energies should be subtracted only between runs with the same settings, as the two above are.");
+  } else {
+    put("water-two", "The gas-phase energy here and the energy at the top of the page agree to " + (diff > 0 ? diff.toExponential(1) + " Eh" : "the last bit") +
+      ": an energy, a gradient and a Hessian use the same grid (`" + hs.grid + "`) and the same auxiliary basis (`" + hs.aux + "`)." +
+      (diff > 0 && tol ? " They do not agree to the last bit because " + tol + ". `out.resolved.settings` records what each run used." : ""));
+  }
 } else {
   put("water-intro", "The energy in water (C-PCM implicit solvent) is missing because that step, or the gas-phase energy it is compared with, failed (see the message at the top of the page).");
   $("water-card").remove();
+  $("water-note").remove();
+  $("water-two").remove();
 }
 
 // ---------------------------------------------------------------- the code

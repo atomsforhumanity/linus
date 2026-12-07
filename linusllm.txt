@@ -9,7 +9,7 @@ front end (`pip install afh-linus`, MIT licence). It computes energies, analytic
 analytic Hessians (frequencies, IR intensities, thermochemistry), on CPUs and NVIDIA GPUs.
 Source and documentation: https://github.com/atomsforhumanity/linus
 
-Files (BASE = https://raw.githubusercontent.com/atomsforhumanity/linus/v0.1.6):
+Files (BASE = https://raw.githubusercontent.com/atomsforhumanity/linus/tour-1.2):
 - BASE/linusllm.txt    this file
 - BASE/linus_tour.py   the tour: one Python file, needs only what `pip install afh-linus` brings
 
@@ -86,23 +86,23 @@ Start in the folder where the user wants the files (the current one unless told 
 
 ## 3. Run the tour
 
-    curl -fsSLO https://raw.githubusercontent.com/atomsforhumanity/linus/v0.1.6/linus_tour.py
+    curl -fsSLO https://raw.githubusercontent.com/atomsforhumanity/linus/tour-1.2/linus_tour.py
     .venv/bin/python linus_tour.py
 
-(No curl: `.venv/bin/python -c "import urllib.request as u; u.urlretrieve('https://raw.githubusercontent.com/atomsforhumanity/linus/v0.1.6/linus_tour.py', 'linus_tour.py')"`.)
+(No curl: `.venv/bin/python -c "import urllib.request as u; u.urlretrieve('https://raw.githubusercontent.com/atomsforhumanity/linus/tour-1.2/linus_tour.py', 'linus_tour.py')"`.)
 On a shared machine (the user says so, or other people's jobs are running): add `--threads 8 --memory-gib 4`
 (fewer threads if the machine has fewer cores).
 
-The tour computes caffeine at B3LYP-D3(BJ)/def2-SVP: (1) energy, gradient, analytic Hessian,
-66 frequencies, IR intensities and the molecular orbitals in one call; (2) and (3) the energy
-on N threads and on 1 thread, compared bit for bit; (4) the energy in water (C-PCM). Measured:
-40 s on 8 x86-64 cores of a 2025 workstation CPU (the vibrational analysis 24 s). The time is
-roughly inversely proportional to the number of cores, and ARM cores are slower: the 4 performance
-cores of an Apple M5 took 119 s (the vibrational analysis 82 s; measured with linus 0.1.5). Tell
-the user the expected wait before you start; the tour prints a line before and after each step.
+The tour runs three calculations on caffeine at B3LYP-D3(BJ)/def2-SVP: (1) energy, gradient,
+analytic Hessian, 66 frequencies, IR intensities and the molecular orbitals in one call; (2) the
+energy in the gas phase; (3) the energy in water (C-PCM). Measured: 27 s on 8 x86-64 cores of a
+2025 workstation CPU (the vibrational analysis 23 s). The time is roughly inversely proportional to
+the number of cores, and ARM cores are slower: on the 4 performance cores of an Apple M5 the
+vibrational analysis took 82 s (measured with linus 0.1.5). Tell the user the expected wait before
+you start; the tour prints a line before and after each step.
 
 Flags:
-- `--quick`           formamide instead of caffeine: about 2 s. Use it with fewer than 4 cores,
+- `--quick`           formamide instead of caffeine: about 1 s. Use it with fewer than 4 cores,
                       under emulation, or when the user is in a hurry.
 - `--threads N`       default: all the physical cores the process may use (taskset, cgroup).
 - `--memory-gib N`    linus's memory limit (shared machines); 4 is enough for caffeine.
@@ -130,14 +130,13 @@ It writes into the current folder:
    - the energy (Eh) and the level of theory;
    - the vibrational analysis: how many frequencies, how many imaginary, the strongest IR band;
    - the HOMO-LUMO gap (eV);
-   - whether the energies at 1 and N threads have identical bits, with the hexadecimal value;
    - the energy in water minus the gas-phase energy (kcal/mol);
    and what took how long: the seconds of each step, and the "where the time went" and "integral work" lines
    (they cover the vibrational analysis, not the whole tour; J and K are timed separately, and "J and K
    together" is time linus reports as shared by both, which nobody should split by a guess).
 3. Say what the page shows: a 3D view in which the selected normal mode vibrates, a clickable IR
    spectrum, the frontier orbitals as isosurfaces with an energy ladder, the timing breakdown,
-   the bit comparison, the solvation energy, and the code that produced it.
+   the solvation energy, and the code that produced it.
 4. If the tour printed a GPU line: mention that the package `afh-linus-cuda13` exists (section
    5). Do not install it unless the user asks.
 5. Offer the next step: the user's own molecule.
@@ -213,9 +212,9 @@ Settings that matter (all in `keywords`, except method and basis in `model`):
 
 One energy: an energy, a gradient and a Hessian of one molecule use the same grid (linus:3) and
 auxiliary basis (def2-universal-jkfit). Caffeine's Hessian run (the tour's headline energy) and its
-energy runs (bit comparison, solvation) both give -679.930568 Eh; they agree to 1e-11 Eh, not to the
-last bit, because a Hessian converges its SCF further (scf.e_tol 1e-9 against 1e-8;
-`out.resolved.settings` shows what a run used). Never subtract energies of runs with different
+gas-phase energy run (the reference of the energy in water) both give -679.930568 Eh; they agree to
+1e-11 Eh, not to the last bit, because a Hessian converges its SCF further (scf.e_tol 1e-9 against
+1e-8; `out.resolved.settings` shows what a run used). Never subtract energies of runs with different
 resolved settings.
 
 Before a big job, ask what it needs (nothing is computed):
@@ -239,10 +238,10 @@ iterations), `NumericalError`, `BackendError`.
 
 Reproducibility: with one wheel on one glibc, the same input gives the same bits at any
 thread count, run to run, and on different x86-64 CPUs (docs/usage.md, section 10, lists what
-can change the last bits). The tour checks the thread-count part on the user's machine.
+can change the last bits).
 
 Scale, measured on 8 cores (AMD Zen 5): caffeine, 24 atoms, B3LYP-D3(BJ)/def2-SVP, 246 basis
-functions: energy 2 s, vibrational analysis 24 s, 1.5 GiB peak. Larger molecules and basis sets
+functions: energy 2 s, vibrational analysis 23 s, 1.5 GiB peak. Larger molecules and basis sets
 cost steeply more, and a Hessian far more than an energy: start small and tell the user the time.
 
 More: docs/usage.md (recipes), docs/python.md (the Python package), docs/timings.md,
