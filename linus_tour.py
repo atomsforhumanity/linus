@@ -44,7 +44,7 @@ import subprocess
 import sys
 import time
 
-TOUR_VERSION = "1.2"  # 1.2: three calculations: the energy on 1 thread and its bit comparison are gone, to keep the tour short
+TOUR_VERSION = "1.3"  # 1.3: no change to the tour itself (linusllm.txt only); 1.2: three calculations: the energy on 1 thread and its bit comparison are gone, to keep the tour short
 #                       1.1: the timing keys of linus 0.1.6 (J and K timed apart); all physical cores by default
 EH_TO_KCAL = 627.5094740628974  # kcal/mol per Eh (CODATA 2022, as qcref.constants.HARTREE_TO_KCAL_PER_MOL)
 AU_TO_DEBYE = 2.541746473  # debye per e*bohr

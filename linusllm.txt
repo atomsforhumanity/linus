@@ -9,7 +9,7 @@ front end (`pip install afh-linus`, MIT licence). It computes energies, analytic
 analytic Hessians (frequencies, IR intensities, thermochemistry), on CPUs and NVIDIA GPUs.
 Source and documentation: https://github.com/atomsforhumanity/linus
 
-Files (BASE = https://raw.githubusercontent.com/atomsforhumanity/linus/tour-1.2):
+Files (BASE = https://raw.githubusercontent.com/atomsforhumanity/linus/tour-1.3):
 - BASE/linusllm.txt    this file
 - BASE/linus_tour.py   the tour: one Python file, needs only what `pip install afh-linus` brings
 
@@ -58,7 +58,9 @@ kernels: slower per core than on x86-64, and equal to x86-64 results to round-of
 
 ## 2. Install into a fresh environment
 
-Start in the folder where the user wants the files (the current one unless told otherwise).
+Start in the folder where the user wants the files (the current one unless told otherwise). If
+that folder is already a `linus-tour` from an earlier run, use it as it is and skip the `mkdir`
+line: the commands below reset its environment and overwrite its files.
 
     mkdir -p linus-tour && cd linus-tour     # all later commands run in this folder ("cd linus-tour && ..." if your shell forgets it)
     command -v uv                            # prints a path if uv is installed; if it prints nothing, see the first note below
@@ -86,10 +88,10 @@ Start in the folder where the user wants the files (the current one unless told 
 
 ## 3. Run the tour
 
-    curl -fsSLO https://raw.githubusercontent.com/atomsforhumanity/linus/tour-1.2/linus_tour.py
+    curl -fsSLO https://raw.githubusercontent.com/atomsforhumanity/linus/tour-1.3/linus_tour.py
     .venv/bin/python linus_tour.py
 
-(No curl: `.venv/bin/python -c "import urllib.request as u; u.urlretrieve('https://raw.githubusercontent.com/atomsforhumanity/linus/tour-1.2/linus_tour.py', 'linus_tour.py')"`.)
+(No curl: `.venv/bin/python -c "import urllib.request as u; u.urlretrieve('https://raw.githubusercontent.com/atomsforhumanity/linus/tour-1.3/linus_tour.py', 'linus_tour.py')"`.)
 On a shared machine (the user says so, or other people's jobs are running): add `--threads 8 --memory-gib 4`
 (fewer threads if the machine has fewer cores).
 
@@ -97,9 +99,9 @@ The tour runs three calculations on caffeine at B3LYP-D3(BJ)/def2-SVP: (1) energ
 analytic Hessian, 66 frequencies, IR intensities and the molecular orbitals in one call; (2) the
 energy in the gas phase; (3) the energy in water (C-PCM). Measured: 27 s on 8 x86-64 cores of a
 2025 workstation CPU (the vibrational analysis 23 s). The time is roughly inversely proportional to
-the number of cores, and ARM cores are slower: on the 4 performance cores of an Apple M5 the
-vibrational analysis took 82 s (measured with linus 0.1.5). Tell the user the expected wait before
-you start; the tour prints a line before and after each step.
+the number of cores, and ARM cores are slower: the 4 performance cores of an Apple M5 took 92 s
+(the vibrational analysis 76 s). Tell the user the expected wait before you start; the tour prints
+a line before and after each step.
 
 Flags:
 - `--quick`           formamide instead of caffeine: about 1 s. Use it with fewer than 4 cores,
@@ -133,7 +135,8 @@ It writes into the current folder:
    - the energy in water minus the gas-phase energy (kcal/mol);
    and what took how long: the seconds of each step, and the "where the time went" and "integral work" lines
    (they cover the vibrational analysis, not the whole tour; J and K are timed separately, and "J and K
-   together" is time linus reports as shared by both, which nobody should split by a guess).
+   together" is time linus reports as shared by both, which nobody should split by a guess; when it is
+   under 0.005 s the "where the time went" line leaves it out, so do not look for it there).
 3. Say what the page shows: a 3D view in which the selected normal mode vibrates, a clickable IR
    spectrum, the frontier orbitals as isosurfaces with an energy ladder, the timing breakdown,
    the solvation energy, and the code that produced it.
