@@ -1,0 +1,1614 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Hartree-Fock and DFT energies, gradients and Hessians on CPUs and NVIDIA GPUs">
+      
+      
+      
+        <link rel="canonical" href="https://linus.docs.afh.org/0.1/conventions/">
+      
+      
+      
+        <link rel="describedby" href="../llms.txt">
+        
+          <link rel="alternate" type="text/markdown" href="./index.md">
+        
+      
+      
+        <link rel="prev" href="../timings/">
+      
+      
+        <link rel="next" href="../agents/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.6">
+    
+    
+      
+        <title>Conventions - linus</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/classic/main.616b03a6.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,500,500i,700,700i%7CRoboto+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+          <aside class="md-banner md-banner--warning">
+            <div class="md-banner__inner md-grid md-typeset">
+              
+  These docs are for a version other than the latest release.
+  <a href="../.."><strong>Go to the latest release's docs.</strong></a>
+
+            </div>
+            <script>var el=document.querySelector("[data-md-component=outdated]"),base=new URL("..",location),outdated=__md_get("__outdated",sessionStorage,base);!0===outdated&&el&&(el.hidden=!1)</script>
+          </aside>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="linus" class="md-header__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            linus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Conventions
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7M9 21v-1h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1m3-17a5 5 0 0 0-5 5c0 2.05 1.23 3.81 3 4.58V16h4v-2.42c1.77-.77 3-2.53 3-4.58a5 5 0 0 0-5-5"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="./.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../usage/" class="md-tabs__link">
+          
+  
+  Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../reference/settings/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../agents/" class="md-tabs__link">
+        
+  
+  For AI agents
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../changelog/" class="md-tabs__link">
+        
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="linus" class="md-nav__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    linus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guide
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Guide
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Recipes
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../python/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../grids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Grids
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../solvation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Solvation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gpu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  GPU
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python API
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../timings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Timings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Conventions
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Conventions
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#units" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Units
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#atomic-orbitals" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Atomic orbitals
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#spin" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Spin
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#geometry-and-atoms" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Geometry and atoms
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#matrices-and-arrays" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Matrices and arrays
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Errors
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#glossary" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Glossary
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For AI agents
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Changelog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#units" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Units
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#atomic-orbitals" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Atomic orbitals
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#spin" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Spin
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#geometry-and-atoms" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Geometry and atoms
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#matrices-and-arrays" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Matrices and arrays
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Errors
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#glossary" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Glossary
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="./.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../reference/settings/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Reference
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+
+<h1 id="conventions">Conventions<a class="headerlink" href="#conventions" title="Permanent link">&para;</a></h1>
+<p>The names, units and layouts linus uses everywhere: in the command line and its JSON, the
+Python package, qcdata results and the Rust code. <a href="../cli/">cli.md</a> lists the settings and the
+result keys; <a href="https://github.com/atomsforhumanity/linus/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a> maps the concepts onto the code.</p>
+<h2 id="units">Units<a class="headerlink" href="#units" title="Permanent link">&para;</a></h2>
+<p>Atomic units in every interface, unless the community has a strong convention for a quantity; then
+that convention, the same in the command line, JSON, Python and Rust. Every setting declares its unit
+(<code>x-unit</code> in <code>linus schema settings</code>, shown by <code>linus --list-settings</code>). A new setting or result key
+uses atomic units unless one of the conventions below applies, and its unit goes into its declaration.</p>
+<table>
+<thead>
+<tr>
+<th>quantity</th>
+<th>unit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>energies</td>
+<td>hartree (Eh)</td>
+</tr>
+<tr>
+<td>positions</td>
+<td>bohr (an XYZ file is read in Å, with the CODATA 2022 bohr radius 0.529177210544 Å)</td>
+</tr>
+<tr>
+<td>gradients</td>
+<td>Eh/bohr</td>
+</tr>
+<tr>
+<td>Hessians</td>
+<td>Eh/bohr²</td>
+</tr>
+<tr>
+<td>dipole moments</td>
+<td>e·bohr, about the coordinate origin (1 e·bohr = 2.541746473 D)</td>
+</tr>
+<tr>
+<td>dipole derivatives (APT)</td>
+<td>e (dμ/dX)</td>
+</tr>
+<tr>
+<td>polarizabilities</td>
+<td>e² bohr² / Eh</td>
+</tr>
+<tr>
+<td>frequencies</td>
+<td>cm⁻¹ (imaginary as negative numbers)</td>
+</tr>
+<tr>
+<td>IR intensities</td>
+<td>km/mol</td>
+</tr>
+<tr>
+<td>force constants</td>
+<td>mdyn/Å</td>
+</tr>
+<tr>
+<td>masses</td>
+<td>u</td>
+</tr>
+<tr>
+<td>temperatures, pressures</td>
+<td>K, Pa</td>
+</tr>
+<tr>
+<td>standard-state concentration</td>
+<td>mol/L</td>
+</tr>
+<tr>
+<td>the qRRHO averaging moment of inertia (<code>freq.qrrho_bav</code>)</td>
+<td>kg m²</td>
+</tr>
+<tr>
+<td>solvation radii, probe radius, SMD contact smoothing</td>
+<td>Å</td>
+</tr>
+<tr>
+<td>entropies, heat capacities</td>
+<td>Eh/K</td>
+</tr>
+<tr>
+<td>times</td>
+<td>wall-clock seconds</td>
+</tr>
+<tr>
+<td>memory</td>
+<td><code>memory_gib</code> is in GiB (2³⁰ bytes, as qcengine's <code>memory</code>); every budget inside linus is in bytes, and only the result converts: <code>*_gib</code> in GiB, and a few older keys with their own units (<code>hbar_mb</code> in 10⁶ bytes, <code>xc_kernel_mb</code> and <code>response_slot_mb</code> in MiB, <code>mem_hwm_gb_*</code>; the units table in <a href="../cli/#result">cli.md</a>)</td>
+</tr>
+</tbody>
+</table>
+<p>Why the exceptions:
+- Frequencies (cm⁻¹), IR intensities (km/mol), force constants (mdyn/Å) and masses (u) are what
+  programs and papers report.
+- No program uses atomic units for temperature (1 a.u. = 315 775 K) or pressure (1 atm ≈ 3.4×10⁻⁹
+  a.u.). Pressure is in Pa, as in Psi4, PySCF and ASE (Gaussian and ORCA use atm): it is SI and
+  writes both standard states exactly, 1 atm = 101 325 Pa and 1 bar = 100 000 Pa.
+- The qRRHO averaging moment is given as published (Grimme's 10⁻⁴⁴ kg m²).
+- Solvation radii are tabulated in Å in the literature (Bondi, SMD).
+- The text of an XYZ file is in Å, the format's own convention.
+- Memory follows qcengine (GiB); times are wall-clock seconds.</p>
+<h2 id="atomic-orbitals">Atomic orbitals<a class="headerlink" href="#atomic-orbitals" title="Permanent link">&para;</a></h2>
+<p>Shells come in the order of the basis set file per atom, atoms in input order
+(a frame's <code>results.wavefunction.basis</code> with the request output <code>orbitals</code> or an AO matrix, a
+<code>qcdata.BasisSet</code> in qcdata's default AO convention). Within a shell:</p>
+<ul>
+<li><strong>Spherical (pure) functions</strong> (the default for l ≥ 2): real solid harmonics with m = -l..l,
+  except p shells, which keep the Cartesian order x, y, z. This is PySCF's (libcint's) order.
+  The harmonics are unit-normalized, without a Condon-Shortley phase.</li>
+<li><strong>Cartesian components</strong> (<code>cartesian: true</code>, <code>--cartesian</code>): lexicographic, xx, xy, xz, yy, yz, zz
+  (l_x descending, then l_y descending), as libint, libcint and PySCF.</li>
+<li><strong>Normalization</strong>: every spherical function and the x^l, y^l, z^l Cartesian components have
+  unit norm; the other Cartesian components carry the norm of x^l (xy has norm 1/√3).
+  PySCF's Cartesian functions differ by √(4π/(2l+1)) for l ≥ 2.</li>
+<li>Basis set data are Basis Set Exchange JSON files; general contractions are split into one
+  shell per contracted function.</li>
+</ul>
+<p>qcdata's <code>Wavefunction.with_convention</code> converts the orbitals and the AO matrices together
+between these conventions and those of Molden, libint (CCA) and TREXIO (<code>qcdata.AOConvention</code>);
+<code>linus.convert</code> writes Molden files and converts to and from PySCF.</p>
+<h2 id="spin">Spin<a class="headerlink" href="#spin" title="Permanent link">&para;</a></h2>
+<ul>
+<li>A calculation is restricted (RHF/RKS) for closed shells and unrestricted (UHF/UKS) for open
+  shells, unless <code>reference</code> says otherwise; ROHF is not implemented.</li>
+<li>Results name the spins <code>_alpha</code> and <code>_beta</code>: <code>orbital_energies_alpha</code>, <code>occupations_beta</code>,
+  <code>mo_coefficients_alpha</code>, <code>hamiltonian_alpha</code> (qcdata's <code>Orbitals</code> and <code>Wavefunction</code> use <code>_a</code> and
+  <code>_b</code>: <code>energies_a</code>, <code>occupations_b</code>, <code>hamiltonian_a</code>).</li>
+<li>Spin densities: for a closed shell both are half the total density.</li>
+<li>Occupations are per spin, 0 or 1.</li>
+<li>Internally a calculation works on spin <em>channels</em>: one channel for a closed shell (the alpha
+  orbitals, occupation 2), two for an open shell (occupation 1 each). Per-perturbation
+  quantities are laid out <code>x[channel][perturbation]</code>.</li>
+</ul>
+<h2 id="geometry-and-atoms">Geometry and atoms<a class="headerlink" href="#geometry-and-atoms" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>positions</code> (n × 3, bohr) and <code>numbers</code> (atomic numbers) in every API and JSON; <code>xyz</code> only
+  for the text of an XYZ file (Å). Inside the Rust code atomic numbers are <code>z</code>.</li>
+<li>linus supports H to Rn (Z = 1-86). Atoms closer than 0.05 bohr are rejected as coincident.</li>
+<li>Atoms with effective core potentials (the def2 sets from Rb on) carry <code>ecp_core_electrons</code>;
+  the nuclear charge the electrons and the other nuclei see is then Z minus those electrons.</li>
+</ul>
+<h2 id="matrices-and-arrays">Matrices and arrays<a class="headerlink" href="#matrices-and-arrays" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Gradients are n × 3 lists of rows. The CLI's <code>hessian</code> is one flat row-major list of (3n)²
+  values, index (3a + i)·3n + 3b + j (atoms a, b; Cartesian components i, j); Python's is a
+  3n × 3n array.</li>
+<li>Orbital coefficient matrices are nbf × nmo, one orbital per column, ordered by energy.</li>
+<li>Dipole derivatives are 3n × 3: row 3a + i, column the dipole component.</li>
+</ul>
+<h2 id="errors">Errors<a class="headerlink" href="#errors" title="Permanent link">&para;</a></h2>
+<p>One vocabulary of error kinds across the CLI (<code>error_kind</code>), Python (the exceptions' <code>kind</code>)
+and qcdata (<code>extras["error_kind"]</code>):</p>
+<table>
+<thead>
+<tr>
+<th>kind</th>
+<th>meaning</th>
+<th>Python</th>
+<th>CLI exit code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>input</code></td>
+<td>settings or a molecule linus cannot run as given</td>
+<td><code>InputError</code> (a <code>ValueError</code>)</td>
+<td>2</td>
+</tr>
+<tr>
+<td><code>basis</code></td>
+<td>a basis set file that cannot be read or parsed</td>
+<td><code>InputError</code></td>
+<td>2</td>
+</tr>
+<tr>
+<td><code>convergence</code></td>
+<td>the SCF or a CPHF/CPKS solve did not converge (the result so far is attached)</td>
+<td><code>ConvergenceError</code></td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>unsupported</code></td>
+<td>a valid request linus does not implement</td>
+<td><code>UnsupportedError</code> (a <code>NotImplementedError</code>)</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>resource</code></td>
+<td>not enough memory (or another resource) as set up</td>
+<td><code>ResourceError</code> (a <code>MemoryError</code>)</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>backend</code></td>
+<td>the GPU backend failed: no usable device for <code>backend: "gpu"</code>, or a device error during the calculation (it never continues on the CPU midway)</td>
+<td><code>BackendError</code></td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>numerical</code></td>
+<td>a numerical failure (non-finite energies, singular matrices)</td>
+<td><code>NumericalError</code> (an <code>ArithmeticError</code>)</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>internal</code></td>
+<td>a bug in linus (a broken invariant or a panic)</td>
+<td><code>LinusError</code></td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>stopped</code></td>
+<td>a runner asked the calculation to stop (<code>ctx.stop_requested()</code>); it ended at its next step with what it reached (docs/python.md, "Stopping")</td>
+<td><code>LinusError</code></td>
+<td>(never: the command line does not stop)</td>
+</tr>
+</tbody>
+</table>
+<p>Within a kind, a code says which failure it is, with qcdata's shared names where they exist (CLI
+<code>error_code</code>, the exceptions' <code>code</code>); every error has one. A setting's <code>unknown_key</code>,
+<code>no_effect</code> and <code>not_applicable</code>, and linus's <code>out_of_range</code> (<code>threads</code>) and <code>ambiguous_value</code>
+(<code>dispersion: "d3"</code>) (kind <code>input</code>); <code>not_implemented</code> for kind <code>unsupported</code> (a method linus
+does not implement, such as MP2 or TDDFT, names the method and the feature-request form);
+<code>host_memory</code> (the host's memory: the DF tensors, the in-core integrals, the solvent's matrices, a
+Hessian's arrays) and <code>device_memory</code> (a GPU's) for kind <code>resource</code>; <code>scf_not_converged</code> (the
+SCF ran out of iterations; the code every qc* program gives it) and <code>response_not_converged</code> (a
+CPHF/CPKS solve stopped above its tolerance) for kind <code>convergence</code>; <code>device_lost</code> for a GPU fault
+that poisoned the device context (kind <code>backend</code>, Python only); <code>thread_pool</code> (kind <code>resource</code>:
+the threads could not start); and otherwise the kind's general code: <code>invalid_value</code> (input),
+<code>basis_set</code> (basis), <code>backend_failure</code>, <code>numerical_failure</code>, <code>internal_error</code>, <code>stop_requested</code>.</p>
+<h2 id="glossary">Glossary<a class="headerlink" href="#glossary" title="Permanent link">&para;</a></h2>
+<p>One name per concept, in the Rust code, Python, the JSON and the documentation.</p>
+<table>
+<thead>
+<tr>
+<th>concept</th>
+<th>name</th>
+<th>instead of</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>density fitting (method, options, modules)</td>
+<td><code>df</code></td>
+<td>"ri", except in literature acronyms (RI-J, RIJCOSX) and as input aliases</td>
+</tr>
+<tr>
+<td>auxiliary basis</td>
+<td><code>aux</code></td>
+<td></td>
+</tr>
+<tr>
+<td>J/K method and builders</td>
+<td><code>jk</code> (the setting); Rust types <code>Jk*</code> (<code>JkBuilder</code>, <code>ResponseJk</code>, the density-fitting <code>DfJk</code>)</td>
+<td><code>JK*</code> casing, <code>RiJK</code></td>
+</tr>
+<tr>
+<td>exact four-center integrals and where they are kept</td>
+<td><code>jk: "exact"</code>, <code>jk.exact_storage</code> (<code>direct</code>, <code>incore</code>)</td>
+<td><code>jk: "incore"</code> as a method of its own (still accepted as input)</td>
+</tr>
+<tr>
+<td>seminumerical exchange</td>
+<td><code>rij_snk</code> (the method), <code>cosx</code> (its grid schemes and module)</td>
+<td>"sn-K"</td>
+</tr>
+<tr>
+<td>the hardware the kernels run on</td>
+<td><code>backend</code> (<code>cpu</code>, <code>gpu</code>, <code>auto</code>); a family of kernels it resolves on its own (<code>jk</code>, <code>xc</code>, <code>gradient_jk</code>, <code>response_jk</code>, ...); "device" for the GPU itself</td>
+<td>"accelerator"</td>
+</tr>
+<tr>
+<td>what hands out a family's engine on one backend</td>
+<td>"provider": Rust <code>Backend</code> (<code>crate::backend</code>; <code>CpuBackend</code>, the GPU's <code>GpuBackend</code>), one factory per family and derivative order, answering <code>Setup::Ready</code> (the engine) or <code>Setup::Declined</code> (the reason); <code>CalcContext::resolve</code> asks the one the plan places the family on</td>
+<td>"try GPU, else CPU" at the call site; enums over the backends</td>
+</tr>
+<tr>
+<td>exact-exchange operator a/r + b·erf(ωr)/r</td>
+<td><code>Operator</code>, variable <code>xop</code> (an engine splits it with <code>terms::exchange_parts</code>), function suffix <code>_op</code> for functions that take one</td>
+<td><code>_rs</code>, <code>rs</code>, the <code>(a_x, rs)</code> pair</td>
+</tr>
+<tr>
+<td>range-separated hybrid</td>
+<td>"RSH" in prose only</td>
+<td></td>
+</tr>
+<tr>
+<td>derivatives</td>
+<td><code>gradient</code>, <code>hessian</code></td>
+<td><code>grad_*</code>/<code>hess_*</code> outside module prefixes</td>
+</tr>
+<tr>
+<td>linear response</td>
+<td><code>response</code> (settings, traits); <code>cphf_*</code> only for CPHF quantities; the CPKS kernel grid is <code>grid.kernel</code></td>
+<td><code>cpks_grid</code>, <code>hess_grid_response</code>, <code>response.grid</code>, <code>response.grid_response</code> (now <code>grid.kernel</code> and <code>grid.response</code>)</td>
+</tr>
+<tr>
+<td>the determinant derivatives and responses expand around</td>
+<td>"reference": Rust <code>Reference</code> (built once per SCF result; an <code>OrbitalBlock</code> per spin channel, the total and energy-weighted densities)</td>
+<td>per-consumer channel copies (<code>cfull</code>, <code>co</code>, <code>cv</code> rebuilt from <code>ScfResult</code>)</td>
+</tr>
+<tr>
+<td>the induced Fock matrix of a response</td>
+<td>"response operator": Rust <code>ResponseOperator</code>, composed from the method families' terms in a fixed order (J/K, XC kernel, environment); an environment's term is an <code>EnvironmentResponse</code></td>
+<td><code>Response</code> with mutable members</td>
+</tr>
+<tr>
+<td>the CPHF/CPKS equations of a response</td>
+<td><code>ResponseProblem</code> (the orbitals' zeroth-order part and the operator); its solvers are <code>response::solver</code>'s</td>
+<td></td>
+</tr>
+<tr>
+<td>a static perturbation of the reference</td>
+<td>"perturbation": Rust <code>Perturbation</code> (<code>response::perturbation</code>: F^k C_o at fixed density, the overlap derivative's occupied projections <code>Overlap</code>, the right-hand sides); <code>NuclearDisplacements</code>, <code>ElectricField</code></td>
+<td>per-property right-hand sides and S^x blocks</td>
+</tr>
+<tr>
+<td>the stationary (Hylleraas) form of a second-order property</td>
+<td>"stationary correction" U^a · r^b with the final residuals: <code>response::stationary</code> (<code>Correction</code>, added by every property)</td>
+<td>per-property corrections</td>
+</tr>
+<tr>
+<td>the first-order occupied orbitals C1 = C_v U - ½ C_o s1oo and orbital energies e1 of a response</td>
+<td><code>FirstOrderOrbitals</code> (<code>response::second_order</code>, with the assembly <code>SecondOrder</code> of E^{ba})</td>
+<td></td>
+</tr>
+<tr>
+<td>a method family's contribution at one derivative order</td>
+<td>"term": <code>HessianTerm</code>, <code>GradientTerm</code> (with its <code>Lane</code> in the gradient's schedule; <code>derivatives::terms</code>), the XC engine's semilocal <code>XcHessianEngine</code></td>
+<td>hand-written accumulation per source</td>
+</tr>
+<tr>
+<td>SCF settings</td>
+<td><code>scf</code> (<code>scf.convergence</code>, <code>scf.e_tol</code>, <code>scf.g_tol</code>, <code>scf.max_iter</code>, ...)</td>
+<td>top-level <code>convergence</code>, <code>e_tol</code>, <code>g_tol</code>, <code>max_iter</code>, <code>guess</code>; <code>e_conv</code>, <code>g_conv</code></td>
+</tr>
+<tr>
+<td>spin</td>
+<td><code>_alpha</code>/<code>_beta</code> in results; "channel" for the one-or-two layout; <code>_restricted</code>/<code>_unrestricted</code> for the one- and two-channel implementations behind a channel entry point</td>
+<td><code>_a</code>/<code>_b</code> in linus's own results and extras; <code>rks</code>/<code>uks</code>/<code>rhf</code>/<code>uhf</code> in function names</td>
+</tr>
+<tr>
+<td>geometry</td>
+<td><code>positions</code> (bohr), also in the Rust code</td>
+<td><code>coords</code>, <code>set_coords</code></td>
+</tr>
+<tr>
+<td>atoms</td>
+<td><code>numbers</code></td>
+<td><code>z</code> in the public API</td>
+</tr>
+<tr>
+<td>settings types</td>
+<td><code>*Options</code>: the options of an entry point (<code>CalcOptions</code>, <code>FrequencyOptions</code>, <code>VibOptions</code>, <code>ThermoOptions</code>); <code>*Settings</code>: a group of <code>CalcOptions</code> (<code>ScfSettings</code>, <code>DfSettings</code>, <code>SolventSettings</code>, ...); <code>*Config</code>: the internal parameters of an engine or builder (<code>ScfConfig</code>, <code>DfConfig</code>, <code>CosxConfig</code>); <code>Resolved*</code>: what a run used (<code>Resolved</code>, <code>ResolvedDf</code>, <code>ResolvedPcm</code>)</td>
+<td><code>*Options</code> for internal parameters, <code>*Settings</code> for resolved records</td>
+</tr>
+<tr>
+<td>the whole result of a calculation</td>
+<td>Rust <code>Report</code>; Python: qcdata's <code>Frame</code> (a session request) and <code>ProgramOutput</code> (<code>linus.compute</code>)</td>
+<td>Python <code>ScfResult</code> or <code>CalcResult</code> for the whole result</td>
+</tr>
+<tr>
+<td>vibrations</td>
+<td>the <code>hessian</code> calctype carries the analysis (no separate frequencies calctype); the settings group <code>freq</code>, <code>FrequencyOptions</code>, <code>VibrationalAnalysis</code>, <code>Thermochemistry</code> (a result's <code>thermochemistry</code> is a list, one per temperature); result fields as qcdata's (<code>normal_modes_cartesian</code>, <code>point_group</code>, <code>zero_point_energy</code>)</td>
+<td>a <code>frequencies</code> calctype, <code>FrequencyResult</code>, <code>FreqOptions</code>, <code>FreqResult</code>, <code>VibAnalysis</code>, <code>zpe</code>, <code>modes_cartesian</code></td>
+</tr>
+<tr>
+<td>one SCF at one geometry, handed to its derivatives</td>
+<td><code>GroundState</code> (Rust; with <code>ScfSetup</code>: what the SCF was set up with)</td>
+<td>"the last SCF" as session state</td>
+</tr>
+<tr>
+<td>the state carried from one SCF of a task to the next</td>
+<td><code>Lineage</code> (the warm start, the probes' state)</td>
+<td></td>
+</tr>
+<tr>
+<td>the symmetry the stability searches run in</td>
+<td>the converged state's abelian point group (D2h and its subgroups; <code>symmetry</code> in the records) and its irreps (<code>irrep</code>: the Mulliken symbol, <code>irrep_index</code>): linus-base's <code>symmetry::abelian::AbelianGroup</code> and <code>symmetry::ao::AoGroup</code> (the group on a basis set's functions), linus-scf's <code>stability::PairSymmetry</code> (the group on a converged state's orbital rotations) and <code>stability::Starts</code> (one start per irrep)</td>
+<td>"symmetry block", "point group" for the abelian subgroup</td>
+</tr>
+<tr>
+<td>the setups of one geometry shared by its phases</td>
+<td><code>IntegralContext</code> (pair sets, S, XC integrators, auxiliary basis sets, Coulomb metrics)</td>
+<td>per-phase rebuilds</td>
+</tr>
+<tr>
+<td>the device state the phases of one geometry hand on</td>
+<td><code>DeviceSession</code> (the GPU provider's, <code>backend::gpu::session</code>)</td>
+<td>"hand-off" for the whole of it</td>
+</tr>
+<tr>
+<td>a session (Rust): one molecule, model and settings at many geometries</td>
+<td><code>Session</code> (its engine, the lineages, the request running; <code>linus::Session</code>, Python's <code>linus.Session</code> over it)</td>
+<td><code>Calculator</code></td>
+</tr>
+<tr>
+<td>what a session computes with (its engine)</td>
+<td><code>CalcContext</code> (structure, method, plan, backend, record, the geometry's setups)</td>
+<td>engines taking <code>&amp;Session</code></td>
+</tr>
+<tr>
+<td>memory</td>
+<td><code>memory_gib</code> (GiB); bytes inside; new result keys in <code>_gib</code></td>
+<td>new <code>_mb</code>/<code>_gb</code> keys (the existing ones stay, with their units documented)</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      
+<div class="md-progress" data-md-component="progress" role="progressbar" aria-label="Loading"></div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["content.tabs.link","content.code.annotate","content.code.copy","announce.dismiss","navigation.tabs","navigation.instant","navigation.instant.prefetch","navigation.instant.preview","navigation.instant.progress","navigation.path","navigation.sections","navigation.top","navigation.tracking","search.suggest","toc.follow"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"latest","provider":"mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.6e080b7b.min.js"></script>
+      
+      
+    
+  </body>
+</html>

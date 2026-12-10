@@ -1,0 +1,30 @@
+# linus
+
+> Hartree-Fock and DFT energies, gradients and Hessians on CPUs and NVIDIA GPUs
+
+linus is an open-source Hartree-Fock and Kohn-Sham DFT program (energies, analytic gradients and Hessians) for CPUs and NVIDIA GPUs, with a Python interface that reads and writes qcdata objects. Install with `pip install afh-linus` (or `afh-linus-cuda13` for GPUs). The settings' JSON Schema is at schemas/Settings.json. Read the version of these docs that matches `linus.__version__`.
+
+## Start
+
+- [Home](<https://linus.docs.afh.org/0.1/index.md>)
+- [For AI agents](<https://linus.docs.afh.org/0.1/agents/index.md>)
+
+## Guide
+
+- [Recipes](<https://linus.docs.afh.org/0.1/usage/index.md>)
+- [Python](<https://linus.docs.afh.org/0.1/python/index.md>)
+- [Command line](<https://linus.docs.afh.org/0.1/cli/index.md>)
+- [Grids](<https://linus.docs.afh.org/0.1/grids/index.md>)
+- [Solvation](<https://linus.docs.afh.org/0.1/solvation/index.md>)
+- [GPU](<https://linus.docs.afh.org/0.1/gpu/index.md>)
+
+## Reference
+
+- [Python API](<https://linus.docs.afh.org/0.1/reference/api/index.md>)
+- [Settings](<https://linus.docs.afh.org/0.1/reference/settings/index.md>)
+- [Timings](<https://linus.docs.afh.org/0.1/timings/index.md>)
+- [Conventions](<https://linus.docs.afh.org/0.1/conventions/index.md>)
+
+## Optional
+
+- [Changelog](<https://linus.docs.afh.org/0.1/changelog/index.md>)

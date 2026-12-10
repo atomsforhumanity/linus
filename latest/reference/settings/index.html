@@ -1,0 +1,2259 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Hartree-Fock and DFT energies, gradients and Hessians on CPUs and NVIDIA GPUs">
+      
+      
+      
+        <link rel="canonical" href="https://linus.docs.afh.org/0.1/reference/settings/">
+      
+      
+      
+        <link rel="describedby" href="../../llms.txt">
+        
+          <link rel="alternate" type="text/markdown" href="./index.md">
+        
+      
+      
+        <link rel="prev" href="../../gpu/">
+      
+      
+        <link rel="next" href="../api/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.6">
+    
+    
+      
+        <title>Settings - linus</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.616b03a6.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,500,500i,700,700i%7CRoboto+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+          <aside class="md-banner md-banner--warning">
+            <div class="md-banner__inner md-grid md-typeset">
+              
+  These docs are for a version other than the latest release.
+  <a href="../../.."><strong>Go to the latest release's docs.</strong></a>
+
+            </div>
+            <script>var el=document.querySelector("[data-md-component=outdated]"),base=new URL("../..",location),outdated=__md_get("__outdated",sessionStorage,base);!0===outdated&&el&&(el.hidden=!1)</script>
+          </aside>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="linus" class="md-header__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            linus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Settings
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7M9 21v-1h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1m3-17a5 5 0 0 0-5 5c0 2.05 1.23 3.81 3 4.58V16h4v-2.42c1.77-.77 3-2.53 3-4.58a5 5 0 0 0-5-5"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../usage/" class="md-tabs__link">
+          
+  
+  Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="././" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../agents/" class="md-tabs__link">
+        
+  
+  For AI agents
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../changelog/" class="md-tabs__link">
+        
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="linus" class="md-nav__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    linus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guide
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Guide
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Recipes
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../python/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../grids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Grids
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Solvation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gpu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  GPU
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--top-level-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Top-level settings
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--accuracy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>accuracy</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>backend</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--freq" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>freq</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--grid" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>grid</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--jk" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>jk</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--output" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>output</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--precision" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>precision</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--response" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>response</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--scf" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>scf</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--solvent" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>solvent</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python API
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../timings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Timings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Conventions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For AI agents
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Changelog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--top-level-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Top-level settings
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--accuracy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>accuracy</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>backend</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--freq" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>freq</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--grid" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>grid</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--jk" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>jk</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--output" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>output</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--precision" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>precision</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--response" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>response</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--scf" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>scf</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec-3--solvent" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>solvent</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="../.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="././" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Reference
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+
+<h1 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h1>
+<p>Every setting of linus, generated from the installed package's schema
+(<code>linus.settings_schema()</code>), so this page always matches the version it documents. The same
+schema is published as <a href="../../schemas/Settings.json"><code>schemas/Settings.json</code></a>.</p>
+<p>The method and basis set go in a qcdata <code>ProgramInput</code>'s <code>model</code>, every other setting in its
+<code>keywords</code> (nested groups as nested dicts: <code>{"scf": {"convergence": "tight"}}</code>). In a JSON
+request or with <code>--set</code> on the command line, nested settings are dotted (<code>scf.convergence</code>).
+A setting given must take effect: one that does not apply to the calculation is an input error.</p>
+<p><strong>Tier</strong>: <em>common</em> settings are the ones most calculations need; <em>expert</em> settings tune
+algorithms and rarely need changing. <strong>Applies to</strong>: the calculation types (<code>calctype</code>) the
+setting affects.</p>
+<p><h2 id="exec-3--top-level-settings">Top-level settings<a class="headerlink" href="#exec-3--top-level-settings" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Tier</th>
+<th>Applies to</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>basis</code></td>
+<td><code>"def2-svp"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The orbital basis set (<code>linus.available_basis_sets()</code>, <code>linus --list-basis</code>); the def2 sets carry ECPs for Rb-Rn.</td>
+</tr>
+<tr>
+<td><code>basis_dir</code></td>
+<td><code>[]</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Directories of BSE JSON basis set files searched first (a string or a list), then <code>$LINUS_BASIS_DIR</code>, a development build's source tree and the installation's sets.</td>
+</tr>
+<tr>
+<td><code>cartesian</code></td>
+<td><code>false</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Cartesian d and higher functions (false: spherical).</td>
+</tr>
+<tr>
+<td><code>device_memory_gib</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The device memory a GPU backend may use; every device budget derives from it. <code>auto</code>: <code>$LINUS_GPU_MEMORY_GIB</code>, else 95% of the memory free when the device opens (at most that either way).</td>
+</tr>
+<tr>
+<td><code>dispersion</code></td>
+<td><code>"auto"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>Empirical dispersion: <code>d3bj</code>, <code>d3bj-atm</code>, <code>d4</code> or <code>none</code>. <code>auto</code>: implied by the method's name, else none. Bare <code>d3</code> is ambiguous (zero damping in Psi4 and qcdata, Becke-Johnson in ORCA) and rejected.</td>
+</tr>
+<tr>
+<td><code>memory_gib</code></td>
+<td><code>"auto"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The memory the calculation may use; every host budget derives from it. <code>auto</code>: the total RAM, or the cgroup limit if lower.</td>
+</tr>
+<tr>
+<td><code>method</code></td>
+<td><code>"hf"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td><code>hf</code> or a functional (<code>linus.available_functionals()</code>, <code>linus --list-functionals</code>; libxc names, mixtures such as <code>"0.5*b3lyp + 0.5*hf"</code>). A dispersion suffix (<code>b3lyp-d3bj</code>, <code>-d3(bj)</code>, <code>-d3bj-atm</code>, <code>-d4</code>) sets <code>dispersion</code>, unless linus knows the whole name (<code>wb97x-d3bj</code>).</td>
+</tr>
+<tr>
+<td><code>reference</code></td>
+<td><code>"auto"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The determinant: <code>restricted</code> (synonyms <code>rhf</code>, <code>rks</code>) or <code>unrestricted</code> (<code>uhf</code>, <code>uks</code>). <code>auto</code>: restricted for closed shells, unrestricted for open shells (ROHF is not implemented).</td>
+</tr>
+<tr>
+<td><code>threads</code></td>
+<td><code>"auto"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>Threads of the calculation's own pool. <code>auto</code>: the physical cores this process may use (its CPU affinity mask and cgroup CPU quota; SMT siblings count once; on Apple silicon the performance cores), at most 8. Results are bitwise the same at any count. Under a runner (qccompute) an unset <code>threads</code> takes the runner's grant instead.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="exec-3--accuracy"><code>accuracy</code><a class="headerlink" href="#exec-3--accuracy" title="Permanent link">&para;</a></h2>
+<p>Accuracy targets.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Tier</th>
+<th>Applies to</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>accuracy.energy</code></td>
+<td><code>null</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The energy's (Eh).</td>
+</tr>
+<tr>
+<td><code>accuracy.gradient</code></td>
+<td><code>null</code></td>
+<td>common</td>
+<td>gradient, hessian</td>
+<td>The largest gradient component's.</td>
+</tr>
+<tr>
+<td><code>accuracy.hessian</code></td>
+<td><code>null</code></td>
+<td>common</td>
+<td>hessian</td>
+<td>The largest Hessian element's.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="exec-3--backend"><code>backend</code><a class="headerlink" href="#exec-3--backend" title="Permanent link">&para;</a></h2>
+<p>The hardware.</p>
+<p>In place of the group, a shorthand: <code>backend: &lt;cpu | gpu | auto&gt;</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Tier</th>
+<th>Applies to</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>backend.devices</code></td>
+<td><code>[0]</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The GPU to use: a device id (or a list of one).</td>
+</tr>
+<tr>
+<td><code>backend.df_j</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The engine of the SCF's density-fitted J on a GPU: <code>stored</code> (the DF engine's three-index tensor, on the device or streamed from host memory) or <code>direct</code> (no stored tensor: the integrals recomputed in every build; where J needs no tensor for anything else: jk df with a pure functional, or the J of jk rij_cgk, without an implicit solvent). <code>auto</code>: direct where the tensor would not stay on the device beside the other engines, else stored.</td>
+</tr>
+<tr>
+<td><code>backend.kernel_cache</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Where a GPU backend keeps its compiled kernels between runs: a directory or <code>off</code> (memory only). <code>auto</code>: <code>$LINUS_GPU_CACHE</code>, else <code>$XDG_CACHE_HOME/linus/gpu-kernels</code>, else <code>~/.cache/linus/gpu-kernels</code>.</td>
+</tr>
+<tr>
+<td><code>backend.kind</code></td>
+<td><code>"cpu"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td><code>cpu</code>, <code>gpu</code> (every kernel family that has device kernels on an NVIDIA GPU, the others on the CPU, each with its reason; a build with the <code>gpu</code> feature) or <code>auto</code> (the GPU when the build has it and a device opens, else the CPU).</td>
+</tr>
+<tr>
+<td><code>backend.nuclear_attraction</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Where the SCF's nuclear attraction V is computed beside a GPU's J/K setup, and a gradient's nuclear-attraction term with a GPU open: <code>gpu</code> (the device PCM engine's pair x point integrals, their derivatives for the gradient) or <code>cpu</code>. <code>auto</code>: the GPU when the kept shell pairs times the point charges reach 2e8 (about a second of the host's: large molecules), else the CPU. The overlap, kinetic energy and ECPs and their derivatives stay on the CPU.</td>
+</tr>
+<tr>
+<td><code>backend.scf_loop</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Where the SCF loop's own work runs with a GPU: <code>host</code> (the CPU drives the device's Fock builds) or <code>device</code> (the whole loop on the GPU). <code>auto</code>: device, closed and open shells.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="exec-3--freq"><code>freq</code><a class="headerlink" href="#exec-3--freq" title="Permanent link">&para;</a></h2>
+<p>The analysis and thermochemistry a Hessian carries.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Tier</th>
+<th>Applies to</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>freq.analysis</code></td>
+<td><code>"harmonic"</code></td>
+<td>common</td>
+<td>hessian</td>
+<td>The harmonic analysis: <code>harmonic</code> or <code>off</code> (the Hessian alone).</td>
+</tr>
+<tr>
+<td><code>freq.codata</code></td>
+<td><code>"codata2022"</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>The physical constants: <code>codata2022</code> or <code>codata2014</code> (as Psi4 1.11 and PySCF 2.15).</td>
+</tr>
+<tr>
+<td><code>freq.concentration</code></td>
+<td><code>null</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>A concentration standard state instead of the pressure's (1 for 1 M).</td>
+</tr>
+<tr>
+<td><code>freq.electronic_degeneracy</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>The electronic degeneracy. <code>auto</code>: the spin multiplicity.</td>
+</tr>
+<tr>
+<td><code>freq.imaginary_as_real</code></td>
+<td><code>0.0</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>Imaginary modes smaller than this are treated as real modes of |nu| in the thermochemistry (0: none).</td>
+</tr>
+<tr>
+<td><code>freq.ir</code></td>
+<td><code>false</code></td>
+<td>common</td>
+<td>hessian</td>
+<td>Dipole derivatives and IR intensities (from the Hessian's CPHF solutions) and the static polarizability (an electric-field CPHF).</td>
+</tr>
+<tr>
+<td><code>freq.isotopes</code></td>
+<td><code>[]</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>Single atoms' masses, applied last: [[atom index, mass], ...] (deuterium 2.01410177812).</td>
+</tr>
+<tr>
+<td><code>freq.mass_table</code></td>
+<td><code>"isotope"</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>The table of the default masses: <code>isotope</code> (the most abundant isotope) or <code>average</code> (standard atomic weights).</td>
+</tr>
+<tr>
+<td><code>freq.masses</code></td>
+<td><code>null</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>The masses of all atoms, replacing the table's.</td>
+</tr>
+<tr>
+<td><code>freq.pressure</code></td>
+<td><code>101325.0</code></td>
+<td>common</td>
+<td>hessian</td>
+<td>The pressure of the ideal-gas standard state.</td>
+</tr>
+<tr>
+<td><code>freq.projection</code></td>
+<td><code>"translations_rotations"</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>What is projected out of the mass-weighted Hessian: <code>translations_rotations</code>, <code>translations</code> or <code>none</code> (the translation- and rotation-like modes then flagged <code>external</code>).</td>
+</tr>
+<tr>
+<td><code>freq.qrrho_alpha</code></td>
+<td><code>4.0</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>The exponent of Grimme's interpolation weight (quasi-RRHO models).</td>
+</tr>
+<tr>
+<td><code>freq.qrrho_bav</code></td>
+<td><code>1e-44</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>Grimme's average moment of inertia B_av (quasi-RRHO models).</td>
+</tr>
+<tr>
+<td><code>freq.raise_below</code></td>
+<td><code>100.0</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>Quasiharmonic: real frequencies below this are raised to it.</td>
+</tr>
+<tr>
+<td><code>freq.rotor_cutoff</code></td>
+<td><code>100.0</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>The free-rotor interpolation's crossover of the quasi-RRHO models (<code>qrrho</code>, <code>qrrho-hg</code>).</td>
+</tr>
+<tr>
+<td><code>freq.scale</code></td>
+<td><code>1.0</code></td>
+<td>common</td>
+<td>hessian</td>
+<td>The factor the frequencies are scaled by in the thermochemistry.</td>
+</tr>
+<tr>
+<td><code>freq.symmetry_number</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>The rotational symmetry number. <code>auto</code>: from the detected point group.</td>
+</tr>
+<tr>
+<td><code>freq.symmetry_tol</code></td>
+<td><code>0.01</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>The tolerance of the point-group detection and of the test for linear molecules.</td>
+</tr>
+<tr>
+<td><code>freq.temperature</code></td>
+<td><code>298.15</code></td>
+<td>common</td>
+<td>hessian</td>
+<td>The temperature of the thermochemistry, or a list of them (one thermochemistry each, in order).</td>
+</tr>
+<tr>
+<td><code>freq.thermo</code></td>
+<td><code>"rrho"</code></td>
+<td>common</td>
+<td>hessian</td>
+<td>The thermochemistry: <code>rrho</code> (harmonic), <code>qrrho</code> (Grimme 2012's quasi-RRHO entropy), <code>qrrho-hg</code> (that and Li and Head-Gordon 2015's quasi-RRHO enthalpy), <code>quasiharmonic</code> (Truhlar 2011: real frequencies below <code>raise_below</code> raised to it) or <code>off</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="exec-3--grid"><code>grid</code><a class="headerlink" href="#exec-3--grid" title="Permanent link">&para;</a></h2>
+<p>The grids of DFT.</p>
+<p>In place of the group, a shorthand: <code>grid: &lt;grid&gt;</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Tier</th>
+<th>Applies to</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>grid.kernel</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>The grid of the XC kernel in the CPKS equations of Hessians. <code>auto</code>: by the XC grid's family: linus:1 (meta-GGAs linus:2) with the default and linus grids, the XC grid with PySCF, ORCA and Psi4 grids.</td>
+</tr>
+<tr>
+<td><code>grid.nlc</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The grid of VV10 nonlocal correlation (-V functionals). <code>auto</code>: by the XC grid's family: linus:1 with the default and linus grids, pyscf:3 with PySCF grids, ORCA's NL grid with <code>orca:N</code>, Psi4's VV10 grid with <code>psi4</code>.</td>
+</tr>
+<tr>
+<td><code>grid.response</code></td>
+<td><code>true</code></td>
+<td>expert</td>
+<td>gradient, hessian</td>
+<td>The grids move with the atoms in gradients, Hessians and dipole derivatives (the XC, VV10 and seminumerical-exchange grids' weight derivatives and point motion, as ORCA); false: fixed grids, PySCF's and Psi4's convention, for comparisons with them.</td>
+</tr>
+<tr>
+<td><code>grid.xc</code></td>
+<td><code>"auto"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The XC quadrature of the SCF, gradients and Hessians: <code>linus:N</code> (1-4), a PySCF level <code>N</code>/<code>pyscf:N</code> (0-9), <code>orca:N</code> (ORCA 6.0.0's DefGrid 1-3), <code>psi4</code>, or a grid's full specification <code>{"kind": "spec", ...}</code>. <code>auto</code>: linus:3, for every calctype.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="exec-3--jk"><code>jk</code><a class="headerlink" href="#exec-3--jk" title="Permanent link">&para;</a></h2>
+<p>The J/K approximation.</p>
+<p>In place of the group, a shorthand: <code>jk: &lt;exact | incore | df | rij_snk | rij_cgk&gt;</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Tier</th>
+<th>Applies to</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>jk.aux</code></td>
+<td><code>"auto"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The auxiliary basis of <code>df</code> and of the J of <code>rij_snk</code> and <code>rij_cgk</code>. <code>auto</code>: def2-universal-jkfit for every calctype (df, rij_cgk); def2-universal-jfit (rij_snk). <code>"a\|b"</code> is a composite: each element from the first set that has it (<code>cc-pvtz-jkfit\|def2-universal-jkfit</code>: cc-pVTZ-jkfit's smaller RI error in frequencies, def2-universal-jkfit for the elements cc-pVTZ-jkfit lacks).</td>
+</tr>
+<tr>
+<td><code>jk.df_long_range</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Long-range exchange of range-separated hybrids with <code>df</code>: <code>stored</code> (B and B^omega in memory) or <code>one_sided</code> (raw integrals of one side per build). <code>auto</code>: stored when both fit the budget.</td>
+</tr>
+<tr>
+<td><code>jk.df_storage</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Storage format of <code>df</code>'s three-index exchange tensor: <code>f64</code>, or the compressed <code>f48</code> (relative error at most 9e-13), <code>f40</code> (2e-10), <code>f32</code> (6e-8). <code>auto</code>: f64; a memory budget too small for it is a <code>host_memory</code> error that names the <code>memory_gib</code> needed (the compressed formats only when set, so memory never changes the arithmetic).</td>
+</tr>
+<tr>
+<td><code>jk.exact_storage</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Where <code>exact</code> keeps its integrals: <code>direct</code> (recomputed in every Fock build) or <code>incore</code> (all held in memory: tiny systems and tests; on the CPU, also with a GPU). <code>auto</code>: direct.</td>
+</tr>
+<tr>
+<td><code>jk.grid_switch</code></td>
+<td><code>0.001</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The seminumerical exchange moves to its next (finer) grid once max|F_ai| is below this.</td>
+</tr>
+<tr>
+<td><code>jk.grid_switch_shift</code></td>
+<td><code>true</code></td>
+<td>dev</td>
+<td>energy, gradient, hessian</td>
+<td>At a grid switch, shift the DIIS subspace's Fock matrices by the change of the exchange matrix.</td>
+</tr>
+<tr>
+<td><code>jk.incremental</code></td>
+<td><code>true</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Incremental Fock builds (from the change of the density) for integral-direct exact J/K and the seminumerical exchange.</td>
+</tr>
+<tr>
+<td><code>jk.incremental_reset</code></td>
+<td><code>20</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>A full rebuild after this many incremental builds.</td>
+</tr>
+<tr>
+<td><code>jk.k_grid</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The grid of <code>rij_snk</code>'s seminumerical exchange: <code>cosx:N</code> (ORCA-like COSX grids of DefGrid N), <code>gridx:A,B,C</code> (COSX grid levels of the first and last SCF iterations and the final energy) or any grid. <code>auto</code>: <code>cosx:2</code>. For <code>rij_cgk</code> one grid: <code>gridx:N</code> (one COSX grid level) or any single grid; <code>auto</code>: <code>gridx:2</code>.</td>
+</tr>
+<tr>
+<td><code>jk.kind</code></td>
+<td><code>"df"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The approximation: <code>df</code> (density fitting of J and K with the calculation's auxiliary basis, <code>aux</code>; synonyms <code>ri</code>, <code>rijk</code>), <code>exact</code> four-center integrals, <code>rij_snk</code> (density-fitted J with seminumerical K, ORCA's RIJCOSX; synonym <code>rijcosx</code>) or <code>rij_cgk</code> (density-fitted J with compensated grid-based K: exact exchange of the SAD densities, the rest on the grid <code>k_grid</code> with a symmetric overlap fit; energies and gradients). Unset on a GPU (no <code>jk</code> setting given), a hybrid or Hartree-Fock whose DF tensors fit neither the card (<code>device_memory_gib</code>, else 95 % of its memory) nor host memory (<code>memory_gib</code>, else the machine's) runs the device's integral-direct <code>exact</code> instead of being refused, where it fits the card and every given setting takes effect with it (<a href="../../gpu/">gpu.md</a>; <code>resolved.reasons["jk.kind"]</code>).</td>
+</tr>
+<tr>
+<td><code>jk.screening</code></td>
+<td><code>1e-12</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Screening threshold of the exact four-center integrals (derivatives use at most 1e-12).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="exec-3--output"><code>output</code><a class="headerlink" href="#exec-3--output" title="Permanent link">&para;</a></h2>
+<p>Optional outputs.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Tier</th>
+<th>Applies to</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>output.core_hamiltonian</code></td>
+<td><code>false</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The core Hamiltonian in the result (<code>core_hamiltonian</code>, nbf x nbf): the kinetic energy, the nuclei's attraction with their effective charges and the ECPs, whose trace with the total density is the energy's <code>one_electron</code> component.</td>
+</tr>
+<tr>
+<td><code>output.hamiltonian</code></td>
+<td><code>false</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The Fock (Kohn-Sham) matrices of the SCF's last build in the result (<code>hamiltonian_alpha</code>/<code>_beta</code>, nbf x nbf), with the overlap: the operator of one full build at the last density, whose generalized eigenvectors are the returned orbitals (H C = S C diag(eps)).</td>
+</tr>
+<tr>
+<td><code>output.molden</code></td>
+<td><code>"off"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>A Molden file of the orbitals in the result (<code>files["orbitals.molden"]</code>; the CLI's <code>--molden FILE</code> writes it): <code>spherical</code> or <code>cartesian</code> functions, or <code>off</code>.</td>
+</tr>
+<tr>
+<td><code>output.orbitals</code></td>
+<td><code>false</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The MO coefficients in the result (<code>mo_coefficients_alpha</code>/<code>_beta</code>, nbf x nmo).</td>
+</tr>
+<tr>
+<td><code>output.overlap</code></td>
+<td><code>false</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The overlap matrix S of the basis functions in the result (<code>overlap</code>, nbf x nbf).</td>
+</tr>
+<tr>
+<td><code>output.verbose</code></td>
+<td><code>false</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The SCF's progress lines: on stderr from the command line, in the output's <code>logs</code> in process (Python), which never prints.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="exec-3--precision"><code>precision</code><a class="headerlink" href="#exec-3--precision" title="Permanent link">&para;</a></h2>
+<p>The arithmetic.</p>
+<p>In place of the group, a shorthand: <code>precision: &lt;auto | fp64 | native | double | emulated | mixed&gt;</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Tier</th>
+<th>Applies to</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>precision.fp32</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Where FP32 arithmetic may run outside the SCF loop: <code>off</code> (nowhere: FP64 throughout, VV10's pair sums too) or <code>on</code> (also the GPU's XC gradient, CPKS kernel, Hessian XC and VV10 gradient products; an input error where no family on the device has an FP32 path, such as a Hartree-Fock gradient). <code>auto</code>: linus's validated uses (the single-precision exchange of large RI responses, the GPU's CPKS and VV10 kernels with it, VV10's pair sums in double-float). <code>off</code> is valid wherever a device runs.</td>
+</tr>
+<tr>
+<td><code>precision.fp64</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>How the GPU reaches FP64 accuracy in the density-fitted exchange GEMMs and fit: <code>native</code> (the FP64 units) or <code>emulated</code> (FP64 emulation on INT8 tensor cores; an input error where no family on the device can emulate, as with <code>jk: "exact"</code>, whose J/K is native FP64). <code>auto</code>: native on FP64-rich cards (A100, H100/H200) and the CPU, emulated on the others (D27) where an emulation runs on the device, else native (<code>resolved.settings</code> says which ran). <code>native</code> is valid wherever a device runs.</td>
+</tr>
+<tr>
+<td><code>precision.response</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>The arithmetic of the RI response exchange (CPHF/CPKS): <code>fp32</code> or <code>fp64</code> (synonyms <code>single</code>, <code>double</code>). <code>auto</code>: as <code>fp32</code> says (with <code>off</code>, fp64; else single precision in large RI Hessians unless <code>response.tol</code> is below 1e-6; on the GPU, the card's rule, docs/gpu.md).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="exec-3--response"><code>response</code><a class="headerlink" href="#exec-3--response" title="Permanent link">&para;</a></h2>
+<p>The response equations of Hessians.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Tier</th>
+<th>Applies to</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>response.field_tol</code></td>
+<td><code>1e-06</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>The max-abs residual of the electric-field CPHF/CPKS of IR intensities and the polarizability.</td>
+</tr>
+<tr>
+<td><code>response.iteration_aux</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>The auxiliary basis of a cheaper J/K for the CPKS iterations of large RI Hessians: <code>none</code>, <code>main</code> (the main auxiliary basis) or a basis set. <code>auto</code>: two levels for a large single-precision response.</td>
+</tr>
+<tr>
+<td><code>response.tol</code></td>
+<td><code>"auto"</code></td>
+<td>common</td>
+<td>hessian</td>
+<td>The max-abs residual of the Hessian's nuclear CPHF/CPKS (the Hessian's error is quadratic in it). <code>auto</code>: 1e-6, 1e-5 in two-level responses.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="exec-3--scf"><code>scf</code><a class="headerlink" href="#exec-3--scf" title="Permanent link">&para;</a></h2>
+<p>The SCF.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Tier</th>
+<th>Applies to</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>scf.adiis</code></td>
+<td><code>false</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>ADIIS while max|[F, D]| is above <code>adiis_until</code>, then DIIS.</td>
+</tr>
+<tr>
+<td><code>scf.adiis_until</code></td>
+<td><code>0.01</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The orbital gradient below which ADIIS hands over to DIIS.</td>
+</tr>
+<tr>
+<td><code>scf.blowup_window</code></td>
+<td><code>4</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Iterations in a row of a DIIS blow-up (the energy more than 1 Eh above the lowest visited, max|F_ai| more than 10 times the smallest) after which the escalation starts (0: off).</td>
+</tr>
+<tr>
+<td><code>scf.convergence</code></td>
+<td><code>"auto"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>A preset of <code>e_tol</code> and <code>g_tol</code>: <code>loose</code> (1e-5, 1e-4), <code>normal</code> (1e-6, 1e-5), <code>tight</code> (1e-8, 5e-7), <code>verytight</code> (1e-9, 1e-8), <code>extreme</code> (1e-12, 1e-10) or <code>pyscf</code> (PySCF's defaults, on PySCF's gradient norm). <code>auto</code>: tight for energies, 1e-9 and 1e-7 for gradients, 1e-9 and 1e-9 for Hessians. The presets are absolute: one looser than the calculation's default in a threshold warns (<code>convergence_looser_than_default</code>; <code>tight</code> loosens a gradient, only <code>extreme</code> tightens a Hessian).</td>
+</tr>
+<tr>
+<td><code>scf.damping</code></td>
+<td><code>0.0</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Fock damping F = (1 - d) F + d F_previous while max|F_ai| is above <code>damping_until</code> (in [0, 1)).</td>
+</tr>
+<tr>
+<td><code>scf.damping_until</code></td>
+<td><code>0.0</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The orbital gradient below which damping stops.</td>
+</tr>
+<tr>
+<td><code>scf.diis_drop</code></td>
+<td><code>"largest_error"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Which entry leaves a full DIIS subspace: <code>largest_error</code> or <code>oldest</code>.</td>
+</tr>
+<tr>
+<td><code>scf.diis_space</code></td>
+<td><code>10</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The size of the DIIS subspace.</td>
+</tr>
+<tr>
+<td><code>scf.diis_start</code></td>
+<td><code>1</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The first iteration whose Fock matrix enters DIIS.</td>
+</tr>
+<tr>
+<td><code>scf.diis_unpin</code></td>
+<td><code>10.0</code></td>
+<td>dev</td>
+<td>energy, gradient, hessian</td>
+<td>With <code>largest_error</code>: once a new entry's error exceeds this times the smallest, the subspace drops its oldest entries from then on (0: never).</td>
+</tr>
+<tr>
+<td><code>scf.e_tol</code></td>
+<td><code>"auto"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The energy change between iterations below which the SCF may stop (overrides the preset's). <code>auto</code>: the preset's.</td>
+</tr>
+<tr>
+<td><code>scf.escalate</code></td>
+<td><code>true</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>An SCF whose DIIS stagnates (<code>stagnation_window</code>) or blows up (<code>blowup_window</code>), or that has spent 2/3 of <code>max_iter</code>, restarts once from the lowest-energy orbitals it visited, with quasi-Newton steps, for the rest of <code>max_iter</code>.</td>
+</tr>
+<tr>
+<td><code>scf.g_tol</code></td>
+<td><code>"auto"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The orbital gradient max|F_ai| below which the SCF may stop (PySCF's norm with the <code>pyscf</code> preset; overrides the preset's). <code>auto</code>: the preset's.</td>
+</tr>
+<tr>
+<td><code>scf.guess</code></td>
+<td><code>"sad"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The initial guess: <code>sad</code> (superposition of atomic densities) or <code>core</code>.</td>
+</tr>
+<tr>
+<td><code>scf.level_shift</code></td>
+<td><code>0.25</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The level shift of the virtual orbitals while max|F_ai| is above <code>level_shift_until</code>.</td>
+</tr>
+<tr>
+<td><code>scf.level_shift_until</code></td>
+<td><code>0.01</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The orbital gradient below which the level shift stops.</td>
+</tr>
+<tr>
+<td><code>scf.lindep</code></td>
+<td><code>1e-08</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Canonical orthogonalization: overlap eigenvalues at or below this (absolute) drop their functions; fewer orbitals left than occupied ones is an input error (in (0, 1)).</td>
+</tr>
+<tr>
+<td><code>scf.max_iter</code></td>
+<td><code>288</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>Iterations at most: the SCF's whole budget, the escalation's included. One Fock build each; an escalation's Newton step (<code>newton_window</code>) is one iteration with up to 20 more builds for its Hessian-vector products.</td>
+</tr>
+<tr>
+<td><code>scf.newton_window</code></td>
+<td><code>60</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Iterations of the escalation without a lower max|F_ai| after which its steps are trust-region Newton steps on the exact orbital Hessian, for the rest of <code>max_iter</code> (0: off). Each such step is one iteration and takes up to 20 more Fock builds for its Hessian-vector products (counted in <code>scf.fock_builds</code>).</td>
+</tr>
+<tr>
+<td><code>scf.plateau_window</code></td>
+<td><code>50</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>An SCF that stayed on a plateau over this many iterations when its escalation comes due, or at <code>max_iter</code>, is accepted with the warning <code>loosely_converged</code> (<code>scf.outcome</code> <code>plateau</code>): over the window the energy's spread stays below 100 <code>e_tol</code> and the orbital gradient (max|F_ai|, PySCF's norm with the <code>pyscf</code> preset) below min(1000 <code>g_tol</code>, 1e-6); under accuracy targets only when the estimates of its final orbital gradient meet them (0: off).</td>
+</tr>
+<tr>
+<td><code>scf.soscf</code></td>
+<td><code>false</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Quasi-Newton orbital rotations (SOSCF) instead of DIIS once max|F_ai| is below <code>soscf_from</code>.</td>
+</tr>
+<tr>
+<td><code>scf.soscf_from</code></td>
+<td><code>0.0033</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The orbital gradient from which SOSCF takes over.</td>
+</tr>
+<tr>
+<td><code>scf.stability</code></td>
+<td><code>"auto"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The stability of UHF/UKS determinants: <code>auto</code> (the probes below, and a full analysis with descent when one fires or the SCF looks like a saddle point), <code>off</code> (no probe or analysis) or <code>always</code> (a full analysis of every converged determinant).</td>
+</tr>
+<tr>
+<td><code>scf.stability_closed_gap</code></td>
+<td><code>0.15</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The HOMO-LUMO gap below which the closed-shell probe runs.</td>
+</tr>
+<tr>
+<td><code>scf.stability_closed_probe</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Davidson products of the closed-shell probe of a converged RHF/RKS point whose HOMO-LUMO gap is below <code>stability_closed_gap</code> (towards a broken-symmetry UHF/UKS solution; a warning only, the result is unchanged; 0: off, else at least 2) per irrep searched, and one more for each vector of a degenerate start beyond the first (the pairs between degenerate orbitals). <code>auto</code>: 2 for Kohn-Sham DFT at a session's first geometry, none for Hartree-Fock.</td>
+</tr>
+<tr>
+<td><code>scf.stability_hessian_check</code></td>
+<td><code>6</code></td>
+<td>expert</td>
+<td>hessian</td>
+<td>Davidson products per irrep of the check of the lowest orbital-Hessian eigenvalue before an open-shell Hessian: the stability probe of every converged point of its SCF runs with at least these (a negative mode is followed, as the probe's is; a degenerate solution, or a negative mode no step lowers, is flagged with a warning; 0: off, else at least 2), and one more for each vector of its start beyond the first (from 6 products on, the start is wide: the irrep's lowest pairs, the pairs between degenerate orbitals as vectors of their own).</td>
+</tr>
+<tr>
+<td><code>scf.stability_max</code></td>
+<td><code>2</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Full stability analyses per SCF at most.</td>
+</tr>
+<tr>
+<td><code>scf.stability_probe</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Davidson products of the open-shell probe of a converged UHF/UKS determinant per irrep searched (0: off, else at least 2; a negative mode starts the full analysis), and one more for each vector of a degenerate start beyond the first (the pairs between degenerate orbitals). <code>auto</code>: 2 at a session's first geometry, none at later ones unless the gap trigger fires.</td>
+</tr>
+<tr>
+<td><code>scf.stability_saddle_check</code></td>
+<td><code>1e-09</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>A converged UHF/UKS energy this far above the lowest one the SCF visited triggers a stability analysis (0: off).</td>
+</tr>
+<tr>
+<td><code>scf.stagnation_window</code></td>
+<td><code>64</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Iterations without a new lowest energy after which the escalation starts (0: only at 2/3 of <code>max_iter</code>).</td>
+</tr>
+<tr>
+<td><code>scf.two_cycle</code></td>
+<td><code>true</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>When the energy cycles between two determinants, quasi-Newton steps replace DIIS (once per SCF).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="exec-3--solvent"><code>solvent</code><a class="headerlink" href="#exec-3--solvent" title="Permanent link">&para;</a></h2>
+<p>The implicit solvent (absent: gas phase).</p>
+<p>In place of the group, a shorthand: <code>solvent: &lt;solvent name | permittivity&gt;</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Tier</th>
+<th>Applies to</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>solvent.cds_contact_smoothing</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>SMD: the window over which new sphere contacts of the CDS surface area are smoothed. <code>auto</code>: 0 (the exact area) for single points, 0.1 for gradients and Hessians.</td>
+</tr>
+<tr>
+<td><code>solvent.cosmo_x</code></td>
+<td><code>0.5</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>COSMO's x in f = (eps - 1) / (eps + x).</td>
+</tr>
+<tr>
+<td><code>solvent.df</code></td>
+<td><code>false</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The density-fitted PCM: the surface terms through the auxiliary basis of the density-fitted J (about up to 4% of the electrostatic solvation energy; no Hessians or response properties).</td>
+</tr>
+<tr>
+<td><code>solvent.discretization</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The switching of the surface: <code>swig</code> or <code>iswig</code>. <code>auto</code>: by the preset (pyscf swig, orca iswig).</td>
+</tr>
+<tr>
+<td><code>solvent.eps</code></td>
+<td><code>null</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The static permittivity (overrides the named solvent's; at least 1).</td>
+</tr>
+<tr>
+<td><code>solvent.incremental</code></td>
+<td><code>true</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The predicted mode's passes on the changes of the density and the charges.</td>
+</tr>
+<tr>
+<td><code>solvent.lebedev</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Lebedev points per sphere. <code>auto</code>: 302 (SMD 590) with the pyscf preset, by point density with orca.</td>
+</tr>
+<tr>
+<td><code>solvent.model</code></td>
+<td><code>"cpcm"</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The continuum model: <code>cpcm</code>, <code>cosmo</code>, <code>iefpcm</code>, <code>ssvpe</code> or <code>smd</code> (needs a solvent name with SMD descriptors).</td>
+</tr>
+<tr>
+<td><code>solvent.name</code></td>
+<td><code>null</code></td>
+<td>common</td>
+<td>energy, gradient, hessian</td>
+<td>The solvent, by name (<code>linus.available_solvents()</code>, <code>linus --list-solvents</code>; the rest of the CRC table through <code>LINUS_SOLVENT_TABLE</code>): its permittivity and, for SMD, its descriptors.</td>
+</tr>
+<tr>
+<td><code>solvent.preset</code></td>
+<td><code>"pyscf"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The cavity and discretization defaults: <code>pyscf</code> (PySCF 2.15's pyscf.solvent.pcm) or <code>orca</code> (ORCA 6.0.0's C-PCM).</td>
+</tr>
+<tr>
+<td><code>solvent.r_probe</code></td>
+<td><code>0.0</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>A probe radius added to the scaled radii.</td>
+</tr>
+<tr>
+<td><code>solvent.radii</code></td>
+<td><code>{}</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>Per-element radii before scaling, by symbol or atomic number (<code>{"H": 1.2}</code>); they override the preset's table.</td>
+</tr>
+<tr>
+<td><code>solvent.radii_scale</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The scale of the radii. <code>auto</code>: 1.2 (SMD 1.0).</td>
+</tr>
+<tr>
+<td><code>solvent.rys_gradient</code></td>
+<td><code>"auto"</code></td>
+<td>dev</td>
+<td>energy, gradient, hessian</td>
+<td>Gradients: the surface-integral derivatives on the batched Rys kernels rather than the McMurchie-Davidson reference. <code>auto</code>: Rys in every SCF mode.</td>
+</tr>
+<tr>
+<td><code>solvent.scf_terms</code></td>
+<td><code>"auto"</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>How the SCF evaluates the surface terms: <code>exact</code> (two passes of exact integrals per iteration) or <code>predicted</code> (one fused pass with predicted charges; the same converged result). <code>auto</code>: predicted with density-fitted J, else exact.</td>
+</tr>
+<tr>
+<td><code>solvent.screening</code></td>
+<td><code>1e-14</code></td>
+<td>expert</td>
+<td>energy, gradient, hessian</td>
+<td>The screening threshold of the surface-charge integrals.</td>
+</tr>
+</tbody>
+</table>
+</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      
+<div class="md-progress" data-md-component="progress" role="progressbar" aria-label="Loading"></div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["content.tabs.link","content.code.annotate","content.code.copy","announce.dismiss","navigation.tabs","navigation.instant","navigation.instant.prefetch","navigation.instant.preview","navigation.instant.progress","navigation.path","navigation.sections","navigation.top","navigation.tracking","search.suggest","toc.follow"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"latest","provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.6e080b7b.min.js"></script>
+      
+      
+    
+  </body>
+</html>

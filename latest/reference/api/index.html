@@ -1,0 +1,3837 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Hartree-Fock and DFT energies, gradients and Hessians on CPUs and NVIDIA GPUs">
+      
+      
+      
+        <link rel="canonical" href="https://linus.docs.afh.org/0.1/reference/api/">
+      
+      
+      
+        <link rel="describedby" href="../../llms.txt">
+        
+          <link rel="alternate" type="text/markdown" href="./index.md">
+        
+      
+      
+        <link rel="prev" href="../settings/">
+      
+      
+        <link rel="next" href="../../timings/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.6">
+    
+    
+      
+        <title>Python API - linus</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.616b03a6.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,500,500i,700,700i%7CRoboto+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+          <aside class="md-banner md-banner--warning">
+            <div class="md-banner__inner md-grid md-typeset">
+              
+  These docs are for a version other than the latest release.
+  <a href="../../.."><strong>Go to the latest release's docs.</strong></a>
+
+            </div>
+            <script>var el=document.querySelector("[data-md-component=outdated]"),base=new URL("../..",location),outdated=__md_get("__outdated",sessionStorage,base);!0===outdated&&el&&(el.hidden=!1)</script>
+          </aside>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="linus" class="md-header__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            linus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Python API
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7M9 21v-1h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1m3-17a5 5 0 0 0-5 5c0 2.05 1.23 3.81 3 4.58V16h4v-2.42c1.77-.77 3-2.53 3-4.58a5 5 0 0 0-5-5"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../usage/" class="md-tabs__link">
+          
+  
+  Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../settings/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../agents/" class="md-tabs__link">
+        
+  
+  For AI agents
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../changelog/" class="md-tabs__link">
+        
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="linus" class="md-nav__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    linus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guide
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Guide
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Recipes
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../python/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../grids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Grids
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Solvation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gpu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  GPU
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python API
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python API
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#calculations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Calculations
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Calculations">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.compute" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        compute
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Session
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Session">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.program" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        program
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.program_version" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        program_version
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.input_data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        input_data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.closed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        closed
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.compute" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        compute
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.compute_many" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        compute_many
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.reset" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        reset
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.lineages" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        lineages
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        plan
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.close" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        close
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Settings
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.settings_schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        settings_schema
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.default_options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        default_options
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.normalize_options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        normalize_options
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.capabilities" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        capabilities
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#basis-sets-functionals-and-solvents" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Basis sets, functionals and solvents
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Basis sets, functionals and solvents">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.available_functionals" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        available_functionals
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.available_basis_sets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        available_basis_sets
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.basis_search_path" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        basis_search_path
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.basis_file" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        basis_file
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.available_solvents" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        available_solvents
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.solvent_table" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        solvent_table
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Errors
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Errors">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.LinusError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        LinusError
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="LinusError">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.LinusError.code" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        code
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.InputError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        InputError
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.UnsupportedError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        UnsupportedError
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.ConvergenceError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ConvergenceError
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.NumericalError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NumericalError
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.ResourceError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ResourceError
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.BackendError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        BackendError
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-information" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Build information
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Build information">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.GPU_BUILD" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        GPU_BUILD
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.NUMERICS_EPOCH" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NUMERICS_EPOCH
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#vibrational-analysis-linusvib" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Vibrational analysis: <code>linus.vib</code>
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Vibrational analysis: linus.vib">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        vib
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.analysis_model" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        analysis_model
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.analysis_record" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        analysis_record
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.thermochemistry_model" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        thermochemistry_model
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.thermochemistry_record" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        thermochemistry_record
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.harmonic_analysis" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        harmonic_analysis
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.thermochemistry" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        thermochemistry
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.atomic_mass" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        atomic_mass
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../timings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Timings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Conventions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For AI agents
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Changelog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#calculations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Calculations
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Calculations">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.compute" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        compute
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Session
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Session">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.program" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        program
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.program_version" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        program_version
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.input_data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        input_data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.closed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        closed
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.compute" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        compute
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.compute_many" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        compute_many
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.reset" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        reset
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.lineages" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        lineages
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        plan
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.Session.close" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        close
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Settings
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.settings_schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        settings_schema
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.default_options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        default_options
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.normalize_options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        normalize_options
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.capabilities" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        capabilities
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#basis-sets-functionals-and-solvents" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Basis sets, functionals and solvents
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Basis sets, functionals and solvents">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.available_functionals" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        available_functionals
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.available_basis_sets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        available_basis_sets
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.basis_search_path" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        basis_search_path
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.basis_file" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        basis_file
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.available_solvents" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        available_solvents
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.solvent_table" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        solvent_table
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Errors
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Errors">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.LinusError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        LinusError
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="LinusError">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.LinusError.code" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        code
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.InputError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        InputError
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.UnsupportedError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        UnsupportedError
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.ConvergenceError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ConvergenceError
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.NumericalError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NumericalError
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.ResourceError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ResourceError
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.BackendError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        BackendError
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-information" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Build information
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Build information">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.GPU_BUILD" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        GPU_BUILD
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.NUMERICS_EPOCH" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NUMERICS_EPOCH
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#vibrational-analysis-linusvib" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Vibrational analysis: <code>linus.vib</code>
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Vibrational analysis: linus.vib">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        vib
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.analysis_model" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        analysis_model
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.analysis_record" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        analysis_record
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.thermochemistry_model" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        thermochemistry_model
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.thermochemistry_record" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        thermochemistry_record
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.harmonic_analysis" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        harmonic_analysis
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.thermochemistry" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        thermochemistry
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linus.vib.atomic_mass" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        atomic_mass
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="../.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../settings/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Reference
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+
+<h1 id="python-api">Python API<a class="headerlink" href="#python-api" title="Permanent link">&para;</a></h1>
+<p>The functions and classes of the <code>linus</code> package, from their docstrings. <a href="../../python/">Python</a>
+explains how they fit together; <a href="../settings/">Settings</a> lists what goes in <code>keywords</code>.</p>
+<h2 id="calculations">Calculations<a class="headerlink" href="#calculations" title="Permanent link">&para;</a></h2>
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.compute" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">compute</span>
+
+
+<a href="#linus.compute" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">compute</span><span class="p">(</span><span class="n">inp</span><span class="p">:</span> <span class="n">ProgramInput</span><span class="p">,</span> <span class="n">ctx</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ProgramOutput</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>One calculation: a <code>qcdata.ProgramInput</code> (program <code>linus</code>) in this process, as a
+<code>qcdata.ProgramOutput</code>. The input's calctype is the only one declared, so a setting of
+another calctype is an error (D41), as in the CLI.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>inp</code>
+            </td>
+            <td>
+                  <code><span title="qcdata.ProgramInput">ProgramInput</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The input; <code>inp.given.wavefunction.orbitals</code> start the SCF.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>ctx</code>
+            </td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A runner's grant (<code>apply_grant</code>); None: a direct call.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="qcdata.ProgramOutput">ProgramOutput</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The successful output.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" href="./#linus.LinusError">LinusError</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The calculation failed or the input cannot run (a <code>qcdata.ProgramError</code>
+with the failed output in <code>output</code>: the error, the partial results, warnings,
+record and execution; decision 9).</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="TypeError">TypeError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>inp</code> is not a ProgramInput.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h3 id="linus.Session" class="doc doc-heading">
+            <span class="doc doc-object-name doc-class-name">Session</span>
+
+
+<a href="#linus.Session" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents first">
+
+
+
+        <p>One molecule, model and set of settings at many geometries (see the module docs).</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>inp</code>
+            </td>
+            <td>
+                  <code><span title="qcdata.ProgramInput">ProgramInput</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The program (<code>linus</code>), model (method and basis set), keywords (linus's settings
+tree: docs/cli.md, <code>linus --list-settings</code>), structure (atoms, charge,
+multiplicity, and the default geometry) and calctype (the default of a request).
+<code>inp.given.wavefunction.orbitals</code> start the default lineage (its other given
+fields are not used).</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>calctypes</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="qcdata.CalcType">CalcType</span> | <span title="str">str</span>] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The calctypes the session may run, each with its lower derivatives
+(default: every one the method supports: energy, gradient and Hessian, less the
+derivatives the method lacks); a setting that applies to none of them is an input
+error here.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>ctx</code>
+            </td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The runner's grant (a qccompute <code>RunContext</code>: <code>threads</code>, <code>memory_gib</code>,
+<code>gpus</code>, <code>device_memory_gib</code>), applied by <code>apply_grant</code>; its <code>progress</code>: when
+it is not None, every calculation of the session reports its progress events there
+(docs/python.md, "Progress events"); and its <code>stop_requested()</code>, asked before each
+stage and between the SCF's and the responses' iterations: a calculation it stops
+fails with kind <code>stopped</code> and the results it reached (docs/python.md, "Stopping").
+None: a direct call, the keywords alone.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code>(<a class="autorefs autorefs-internal" href="./#linus.InputError">InputError</a>, <a class="autorefs autorefs-internal" href="./#linus.UnsupportedError">UnsupportedError</a>)</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The input cannot run (<code>qcdata.ProgramError</code>s; codes
+<code>unknown_key</code>, <code>not_applicable</code>, <code>no_effect</code>).</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="TypeError">TypeError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>inp</code> is not a ProgramInput.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="linus.Session.program" class="doc doc-heading">
+            <span class="doc doc-object-name doc-attribute-name">program</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#linus.Session.program" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">program</span><span class="p">:</span> <span class="nb">str</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>The program's name, <code>linus</code>.</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="linus.Session.program_version" class="doc doc-heading">
+            <span class="doc doc-object-name doc-attribute-name">program_version</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#linus.Session.program_version" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">program_version</span><span class="p">:</span> <span class="nb">str</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>linus's version.</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="linus.Session.input_data" class="doc doc-heading">
+            <span class="doc doc-object-name doc-attribute-name">input_data</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#linus.Session.input_data" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">input_data</span><span class="p">:</span> <span class="n">ProgramInput</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>The input the session was opened with: its atoms, model, keywords and defaults (the
+geometry and calctype of a request that gives none).</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="linus.Session.closed" class="doc doc-heading">
+            <span class="doc doc-object-name doc-attribute-name">closed</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#linus.Session.closed" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">closed</span><span class="p">:</span> <span class="nb">bool</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Whether the session is closed (by <code>close</code>, or after an internal error).</p>
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="linus.Session.compute" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">compute</span>
+
+
+<a href="#linus.Session.compute" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">compute</span><span class="p">(</span><span class="n">positions</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">calctype</span><span class="p">:</span> <span class="n">CalcType</span> <span class="o">|</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">accuracy</span><span class="p">:</span> <span class="n">Accuracy</span> <span class="o">|</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">lineage</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">outputs</span><span class="p">:</span> <span class="n">Iterable</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span> <span class="n">seed</span><span class="p">:</span> <span class="n">Iterable</span><span class="p">[</span><span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span> <span class="n">commit</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Frame</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Evaluate one geometry.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>positions</code>
+            </td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Atomic positions (bohr), n_atoms x 3; None: the input's.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>calctype</code>
+            </td>
+            <td>
+                  <code><span title="qcdata.CalcType">CalcType</span> | <span title="str">str</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>energy</code>, <code>gradient</code> or <code>hessian</code>; None: the input's.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>accuracy</code>
+            </td>
+            <td>
+                  <code><span title="qcdata.Accuracy">Accuracy</span> | <span title="float">float</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>This request's accuracy targets (<code>qcdata.Accuracy</code>; a bare number targets
+the calctype's highest derivative), replacing the input's <code>accuracy</code>; linus
+turns them into its thresholds and records <code>record["accuracy"]</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>lineage</code>
+            </td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The chain this request continues (any JSON value; None: the default).</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>outputs</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="str">str</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Optional outputs (<code>OUTPUTS</code>).</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>seed</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="typing.Any">Any</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Lineages to start from, in order, when <code>lineage</code> has no state yet.</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>commit</code>
+            </td>
+            <td>
+                  <code><span title="bool">bool</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Whether a success becomes <code>lineage</code>'s state.</p>
+              </div>
+            </td>
+            <td>
+                  <code>True</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="qcdata.Frame">Frame</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The frame: the structure evaluated, its results, warnings, record and execution.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" href="./#linus.LinusError">LinusError</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The request failed (a <code>qcdata.ProgramError</code>; <code>frame</code> has the partial
+results and the record). The session and every lineage stay as they were.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="linus.Session.compute_many" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">compute_many</span>
+
+
+<a href="#linus.Session.compute_many" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">compute_many</span><span class="p">(</span><span class="n">requests</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="n">Request</span> <span class="o">|</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]])</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">Frame</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Evaluate many requests in list order, each reading its lineage as the requests before
+it left it. Every request runs; then failures raise together (decision 9).</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>requests</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Sequence">Sequence</span>[<span title="qcdata.Request">Request</span> | <span title="collections.abc.Mapping">Mapping</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>qcdata.Request</code> objects, or mappings of their fields.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="list">list</span>[<span title="qcdata.Frame">Frame</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>One frame per request, in order, when all succeeded.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code>ProgramErrors</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Some requests failed: one <code>LinusError</code> per failed request (with
+its failed frame), and <code>results</code>, every request's frame in order (the
+successful ones too).</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="linus.Session.reset" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">reset</span>
+
+
+<a href="#linus.Session.reset" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">reset</span><span class="p">(</span><span class="n">lineage</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="o">...</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Forget a lineage's state (None: the default lineage); omitted: every lineage.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="linus.Session.lineages" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">lineages</span>
+
+
+<a href="#linus.Session.lineages" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">lineages</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">Any</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>The lineages with a state (their JSON values).</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="linus.Session.plan" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">plan</span>
+
+
+<a href="#linus.Session.plan" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">plan</span><span class="p">(</span><span class="n">calctype</span><span class="p">:</span> <span class="n">CalcType</span> <span class="o">|</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>What a request will do, decided before it runs (qccompute's Plan, as a plain dict).</p>
+<ul>
+<li><code>resolved</code>: the settings and why each <code>auto</code> took its value; <code>deferred</code> lists the
+  settings left <code>auto</code> because the run decides them (the DF tensors' storage from the
+  free memory at the SCF's start);</li>
+<li><code>resources</code>: estimates of its peak host memory (<code>memory_gib</code>) and, with a device,
+  of its device memory (<code>gpus</code>, <code>device_memory_gib</code>); no threads, which the runner
+  gives (qc* decision 16);</li>
+<li><code>warnings</code>;</li>
+<li><code>record</code>: linus's plan (<code>linus --plan</code>, docs/cli.md "Plan"): where each family of
+  kernels runs, in which arithmetic, the memory plan, the sizes, the responses, and
+  <code>estimates</code>: peak host memory, device memory and the threads it uses well, each
+  with its error band (the largest relative error over the cases it was fitted on).</li>
+</ul>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>calctype</code>
+            </td>
+            <td>
+                  <code><span title="qcdata.CalcType">CalcType</span> | <span title="str">str</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The request's calctype; None: the session's highest.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="linus.Session.close" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">close</span>
+
+
+<a href="#linus.Session.close" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">close</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Free the session's engine: its threads, memory and device.</p>
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div><h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.settings_schema" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">settings_schema</span>
+
+
+<a href="#linus.settings_schema" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">settings_schema</span><span class="p">(</span><span class="n">calctype</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>The JSON Schema (draft 2020-12) of linus's settings (qcdata's <code>keywords</code>, a JSON
+request's settings), with <code>x-tier</code>, <code>x-concern</code>, <code>x-unit</code> and <code>x-applies-to</code> on every
+key; with <code>calctype</code> (<code>"energy"</code>, <code>"gradient"</code>, <code>"hessian"</code>) only the settings that can
+apply to it. <code>linus.settings.Settings</code> types the same tree for editors.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.default_options" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">default_options</span>
+
+
+<a href="#linus.default_options" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">default_options</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>Every setting at its default (<code>"auto"</code> where the calculation decides), as a dict.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.normalize_options" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">normalize_options</span>
+
+
+<a href="#linus.normalize_options" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">normalize_options</span><span class="p">(</span><span class="n">options</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>The settings given, as the library reads them: canonical keys and values, shorthands
+expanded (<code>{"jk": "rijcosx"}</code> -&gt; <code>{"jk": {"kind": "rij_snk"}}</code>, <code>"b3lyp-d3bj"</code> -&gt; method
+<code>b3lyp</code> with dispersion <code>d3bj</code>), checked; raises <code>InputError</code> for bad ones.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.capabilities" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">capabilities</span>
+
+
+<a href="#linus.capabilities" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">capabilities</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>Calculation types this build can do (energy, gradient, hessian).</p>
+
+
+    </div>
+
+</div><h2 id="basis-sets-functionals-and-solvents">Basis sets, functionals and solvents<a class="headerlink" href="#basis-sets-functionals-and-solvents" title="Permanent link">&para;</a></h2>
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.available_functionals" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">available_functionals</span>
+
+
+<a href="#linus.available_functionals" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">available_functionals</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>Functional names linus defines (libxc names, such as <code>"gga_x_pbe + gga_c_pbe"</code>, and
+mixtures, such as <code>"0.5*b3lyp + 0.5*hf"</code>, work too). A dispersion suffix (<code>b3lyp-d3bj</code>)
+or the <code>dispersion</code> option adds D3(BJ) or D4.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.available_basis_sets" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">available_basis_sets</span>
+
+
+<a href="#linus.available_basis_sets" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">available_basis_sets</span><span class="p">(</span><span class="n">basis_dir</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">PathLike</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span> <span class="o">|</span> <span class="n">PathLike</span><span class="p">[</span><span class="nb">str</span><span class="p">]]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>Names of the basis sets (orbital and auxiliary) on the basis set search path
+(<code>basis_search_path</code>), sorted.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.basis_search_path" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">basis_search_path</span>
+
+
+<a href="#linus.basis_search_path" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">basis_search_path</span><span class="p">(</span><span class="n">basis_dir</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">PathLike</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span> <span class="o">|</span> <span class="n">PathLike</span><span class="p">[</span><span class="nb">str</span><span class="p">]]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">Path</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>Where basis sets are read from, in order: <code>basis_dir</code> (a directory or a list; the
+<code>basis_dir</code> option), <code>$LINUS_BASIS_DIR</code> (directories separated as in <code>PATH</code>), the
+source tree of a development build, and the sets shipped with the package. A basis set is
+read from the first directory that has its file.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.basis_file" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">basis_file</span>
+
+
+<a href="#linus.basis_file" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">basis_file</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">basis_dir</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">PathLike</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span> <span class="o">|</span> <span class="n">PathLike</span><span class="p">[</span><span class="nb">str</span><span class="p">]]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Path</span> <span class="o">|</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>The Basis Set Exchange JSON file of basis set <code>name</code> on the search path
+(<code>basis_search_path</code>), or None.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.available_solvents" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">available_solvents</span>
+
+
+<a href="#linus.available_solvents" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">available_solvents</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">bool</span><span class="p">]]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>The shipped solvent database: (name, dielectric constant at 298.15 K, has SMD descriptors).
+The other liquids of the CRC table resolve by name through <code>solvent_table()</code>.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.solvent_table" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">solvent_table</span>
+
+
+<a href="#linus.solvent_table" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">solvent_table</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">Path</span> <span class="o">|</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>The full CRC permittivity table that solvent names outside the shipped table resolve
+through: <code>$LINUS_SOLVENT_TABLE</code>, else qcref's where it is installed; None without one.</p>
+
+
+    </div>
+
+</div><h2 id="errors">Errors<a class="headerlink" href="#errors" title="Permanent link">&para;</a></h2>
+
+
+<div class="doc doc-object doc-class">
+
+
+
+<h3 id="linus.LinusError" class="doc doc-heading">
+            <span class="doc doc-object-name doc-class-name">LinusError</span>
+
+
+<a href="#linus.LinusError" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents first">
+            <p class="doc doc-class-bases">
+              Bases: <code><span title="qcdata.ProgramError">ProgramError</span></code>, <code><span title="RuntimeError">RuntimeError</span></code></p>
+
+
+
+        <p>A linus calculation failed (also a <code>qcdata.ProgramError</code> and a RuntimeError).</p>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="linus.LinusError.code" class="doc doc-heading">
+            <span class="doc doc-object-name doc-attribute-name">code</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#linus.LinusError.code" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">code</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>The error's code (<code>error.code</code>): every error linus raises has one.</p>
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h3 id="linus.InputError" class="doc doc-heading">
+            <span class="doc doc-object-name doc-class-name">InputError</span>
+
+
+<a href="#linus.InputError" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents first">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" href="./#linus.LinusError">LinusError</a></code>, <code><span title="ValueError">ValueError</span></code></p>
+
+
+
+        <p>Settings or a molecule linus cannot run as given (also a ValueError).</p>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h3 id="linus.UnsupportedError" class="doc doc-heading">
+            <span class="doc doc-object-name doc-class-name">UnsupportedError</span>
+
+
+<a href="#linus.UnsupportedError" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents first">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" href="./#linus.LinusError">LinusError</a></code>, <code><span title="NotImplementedError">NotImplementedError</span></code></p>
+
+
+
+        <p>A valid request for something linus does not implement (also a NotImplementedError).</p>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h3 id="linus.ConvergenceError" class="doc doc-heading">
+            <span class="doc doc-object-name doc-class-name">ConvergenceError</span>
+
+
+<a href="#linus.ConvergenceError" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents first">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" href="./#linus.LinusError">LinusError</a></code></p>
+
+
+
+        <p>An SCF or a response did not converge; <code>failure</code> has its history.</p>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h3 id="linus.NumericalError" class="doc doc-heading">
+            <span class="doc doc-object-name doc-class-name">NumericalError</span>
+
+
+<a href="#linus.NumericalError" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents first">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" href="./#linus.LinusError">LinusError</a></code>, <code><span title="ArithmeticError">ArithmeticError</span></code></p>
+
+
+
+        <p>A numerical failure: non-finite energies, singular matrices (also an ArithmeticError).</p>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h3 id="linus.ResourceError" class="doc doc-heading">
+            <span class="doc doc-object-name doc-class-name">ResourceError</span>
+
+
+<a href="#linus.ResourceError" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents first">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" href="./#linus.LinusError">LinusError</a></code>, <code><span title="MemoryError">MemoryError</span></code></p>
+
+
+
+        <p>Not enough memory for the request as set up (also a MemoryError).</p>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h3 id="linus.BackendError" class="doc doc-heading">
+            <span class="doc doc-object-name doc-class-name">BackendError</span>
+
+
+<a href="#linus.BackendError" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents first">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" href="./#linus.LinusError">LinusError</a></code></p>
+
+
+
+        <p>The GPU backend failed: no usable device for backend gpu, or a device error in a
+calculation (code <code>device_lost</code> when it poisoned the CUDA context).</p>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div><h2 id="build-information">Build information<a class="headerlink" href="#build-information" title="Permanent link">&para;</a></h2>
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="linus.GPU_BUILD" class="doc doc-heading">
+            <span class="doc doc-object-name doc-attribute-name">GPU_BUILD</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#linus.GPU_BUILD" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">GPU_BUILD</span> <span class="o">=</span> <span class="kc">False</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>Returns True when the argument is true, False otherwise.
+The builtins True and False are the only two instances of the class bool.
+The class bool is a subclass of the class int, and cannot be subclassed.</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="linus.NUMERICS_EPOCH" class="doc doc-heading">
+            <span class="doc doc-object-name doc-attribute-name">NUMERICS_EPOCH</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#linus.NUMERICS_EPOCH" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">NUMERICS_EPOCH</span> <span class="o">=</span> <span class="mi">18</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>int([x]) -&gt; integer
+int(x, base=10) -&gt; integer</p>
+<p>Convert a number or string to an integer, or return 0 if no arguments
+are given.  If x is a number, return x.<strong>int</strong>().  For floating-point
+numbers, this truncates towards zero.</p>
+<p>If x is not a number or if base is given, then x must be a string,
+bytes, or bytearray instance representing an integer literal in the
+given base.  The literal can be preceded by '+' or '-' and be surrounded
+by whitespace.  The base defaults to 10.  Valid bases are 0 and 2-36.
+Base 0 means to interpret the base from the string as an integer
+iteral.</p>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>int('0b100', base=0)
+4</p>
+</blockquote>
+</blockquote>
+</blockquote>
+
+    </div>
+
+</div><h2 id="vibrational-analysis-linusvib">Vibrational analysis: <code>linus.vib</code><a class="headerlink" href="#vibrational-analysis-linusvib" title="Permanent link">&para;</a></h2>
+
+
+<div class="doc doc-object doc-module">
+
+
+
+<a id="linus.vib"></a>
+    <div class="doc doc-contents first">
+
+        <p>Harmonic vibrational analysis and thermochemistry of any Cartesian Hessian, as qcdata's
+<code>VibrationalAnalysis</code> and <code>Thermochemistry</code> (computed by the Rust <code>linus::vib</code>).</p>
+<p>A <code>hessian</code> request carries its analysis (the settings group <code>freq</code>; there is no separate
+frequencies calculation): <code>frame.results.vibrational_analysis</code> and
+<code>frame.results.thermochemistry</code>. These functions analyse a Hessian from anywhere:</p>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>va = linus.vib.harmonic_analysis(numbers, positions, hessian)               # any program's Hessian
+va.frequencies, va.n_imaginary(), va.normal_modes_cartesian.shape          # cm^-1, (nmodes, natoms, 3)
+th = linus.vib.thermochemistry(va, energy, multiplicity=1, temperature=[298.15, 310.15])
+th[0].zero_point_energy, th[0].total.gibbs, th[0].gibbs_correction          # Eh</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<p>Units: Eh, bohr, u, cm^-1 (frequencies, rotational constants), mdyn/Å (force constants),
+km/mol (IR intensities), K, Pa, Eh/K (entropies, heat capacities). Conventions: the Rust module
+<code>linus::vib</code> (crates/linus-vib/src/lib.rs and thermo.rs).</p>
+<p>The keyword arguments are the keys of the <code>freq</code> settings (<code>linus --list-settings freq</code>). Of
+the analysis: <code>mass_table</code> (<code>"isotope"</code>: most abundant isotope, default; <code>"average"</code>:
+standard atomic weights as ORCA), <code>masses</code> (all atoms, u), <code>isotopes</code> (<code>[(atom, mass),
+...]</code>), <code>projection</code> (<code>"translations_rotations"</code> default, <code>"translations"</code>, <code>"none"</code>),
+<code>symmetry_number</code> (default: detected), <code>symmetry_tol</code> (bohr, 0.01), <code>codata</code>
+(<code>"codata2022"</code> default, <code>"codata2014"</code>). Of the thermochemistry: <code>thermo</code> (<code>"rrho"</code>
+default, <code>"qrrho"</code> Grimme entropy, <code>"qrrho-hg"</code> plus Head-Gordon enthalpy,
+<code>"quasiharmonic"</code> Truhlar), <code>temperature</code> (K, 298.15; a list gives one thermochemistry per
+temperature), <code>pressure</code> (Pa, 101325), <code>concentration</code> (mol/L, standard state instead),
+<code>rotor_cutoff</code> (cm^-1, qrrho models), <code>raise_below</code> (cm^-1, quasiharmonic), <code>qrrho_alpha</code>
+(4), <code>qrrho_bav</code> (kg m², 1e-44), <code>imaginary_as_real</code> (cm^-1), <code>scale</code>,
+<code>electronic_degeneracy</code>, <code>codata</code>. A setting that cannot take effect (<code>rotor_cutoff</code> with
+<code>thermo="rrho"</code>) is an <code>InputError</code>.</p>
+<p>linus's analysis has more than qcdata's model holds (the eigenvalues, the detected symmetry
+number and its tolerance, the Hessian's asymmetry, the analysis's warnings, per-mode
+thermochemistry): a frame keeps them in <code>record["vibrational_analysis"]</code> and
+<code>record["thermochemistry"]</code>.</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.vib.analysis_model" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">analysis_model</span>
+
+
+<a href="#linus.vib.analysis_model" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">analysis_model</span><span class="p">(</span><span class="n">d</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span> <span class="n">dipole_derivatives</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">VibrationalAnalysis</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>linus's harmonic analysis (the library's dict; its field names are qcdata's where qcdata
+has the field) as qcdata's model, with the dipole derivatives (3N x 3) of an IR run.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.vib.analysis_record" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">analysis_record</span>
+
+
+<a href="#linus.vib.analysis_record" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">analysis_record</span><span class="p">(</span><span class="n">d</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>What linus's analysis has beyond qcdata's model (<code>eigenvalues</code>, <code>codata</code>,
+<code>center_of_mass</code>, <code>principal_axes</code>, <code>rotational_constants_ghz</code>,
+<code>detected_symmetry_number</code>, <code>symmetry_tol</code>, <code>max_deviation</code>, <code>hessian_asymmetry</code>,
+<code>warnings</code>, <code>n_imaginary</code>): a frame's <code>record["vibrational_analysis"]</code>.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.vib.thermochemistry_model" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">thermochemistry_model</span>
+
+
+<a href="#linus.vib.thermochemistry_model" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">thermochemistry_model</span><span class="p">(</span><span class="n">t</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n">Thermochemistry</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>One of linus's thermochemistry entries (the library's dict) as qcdata's model.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.vib.thermochemistry_record" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">thermochemistry_record</span>
+
+
+<a href="#linus.vib.thermochemistry_record" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">thermochemistry_record</span><span class="p">(</span><span class="n">t</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>What one of linus's thermochemistry entries has beyond qcdata's model (<code>modes</code>,
+<code>low_frequencies</code>, <code>energy_0k</code>, <code>mass</code>, <code>warnings</code>, the corrections): an entry of a
+frame's <code>record["thermochemistry"]</code>.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.vib.harmonic_analysis" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">harmonic_analysis</span>
+
+
+<a href="#linus.vib.harmonic_analysis" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">harmonic_analysis</span><span class="p">(</span><span class="n">numbers</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">int</span> <span class="o">|</span> <span class="nb">str</span><span class="p">],</span> <span class="n">positions_bohr</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">hessian</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">dipole_derivatives</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">freq</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">VibrationalAnalysis</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Harmonic analysis of a Cartesian Hessian ((3N, 3N) or (N, N, 3, 3) as PySCF's, Eh/bohr²)
+of atoms <code>numbers</code> (atomic numbers or symbols) at <code>positions_bohr</code> (N x 3), as qcdata's
+<code>VibrationalAnalysis</code>. <code>dipole_derivatives</code> (3N x 3) add IR intensities. Keyword arguments:
+the analysis's <code>freq</code> settings (see the module docs).</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.vib.thermochemistry" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">thermochemistry</span>
+
+
+<a href="#linus.vib.thermochemistry" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">thermochemistry</span><span class="p">(</span><span class="n">analysis</span><span class="p">:</span> <span class="n">VibrationalAnalysis</span><span class="p">,</span> <span class="n">energy</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">multiplicity</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span> <span class="o">**</span><span class="n">freq</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">Thermochemistry</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Ideal-gas thermochemistry of a harmonic analysis (any program's <code>VibrationalAnalysis</code>
+with its masses, frequencies, external flags, rotor type, moments of inertia and symmetry
+number) at electronic energy <code>energy</code> (Eh): one <code>Thermochemistry</code> per temperature
+(<code>temperature</code> may be a list). Keyword arguments: the thermochemistry's <code>freq</code> settings
+(see the module docs); <code>codata</code> names the constants (default CODATA 2022).</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="linus.vib.atomic_mass" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">atomic_mass</span>
+
+
+<a href="#linus.vib.atomic_mass" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">atomic_mass</span><span class="p">(</span><span class="n">z</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="nb">str</span><span class="p">,</span> <span class="n">table</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'isotope'</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Default mass (u) of an element: <code>"isotope"</code> (most abundant) or <code>"average"</code>.</p>
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      
+<div class="md-progress" data-md-component="progress" role="progressbar" aria-label="Loading"></div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["content.tabs.link","content.code.annotate","content.code.copy","announce.dismiss","navigation.tabs","navigation.instant","navigation.instant.prefetch","navigation.instant.preview","navigation.instant.progress","navigation.path","navigation.sections","navigation.top","navigation.tracking","search.suggest","toc.follow"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"latest","provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.6e080b7b.min.js"></script>
+      
+      
+    
+  </body>
+</html>

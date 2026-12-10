@@ -1,0 +1,2400 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Hartree-Fock and DFT energies, gradients and Hessians on CPUs and NVIDIA GPUs">
+      
+      
+      
+        <link rel="canonical" href="https://linus.docs.afh.org/0.1/gpu/">
+      
+      
+      
+        <link rel="describedby" href="../llms.txt">
+        
+          <link rel="alternate" type="text/markdown" href="./index.md">
+        
+      
+      
+        <link rel="prev" href="../solvation/">
+      
+      
+        <link rel="next" href="../reference/settings/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.6">
+    
+    
+      
+        <title>GPU - linus</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/classic/main.616b03a6.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,500,500i,700,700i%7CRoboto+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+          <aside class="md-banner md-banner--warning">
+            <div class="md-banner__inner md-grid md-typeset">
+              
+  These docs are for a version other than the latest release.
+  <a href="../.."><strong>Go to the latest release's docs.</strong></a>
+
+            </div>
+            <script>var el=document.querySelector("[data-md-component=outdated]"),base=new URL("..",location),outdated=__md_get("__outdated",sessionStorage,base);!0===outdated&&el&&(el.hidden=!1)</script>
+          </aside>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="linus" class="md-header__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            linus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              GPU
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7M9 21v-1h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1m3-17a5 5 0 0 0-5 5c0 2.05 1.23 3.81 3 4.58V16h4v-2.42c1.77-.77 3-2.53 3-4.58a5 5 0 0 0-5-5"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="./.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../usage/" class="md-tabs__link">
+          
+  
+  Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/settings/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../agents/" class="md-tabs__link">
+        
+  
+  For AI agents
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../changelog/" class="md-tabs__link">
+        
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="linus" class="md-nav__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    linus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guide
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Guide
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Recipes
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../python/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../grids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Grids
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../solvation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Solvation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  GPU
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  GPU
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#building" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Building
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#using-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Using it
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-runs-where" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What runs where
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#precision" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Precision
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sharing-a-gpu" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sharing a GPU
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reproducibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproducibility
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#validating" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Validating
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#performance" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Performance
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python API
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../timings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Timings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Conventions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For AI agents
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Changelog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#building" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Building
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#using-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Using it
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-runs-where" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What runs where
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#precision" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Precision
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sharing-a-gpu" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sharing a GPU
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reproducibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproducibility
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#validating" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Validating
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#performance" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Performance
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="./.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../usage/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Guide
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+
+<h1 id="the-gpu-backend">The GPU backend<a class="headerlink" href="#the-gpu-backend" title="Permanent link">&para;</a></h1>
+<p>linus can run its density-fitted SCF, gradients and the response equations of Hessians and
+polarizabilities, and its integral-direct (<code>jk: "exact"</code>) SCF and gradients, on an NVIDIA GPU, an
+implicit solvent's (PCM, SMD) surface terms included. Everything else runs on the CPU as before,
+and every part that has no device kernels falls back to the CPU on its own, with the reason in
+the result. The GPU results are bitwise reproducible run to run on one device, and they agree with
+the CPU's (<a href="#validating">Validating</a> has the measurements):</p>
+<ul>
+<li>density fitting, to round-off: energies within 4e-12 Eh, gradients within 5e-12 Eh/bohr,
+  Hessians within 5e-11 Eh/bohr²;</li>
+<li>exact J/K (<code>jk: "exact"</code>, which screens primitive quartets on its own): with the same screening
+  on both sides (<code>jk.screening: 1e-14</code>) energies within 1e-11 Eh and gradients within 1e-10
+  Eh/bohr up to 113 atoms (gradients 1.3e-11 at 113 atoms); in larger molecules the energies agree
+  to about 1e-13 of their value (2.0e-9 Eh for a 376-atom urea cluster, 1.0e-9 Eh for 256 water
+  molecules, whose gradients agree within 3.8e-10 Eh/bohr). At the default
+  <code>jk.screening</code> (1e-12) the CPU is the less accurate side: it screens its Coulomb quartets with the
+  exchange's rule at 1e-12, the device's J-engine at 1e-14, so the difference grows with the
+  molecule. Energies agree within about 1e-10 Eh up to 113 atoms in our tests (1.4e-10 Eh for
+  hexacene; 1.4e-9 Eh for the urea cluster, 2.2e-8 Eh for the water cluster); gradients within
+  max(1e-9, 3e-11 natoms) Eh/bohr with s, p and d shells (about 1.5e-11 Eh/bohr per atom; more in
+  dense systems: 4.7e-11 per atom for the water cluster), up to about 4e-9 Eh/bohr with f shells (def2-TZVP
+  transition-metal complexes of 20-30 atoms, about 1.5e-10 Eh/bohr per atom).</li>
+</ul>
+<h2 id="building">Building<a class="headerlink" href="#building" title="Permanent link">&para;</a></h2>
+<p>The GPU backend is the <code>gpu</code> cargo feature, off by default. The Python package with it is on
+PyPI as <code>afh-linus-cuda13</code> (<code>pip install afh-linus-cuda13</code>, instead of the CPU build <code>afh-linus</code>;
+<a href="../python/#installing">python.md</a>); <code>linus.GPU_BUILD</code> is True in it. From source:</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>linus-cli<span class="w"> </span>--features<span class="w"> </span>gpu<span class="w">                         </span><span class="c1"># the linus command</span>
+<span class="nb">cd</span><span class="w"> </span>crates/linus-py<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>maturin<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>--features<span class="w"> </span>gpu<span class="w">               </span><span class="c1"># a Python wheel</span>
+</code></pre></div>
+<p>A wheel built this way is named <code>afh-linus</code> like the CPU build; release builds of the GPU
+wheel first rename the distribution in their copy of the tree with
+<code>python3 tools/cuda13_distribution.py</code>, which makes it <code>afh-linus-cuda13</code>, with the same version.
+Nothing CUDA is needed to build. At run time linus loads, when a calculation first asks for the
+GPU:</p>
+<ul>
+<li>an NVIDIA driver with CUDA 13 support (<code>libcuda</code>);</li>
+<li>the CUDA 13 libraries NVRTC, cuBLAS and cuSOLVER, where the dynamic loader finds them (a
+  CUDA 13 toolkit's <code>lib64</code> on the loader path, or <code>LD_LIBRARY_PATH</code>).</li>
+</ul>
+<p>A machine without them still runs every calculation with <code>backend: "cpu"</code> (the default) or
+<code>"auto"</code>; <code>backend: "gpu"</code> then fails with a <code>backend</code> error that says what is missing.</p>
+<p>The device kernels are compiled at run time (NVRTC) for the card at hand and cached on disk in the
+directory of <code>backend.kernel_cache</code> (<code>off</code>: memory only), by default (<code>auto</code>) <code>$LINUS_GPU_CACHE</code>
+if set (<code>off</code> disables the disk cache), else <code>$XDG_CACHE_HOME/linus/gpu-kernels</code> or
+<code>~/.cache/linus/gpu-kernels</code>. A cached kernel is keyed by its source, the compile options, the GPU
+architecture and the NVRTC version, so the first calculation on a new GPU architecture or CUDA
+toolkit, or with a linus version that changed its kernels, compiles them; later ones, in any
+process, load them. A calculation compiles only the kernels it needs: the integral classes of its
+basis sets, plus the derivative kernels for gradients and Hessians. Each engine's kernels compile
+together on the calculation's <code>threads</code>, at most that many at once in all (fewer when <code>memory_gib</code>
+leaves less than the largest compile it may run, 120-600 MiB, per further compile beside the
+calculation's own need, which counts one: at <code>memory_gib</code> equal to <code>memory.required_gib</code> they
+compile one at a time), so a first run's wait shrinks with <code>threads</code>; with <code>threads: 1</code> (the
+command line's default, and qccompute's for a GPU calculation) they compile one at a time. Nearly all of the time is NVIDIA's assembler (ptxas), and
+it grows with the angular momentum. First runs, B3LYP on a 39-atom molecule (C, H, N, O, F), the
+kernel caches empty, an RTX PRO 6000 with a Zen 5 host (linus 0.1.3 compiled one at a time: about
+the <code>threads: 1</code> column at every thread count; at 16 threads the median of three runs, which agreed
+within 3 %):</p>
+<table>
+<thead>
+<tr>
+<th>first run (s)</th>
+<th><code>threads</code> 1</th>
+<th>4</th>
+<th>8</th>
+<th>16</th>
+<th>cache warm</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>def2-SVP, <code>jk: "df"</code>, energy</td>
+<td>9.3</td>
+<td>6.2</td>
+<td>5.2</td>
+<td>5.3</td>
+<td>2.4</td>
+</tr>
+<tr>
+<td>def2-SVP, <code>jk: "exact"</code>, energy</td>
+<td>49.0</td>
+<td>21.8</td>
+<td>21.3</td>
+<td>21.9</td>
+<td>8.9</td>
+</tr>
+<tr>
+<td>def2-SVP, <code>jk: "exact"</code>, gradient</td>
+<td>134.8</td>
+<td>47.6</td>
+<td>39.8</td>
+<td>37.6</td>
+<td>11.0</td>
+</tr>
+<tr>
+<td>def2-TZVP, <code>jk: "exact"</code>, energy</td>
+<td>300.4</td>
+<td>152.5</td>
+<td>128.5</td>
+<td>118.7</td>
+<td>89.0</td>
+</tr>
+</tbody>
+</table>
+<p>What remains at 16 threads is the longest single kernels (10-25 s each). A gradient's first run
+adds its derivative kernels: 13 s at 16 threads for def2-SVP and 33 s for def2-TZVP (1.4 and 4.9
+minutes one at a time); the def2-TZVP exact gradient's whole first run took 175 s at 16 threads,
+628 s at 1 and 112 s with the cache warm. On an H200 with 16 cores of a Xeon 8470 host the
+def2-TZVP exact energy's first run took 444 s with 0.1.3 and 72 s now (84 s at 8 threads, 24 s
+with the cache warm). The modules depend on the elements, the basis sets, the method and the
+derivative order, not on the molecule's size: a small calculation of the same kind (water for a molecule of first-row
+elements and def2-TZVP) compiles the same kernels and warms the cache for the real ones. NVRTC 13
+also keeps its assembler's output in CUDA's compute cache (<code>~/.nv/ComputeCache</code>,
+<code>CUDA_CACHE_PATH</code>; <code>CUDA_CACHE_DISABLE=1</code> turns it off), so a source compiled before in any
+process assembles in a fraction of the time even when linus's own cache was emptied. For
+debugging, <code>LINUS_GPU_KERNEL_DUMP=&lt;directory&gt;</code> also writes each module's full source as the
+compiler sees it (<code>&lt;key&gt;.cu</code>) and its name and compile options (<code>&lt;key&gt;.json</code>) there, <code>&lt;key&gt;</code> being
+the cache key.</p>
+<p>One compile option depends on the card: on H100/H200 (compute capability 9.x) the three-center
+second-derivative kernels of Hessians are built with ptxas <code>-O1</code>, because ptxas's default <code>-O3</code>
+(CUDA 13.0 and 13.1) builds four of their classes wrongly for sm_90 (wrong Hessians with
+f and g shells, such as def2-TZVP's C-F pairs with the def2-universal-jkfit g functions: 4.9e-4
+Eh/bohr^2 on a 39-atom molecule). It costs these kernels about a third of their time there
+(0.79 to 1.04 s of a 44 s def2-TZVP Hessian). linus-gpu's <code>compile_options</code> names the evidence.</p>
+<p><strong>Containers and cluster jobs: put the cache on persistent storage.</strong> The default directory is
+inside the container's home, which is empty in every new container, so every pod of a cluster job
+compiles the kernels again while the GPU waits. Measured on an NVIDIA H200 (sm_90) with a
+linus 0.1.0 container image and CUDA 13, a B3LYP-D3(BJ)/def2-TZVP gradient with <code>jk: "df"</code> of
+C10H22 (442 functions): 58.5 s in a fresh container, 52.4 s of it in the gradient's setup (<code>timings.grad_2e_shared_setup</code>)
+compiling, and 5.5 s (setup 0.7 s) with a warm cache, in the same or another container. Set
+<code>backend.kernel_cache</code> (or <code>LINUS_GPU_CACHE</code>, its default) to a directory the pods share (a
+shared filesystem works: files are written to a
+temporary name unique to the process, also across containers, and renamed, and one that fails to
+load is recompiled). Before starting many pods at
+once, warm it by running one calculation of each kind the jobs will run (each basis set; energy,
+gradient or Hessian), so they don't all compile the same kernels. The cache's subdirectories are
+created mode 0700, so they are shared by processes of the same user only.</p>
+<h2 id="using-it">Using it<a class="headerlink" href="#using-it" title="Permanent link">&para;</a></h2>
+<p>The <code>backend</code> setting picks the hardware and the <code>precision</code> settings the GPU's arithmetic,
+the same in every front end:</p>
+<table>
+<thead>
+<tr>
+<th>front end</th>
+<th>GPU</th>
+<th>GPU with FP64-emulated exchange</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CLI</td>
+<td><code>--backend gpu</code></td>
+<td><code>--backend gpu --precision emulated</code></td>
+</tr>
+<tr>
+<td>Python (qcdata <code>ProgramInput</code>)</td>
+<td><code>keywords={"backend": "gpu"}</code></td>
+<td><code>keywords={"backend": "gpu", "precision": "emulated"}</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>backend</code>:</p>
+<ul>
+<li><code>kind</code>: <code>cpu</code> (the default), <code>gpu</code>, or <code>auto</code> (the GPU when the build has the feature and a
+  device opens, else the CPU, with the reason in <code>resolved.record.backend.no_device</code>).</li>
+<li><code>devices</code>: <code>[n]</code> for device n (default 0); one device per calculation.</li>
+<li><code>scf_loop</code>: where the SCF's own work runs (orthogonalization, Fock assembly, DIIS,
+  diagonalization). <code>host</code>: the CPU drives the device's Fock builds, and the matrices cross
+  PCIe once per iteration. <code>device</code>: the whole loop on the GPU, with orbitals, densities, Fock
+  matrices and the DIIS subspace on the device (CLI: <code>--set backend.scf_loop=device</code>). <code>auto</code>
+  (the default): <code>device</code>, closed and open shells, on every card.</li>
+<li><code>df_j</code> (expert): the engine of the SCF's density-fitted J. <code>stored</code>: the DF engine's tensor (on
+  the device or streamed from host memory). <code>direct</code>: no stored tensor, J recomputed in every
+  build (J-engine contractions on FP64-rich cards, three-center integrals elsewhere), where J
+  needs no tensor for anything else (<code>jk: "df"</code> with a pure functional, or the J of <code>jk:
+  "rij_cgk"</code>, without an implicit solvent). <code>auto</code> (the default): <code>direct</code> where the tensor would
+  not stay on the device beside the other engines, else <code>stored</code>; <code>resolved.record.backend.j</code>
+  says when <code>direct</code> ran. With <code>jk: "exact"</code> it is an input error.</li>
+<li><code>nuclear_attraction</code> (expert): where the SCF's nuclear attraction V, and a gradient's
+  nuclear-attraction term, are computed with a device open: <code>gpu</code>, <code>cpu</code>, or <code>auto</code> (the default:
+  the GPU when the kept shell pairs times the point charges reach 2e8, large molecules; What runs
+  where, below).</li>
+<li><code>kernel_cache</code>: where the compiled kernels are kept (above): a directory, <code>off</code> (memory only)
+  or <code>auto</code> (the default: <code>$LINUS_GPU_CACHE</code>, else <code>$XDG_CACHE_HOME/linus/gpu-kernels</code>, else
+  <code>~/.cache/linus/gpu-kernels</code>).</li>
+</ul>
+<p><code>precision</code> (Precision below has the details and measurements):</p>
+<ul>
+<li><code>fp64</code>: how the GPU reaches FP64 accuracy in the density-fitted exchange GEMMs. <code>native</code>
+  (synonyms <code>double</code>, <code>fp64</code>): the FP64 units. <code>emulated</code>: the GPU's density-fitted exchange
+  GEMMs (SCF and response) in FP64 emulation on INT8 tensor cores, FP64 accuracy on this data and
+  much faster on cards with little native FP64 throughput. <code>auto</code> (the default): the card's
+  faster of the two, by its compute capability: <code>native</code> on FP64-rich cards (A100, H100/H200,
+  V100, P100) and on the CPU, <code>emulated</code> on the others (RTX and RTX PRO, L40/L4, A40/A10, T4,
+  B200, B300) where an emulation runs: with <code>jk: "exact"</code> (native FP64 J/K) or a pure
+  functional's direct DF-J no family on the device emulates, and <code>auto</code> is <code>native</code>;
+  <code>resolved.settings.precision.fp64</code> says what ran (as <code>resolved.record.backend.precision</code> does)
+  and <code>resolved.reasons["precision.fp64"]</code> why. <code>native</code> is valid wherever a device runs;
+  <code>emulated</code> set where no family on the device can emulate is an input error.</li>
+<li><code>fp32</code>: where FP32 may run outside the SCF loop. <code>off</code>: nowhere, FP64 throughout (VV10's pair
+  sums in FP64 too, and <code>precision.response: auto</code> FP64). <code>auto</code> (the default): linus's validated
+  uses: the single-precision response exchange of large RI Hessians (CPU and GPU), the GPU's CPKS
+  and VV10 kernels in FP32 with it, and VV10's pair sums in double-float on FP64-poor cards (FP64
+  on FP64-rich ones). <code>on</code> (opt-in): also the GPU's XC gradient, CPKS XC kernel, Hessian XC and
+  VV10 gradient products in FP32, and the stored FP32 response exchange operator where it pays;
+  an input error where no family on the device has an FP32 path (a Hartree-Fock gradient, say),
+  as is the shorthand <code>"mixed"</code> there. <code>off</code> is valid wherever a device runs.</li>
+<li><code>response</code>: the arithmetic of the RI response exchange of Hessians: <code>fp32</code> (synonym
+  <code>single</code>), <code>fp64</code> (synonym <code>double</code>) or <code>auto</code> (the default: as <code>fp32</code> says; with <code>fp32: off</code>
+  FP64, else the CPU's single-precision rule, and on the GPU the card's rule, below).</li>
+<li>A string is a shorthand: <code>precision: "fp64"</code> (synonyms <code>native</code>, <code>double</code>) is <code>{"fp64":
+  "native", "fp32": "off"}</code>, FP64 throughout; <code>"emulated"</code> is <code>{"fp64": "emulated"}</code>; <code>"mixed"</code>
+  is <code>{"fp32": "on"}</code>, which leaves the exchange to <code>precision.fp64</code> (on FP64-poor cards its
+  <code>auto</code> emulates it; <code>{"fp64": "native", "fp32": "on"}</code> keeps it in native FP64); <code>"auto"</code> keeps
+  the defaults. A dotted key refines a shorthand (<code>--precision mixed --set
+  precision.fp64=native</code>), and an object sets single keys (Python <code>precision={"response":
+  "fp32"}</code>, CLI <code>--set precision.response=fp32</code>).</li>
+</ul>
+<p>The CPU computes in FP64 except the response exchange (<code>precision.response</code>): with <code>backend:
+"cpu"</code>, <code>precision.fp64: "emulated"</code> and <code>precision.fp32: "on"</code> are refused. <code>device_memory_gib</code>
+(top level) caps the device memory a process uses (Sharing a GPU, below).</p>
+<p>The GPU backend's J/K kernels are density fitting's (<code>jk: "df"</code>, the default), <code>jk:
+"rij_cgk"</code>'s for the SCF (its density-fitted J and the per-build part of its grid-based
+exchange; its gradient runs on the CPU) and, for the SCF and its gradient, the integral-direct
+<code>jk: "exact"</code>: J from a Hermite J-engine and K from
+screened shell quartets (the CPU's pairs, quartet rule and threshold, <code>jk.screening</code>, with the
+GPU's own primitive cut), without a density-fitting tensor, for spherical s, p, d and f shells
+(def2-SVP, def2-TZVP), with the exchange of global and range-separated hybrids (the attenuated
+operator as the CPU's) and with an implicit solvent (the PCM's exact SCF terms on the device
+beside it); the gradient by the J-engine's derivative pass and the derivative quartets with the
+CPU gradient's screening (the CPU's quartets), for global and range-separated hybrids (the
+attenuated operator) with or without an implicit solvent (the PCM's gradient terms on the device
+beside it) and s, p, d and f shells. <code>jk: "rij_snk"</code>, and the Hessians and responses of <code>jk:
+"exact"</code>, stay on the CPU, and only the XC terms move. The exchange's f-shell kernels take the geometry
+of the card's class (256-thread blocks with register tiles on FP64-rich cards such
+as the H200, 128-thread blocks on the others), with the same K bit for bit;
+<code>resolved.record.backend.jk_kernels</code> reports which and why.</p>
+<p>A session opens its device once and keeps it for all its calculations (geometry steps,
+frequencies). Each calculation sets its engines up again (the density-fitting tensor, the
+grid's blocks); that setup is part of the timings below. The density-fitting setup runs on the
+device: the three-center integrals from linus's own kernels (on the CPU only for basis sets they
+do not cover, e.g. Cartesian d shells: <code>resolved.record.df.integrals</code> says <code>cpu</code>, with the reason) and
+the fit with the metric's factor.</p>
+<h2 id="what-runs-where">What runs where<a class="headerlink" href="#what-runs-where" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>part</th>
+<th>on the GPU</th>
+<th>on the CPU</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SCF J/K (<code>jk</code>)</td>
+<td><code>jk: "df"</code>: HF, pure, global and range-separated hybrids (the long-range exchange in Psi4's wK scheme, as the CPU; a pure functional's J without a stored tensor where it would not fit, <code>backend.df_j</code>); <code>jk: "rij_cgk"</code>: the density-fitted J and the compensated grid-based K's builds; <code>jk: "exact"</code>: HF, pure, global and range-separated hybrids with s, p, d, f shells, with or without an implicit solvent (the J-engine and screened quartets, incremental builds as the CPU's; the PCM's exact SCF terms beside them)</td>
+<td><code>jk: "rij_snk"</code>; <code>jk: "exact"</code> with <code>jk.exact_storage: "incore"</code>, g and higher shells or Cartesian d and f; <code>solvent.df: true</code> (the density-fitted PCM's terms ride on the CPU's density-fitted J)</td>
+</tr>
+<tr>
+<td>SCF XC (<code>xc</code>)</td>
+<td>LDA, GGA, meta-GGA, closed and open shells</td>
+<td>-</td>
+</tr>
+<tr>
+<td>VV10 nonlocal correlation of -V functionals (<code>vv10</code>): its energy, SCF potential and gradient (grid response included), on the NLC grid</td>
+<td>always (ωB97M-V, ωB97X-V, B97M-V)</td>
+<td>-</td>
+</tr>
+<tr>
+<td>gradient, two-electron term (<code>gradient_jk</code>)</td>
+<td><code>jk: "df"</code>, range-separated hybrids included; <code>jk: "exact"</code> where its SCF runs on the device (HF, pure, global and range-separated hybrids, with or without an implicit solvent, s, p, d, f shells)</td>
+<td><code>jk: "rij_snk"</code>, <code>jk: "rij_cgk"</code>; <code>jk: "exact"</code> where its SCF's J/K stays on the CPU</td>
+</tr>
+<tr>
+<td>gradient, XC term (<code>gradient_xc</code>)</td>
+<td>always (grid response included)</td>
+<td>-</td>
+</tr>
+<tr>
+<td>Hessian, explicit two-electron terms (<code>hessian_jk</code>): the second derivatives at fixed orbitals (three- and two-center integrals, the RI cross terms) and the derivative Fock matrices of the CPHF right-hand sides</td>
+<td><code>jk: "df"</code>, range-separated hybrids included (the two-center second derivatives' contraction on the host)</td>
+<td><code>jk: "exact"</code></td>
+</tr>
+<tr>
+<td>Hessian, explicit XC terms (<code>hessian_xc</code>): the XC potential's derivatives, the XC energy's second derivative, the grid response</td>
+<td>LDA, GGA and meta-GGA functionals (hybrids and range-separated hybrids included), closed and open shells; the grid response on any partition (the weight derivatives from linus-grid, as the CPU)</td>
+<td>-</td>
+</tr>
+<tr>
+<td>CPHF/CPKS J/K of Hessians and polarizabilities (<code>response_jk</code>)</td>
+<td><code>jk: "df"</code>, range-separated hybrids included</td>
+<td><code>jk: "exact"</code></td>
+</tr>
+<tr>
+<td>CPKS XC kernel (<code>response_xc</code>)</td>
+<td>always</td>
+<td>-</td>
+</tr>
+<tr>
+<td>VV10 in Hessians and polarizabilities (-V functionals, <code>vv10</code>): the CPKS kernel and the explicit terms, on the NLC grid</td>
+<td>the pair sums (the O(n^2) part per perturbation; in the SCF VV10's arithmetic: by default FP64 on FP64-rich cards and double-float on the others, FP64 with <code>precision.fp32: "off"</code>; the CPKS kernel's in FP32 when the device's semilocal CPKS kernel runs FP32, <code>response</code> <code>xc: "fp32"</code>)</td>
+<td>the NLC grid's passes (first-order densities, contractions) and the potential's own terms</td>
+</tr>
+<tr>
+<td>implicit solvent: the surface terms of the SCF and of gradients (<code>pcm</code>)</td>
+<td><code>solvent.scf_terms</code> exact or predicted (the default with density fitting): the surface charges' integrals, the charge solve, the reaction field's Fock matrix and the gradient's integral derivatives</td>
+<td><code>solvent.df: true</code></td>
+</tr>
+<tr>
+<td>the SCF's nuclear attraction V (<code>nuclear_attraction</code>)</td>
+<td>large molecules beside a device J/K: kept shell pairs x point charges at least 2e8 (ubiquitin, 1231 atoms; the device PCM engine's pair x point integrals; within 1e-15 of the CPU's, relative to its largest element)</td>
+<td>below that, and on any device failure</td>
+</tr>
+<tr>
+<td>a gradient's nuclear-attraction term (<code>nuclear_attraction_gradient</code>)</td>
+<td>V's rule (<code>backend.nuclear_attraction</code>, the same work) with a device open: the same engine's derivative pass with the nuclei as its points (within 1e-15 of the CPU's, relative)</td>
+<td>below that, and on any device failure</td>
+</tr>
+<tr>
+<td>one-electron integrals (overlap, kinetic energy; the nuclear attraction of smaller molecules) and their derivatives (the nuclear attraction's of smaller molecules), ECPs, the cavity and SMD's CDS term (<code>solvent</code>), the PCM's Hessian terms (<code>solvent</code>), dispersion</td>
+<td>-</td>
+<td>always</td>
+</tr>
+</tbody>
+</table>
+<p>The SCF loop itself (DIIS, diagonalization) runs on the GPU by default, closed and open shells
+(<code>backend.scf_loop: "auto"</code>); <code>"host"</code> keeps it on the CPU, the matrices
+going to the device and back once per iteration. The device loop runs when its Fock terms do
+(the SCF's J/K on the device: <code>jk: "df"</code>, <code>"exact"</code> or <code>"rij_cgk"</code>; VV10 included) and the algorithm is the default one (no <code>scf.adiis</code>,
+<code>scf.soscf</code> or <code>scf.damping</code>); otherwise the host loop runs, with the reason (<code>scf_loop</code> in
+the fallbacks). An implicit solvent's reaction field runs on the device's own
+buffers in the device loop (with <code>pcm</code> on the CPU, its terms come from the CPU each iteration).
+Where the overlap has degenerate eigenvalues (atoms, linear molecules, any point group with
+degenerate irreducible representations), the device loop takes the host loop's orthogonal basis,
+so that its orbital gradient, on which the SCF's switches decide (<code>scf.g_tol</code>,
+<code>scf.level_shift_until</code>, ...), is the CPU's to rounding: a device eigensolver chooses another basis
+within the degenerate sets. Closed shells then agree with the CPU within the SCF's convergence
+tolerance (the same state at <code>scf.g_tol</code> 1e-9), though not always along its iterations; where a
+degenerate set is partly filled (an open shell, or a closed-shell solution in a half-filled degenerate
+pair such as square H4's) the device's own diagonalization still picks the member of the degenerate
+family, so it can end at another member (up to 1.1e-6 Eh apart in our sweep, or at equal energies
+with permuted forces where the members are symmetry images: IrCl6 2-, 8.7e-4 Eh/bohr; square H4,
+0.2 Eh/bohr). That basis costs one eigendecomposition of the overlap on the CPU (0.05 s at 1000 basis
+functions, 40 s at 10000 on 8 threads; <code>timings.orthogonalizer</code>). Open shells (UHF/UKS) on the
+device loop take the host loop's decisions. The default stability
+probe (<code>scf.stability_probe</code>) and the zero-mode check of open-shell Hessians
+(<code>scf.stability_hessian_check</code>) run on the device: their Hessian-vector products rotate the orbitals,
+build the Fock matrices on the loop's own engines and form the orbital gradient there, and the
+same Davidson iterations as the host loop's decide. When the probe finds no negative mode (the
+usual case) the SCF ends on the device. The closed-shell probe of RKS solutions
+(<code>scf.stability_closed_probe</code>) runs on the device the same way, with UKS-type Fock builds on the
+loop's engines; its eigenvalue agrees with the host loop's and the CPU's. The soft-mode plateau rule (<code>scf.plateau_window</code>)
+applies to the device's iterations. What the host loop does beyond plain DIIS, all rare (a
+negative probe and the analysis and steps that follow, the saddle check, <code>scf.stability: "always"</code>,
+a two-cycle), continues on the host loop: the device loop stops at that iteration and the host
+loop redoes it from the device's state (its orbitals, the lowest-energy iterate, the history)
+and goes on as it would have from the start. When the escalation comes due on the device (DIIS
+stagnated or blew up, or 2/3 of <code>max_iter</code> spent), the device loop hands the state after that step to the
+host loop, which escalates (<code>scf.escalate</code>) from the lowest-energy iterate the device kept, for
+the rest of the same <code>max_iter</code> (the escalation's Newton steps, <code>scf.newton_window</code>, build their
+Hessian-vector products with the same engines). The stability decisions, the records in
+<code>scf.stability</code> and the iteration counts are then those of the host loop.</p>
+<p>The implicit solvent on the GPU keeps the CPU's SCF modes (docs/solvation.md): <code>predicted</code>
+(the default with density fitting: one pass over shell pairs x surface points per iteration,
+the charges predicted from the J build's fit) and <code>exact</code> (two passes). The device always does
+full passes: the CPU's <code>solvent.incremental</code> (passes on the change of the density) does not
+apply. The cavity is built on the CPU; the PCM's matrices are factored on the GPU (Cholesky for
+C-PCM and COSMO, LU for IEF-PCM and SS(V)PE). The density-fitted PCM (<code>solvent.df: true</code>) runs
+on the CPU (<code>pcm</code> in the fallbacks), and so do the PCM's terms of Hessians (<code>solvent: "cpu"</code>).</p>
+<p>Open shells with several stable UHF/UKS solutions can, in knife-edge cases, converge to a
+different one on the GPU than on the CPU: a soft mode amplifies the backends' round-off, and the
+saddle check or the stability step then fires at another iteration (HF+ r2SCAN at the extreme
+preset: the CPU's and the device loop's end on the same minimum by different paths, the GPU's
+host loop on another 1.8e-7 Eh above it). It is deterministic (the same solution every run on
+one device). Compare such energies against the solution's own stability analysis
+(<code>scf.stability: "always"</code>), not against another backend's run. (Before the device loop resumed the
+host loop from its state, its hand-off restarted from the densities and reached other minima
+more often: the L-lactide cation, def2-SVP, UHF 1.8e-5 Eh and ωB97X UKS 3.5e-6 Eh; these now
+agree with the CPU within 3e-12 Eh.)</p>
+<p>With <code>backend: "gpu"</code> (not <code>auto</code>), linus also prints one warning line on stderr when the SCF's
+<code>jk</code> or <code>xc</code> runs on the CPU after all, by rule or at setup (<code>linus: warning: backend gpu: jk
+runs on the CPU: &lt;reason&gt;</code>): a GPU job that quietly becomes a CPU job is easy to miss.</p>
+<p>The density-fitting tensor sets up on the cheapest rung that fits the device memory the engine
+may hold, each counting the tensor, a build's workspace and the exchange arithmetic's (the Ozaki
+scheme's slices where it is the arithmetic). First on the device with the automatic K block (the
+auxiliary functions per exchange block). Then, by their costs per J/K build: on the
+device with the K block shrunk to fit (a multiple of 8, at least 32), and streamed from
+page-locked host memory with the automatic block; the device-resident tensor goes first unless
+even its smallest block would cost more than streaming. Then streamed with the block shrunk; then
+the SCF's host loop and the CPU's J/K. The costs are measured: an extra K block about 0.2 ms
+per build, streaming the tensor about its size over 68 GB/s per build. (u1an39 B3LYP/def2-TZVP on
+an RTX PRO 6000, the 5.49 GiB tensor, 16 builds: on the device 0.154 s per build with the
+automatic block of 496, 0.155 s with 136 and 0.166 s with 40; streamed 0.240 s. At 10 and 12 GB
+caps the SCF's J/K therefore runs on the device with blocks of 40 and 136, 2.5-2.7 s instead of
+3.8 s streamed.) <code>resolved.record.df</code> names the rung (<code>rung</code>, with why and, for a shrunk block,
+the two costs) and the K block (<code>k_block</code>). The K block orders the exchange's sums over the
+auxiliary functions, so a capped device (<code>device_memory_gib</code>, or a busy card) can change the
+result at round-off, as the storage choice can (u1an39/def2-TZVP: the energies of every rung agree
+to 1e-12 Eh). (At a 6 GB cap (5.59 GiB) the tensor fits the device on no rung: streamed with a K
+block of 216, 12.3 s against 36.1 s with the CPU's J/K it fell back to before.)</p>
+<p><code>jk: "exact"</code> is placed by its device memory before any setup: its engine (the packed pairs and
+the exchange's accumulator, sized from the host-side packing, which the setup then takes), a host-loop
+build (a density, its J and K) and the other engines' reserve must fit the device's limit, else the
+SCF's exact J/K runs on the CPU (<code>jk</code> in the fallbacks, with the sizes and the <code>device_memory_gib</code>
+that would hold it). Its setup and its fit before the first iteration can still give way when the
+device runs short then: the CPU's exact J/K (or gradient) takes over where its threads' blocks fit
+<code>memory_gib</code> (else the machine's memory), else the calculation is refused with code <code>host_memory</code>
+and the memory it needs. Its host packing counts in <code>memory.required_gib</code>: a calculation whose packing
+does not fit is refused before any work, with the memory it needs (the packing is made once, when the
+session opens, <code>--plan</code> too; the setup's <code>setup_jk_direct_pack</code> reports its seconds).</p>
+<p>With <code>jk</code> unset (its default, <code>df</code>), a hybrid or Hartree-Fock whose density-fitting tensors fit
+neither the device (the DF engine's storage plan, any rung) nor host memory (the SCF's need with them
+in host memory) runs the device's <code>jk: "exact"</code> instead of being refused: exact J/K, the more accurate
+method, without a tensor. <code>resolved.settings.jk</code> is then that of <code>jk: "exact"</code> set (<code>kind</code>,
+<code>exact_storage</code>, the incremental builds, the screening), and <code>resolved.reasons["jk.kind"]</code> gives the
+two needs and limits. The switch reads only what does not change with the machine's load: the card's
+limit (<code>device_memory_gib</code>, else 95 % of the card's memory) and <code>memory_gib</code> (else the machine's
+memory); one input gets one method on a busy card and an idle one. It switches only where the exact
+J/K can take the calculation: its kernels cover the basis, it fits the card's limit as above, every
+given setting still takes effect with it (<code>precision.response</code>, <code>response.iteration_aux</code>,
+<code>backend.df_j</code> do not) and <code>solvent.scf_terms</code> is not <code>predicted</code> (which needs
+density-fitted J). Otherwise the calculation is refused for its memory as before, and the refusal says
+why the exact J/K could not take it. A switched calculation the device does not hold after all (its
+limit when it opened, 95 % of the memory free then; its setup; its fit before the first iteration)
+is refused with code <code>device_memory</code> (<code>required_gib</code>: the device limit that holds it beside what the
+other engines hold; <code>available_gib</code>: the session's limit), never run as the CPU's exact J/K, which at
+sizes density fitting could not hold would take hours. For the same reason a switched calculation
+whose request has a J/K on the CPU is refused with code <code>host_memory</code> and density fitting's need: a
+Hessian or polarizability (the exact integrals' second derivatives and response J/K are the CPU's), a
+gradient whose basis the device's gradient kernels do not cover. Set <code>jk: "exact"</code> explicitly to run
+those on the CPU. An explicit <code>jk: "df"</code> is never switched.</p>
+<p>Two cases fall back at setup time instead of by rule: a density-fitting tensor that fits
+neither the device on any rung nor, streamed from page-locked host memory, 75 % of <code>memory_gib</code>
+(the CPU's own storage plans take over), and a range-separated response whose tensor does not
+fit the device. Any other device error, and every error after a setup, stops the calculation: out
+of device memory with error kind <code>resource</code> and code <code>device_memory</code> (page-locked host memory that
+cannot be pinned: <code>host_memory</code>; Python <code>linus.ResourceError</code>), a driver fault with kind <code>backend</code>
+(Python <code>linus.BackendError</code>): a calculation never continues on the CPU midway, so its result does
+not depend on the device's load. A setup falls back only out of device memory or in a case its engine does not cover; a
+device factorization that fails numerically (a density-fitting metric that is not positive
+definite, a singular matrix) stops the calculation with error kind <code>numerical</code>, as on the CPU.
+The XC gradient's call counts as its setup (its workspaces are sized only then): when they do
+not fit, the XC gradient runs on the CPU (<code>gradient_xc</code> in the fallbacks). The SCF's J/K builds
+are sized before its first iteration against the memory the other engines left: when they do
+not fit, the device loop gives way to the host loop, and then the J/K to the CPU (<code>scf_loop</code>
+and <code>jk</code> in the fallbacks); the SCF never changes engines between iterations. A build that
+still runs out of device memory (one not known in advance) stops the calculation with error
+kind <code>resource</code>, code <code>device_memory</code>.</p>
+<p><code>resolved.record.backend</code> reports where each part ran and why:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gpu"</span><span class="p">,</span><span class="w"> </span><span class="nt">"device"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"memory_gib"</span><span class="p">:</span><span class="w"> </span><span class="mf">95.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"compute_capability"</span><span class="p">:</span><span class="w"> </span><span class="s2">"12.0"</span><span class="p">},</span><span class="w"> </span><span class="nt">"precision"</span><span class="p">:</span><span class="w"> </span><span class="s2">"double"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"jk"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gpu"</span><span class="p">,</span><span class="w"> </span><span class="nt">"xc"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gpu"</span><span class="p">,</span><span class="w"> </span><span class="nt">"vv10"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"gradient_jk"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gpu"</span><span class="p">,</span><span class="w"> </span><span class="nt">"gradient_xc"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gpu"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"hessian_jk"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cpu"</span><span class="p">,</span><span class="w"> </span><span class="nt">"hessian_xc"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gpu"</span><span class="p">,</span><span class="w"> </span><span class="nt">"response_jk"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cpu"</span><span class="p">,</span><span class="w"> </span><span class="nt">"response_xc"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gpu"</span><span class="p">,</span><span class="w"> </span><span class="nt">"scf_loop"</span><span class="p">:</span><span class="w"> </span><span class="s2">"device"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"one_electron"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cpu"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pcm"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"solvent"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"dispersion"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"fallbacks"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">  </span><span class="p">{</span><span class="nt">"kernel"</span><span class="p">:</span><span class="w"> </span><span class="s2">"hessian_jk"</span><span class="p">,</span><span class="w"> </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"jk exact: the four-center second derivatives and the response J/K have no device kernels (jk df has them)"</span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="nt">"kernel"</span><span class="p">:</span><span class="w"> </span><span class="s2">"response_jk"</span><span class="p">,</span><span class="w"> </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"jk exact: the four-center second derivatives and the response J/K have no device kernels (jk df has them)"</span><span class="p">}]}</span>
+</code></pre></div>
+<p>(r2SCAN frequencies with <code>jk: "exact"</code>, <code>backend: "gpu"</code> and <code>precision: "fp64"</code>: the SCF's J/K
+and the XC families on the device, the exact integrals' second derivatives and responses on the CPU; with <code>jk: "df"</code> every family runs on the
+device and <code>fallbacks</code> is empty; a -V functional's energy or gradient reports <code>vv10: "gpu"</code>;
+<code>precision</code> is the device's arithmetic: <code>emulated</code> where an FP64 emulation ran (the exchange or
+the fit; not <code>jk: "exact"</code>'s J/K), else <code>mixed</code> with <code>precision.fp32: "on"</code>, else <code>double</code>. At
+the default <code>precision.fp64: "auto"</code>, <code>resolved.settings.precision.fp64</code> reports what ran, the
+same as <code>precision</code>, and <code>resolved.reasons["precision.fp64"]</code> why.)
+<code>resolved.record.df</code> describes the SCF's density-fitting tensor:
+<code>storage</code> is <code>device</code> or <code>host_streamed</code> on the GPU. The timings keep their names (<code>jk</code> with its
+J/K parts <code>jk_j</code>, <code>jk_k</code>, <code>jk_shared</code>, <code>xc</code>, <code>grad_2e</code>, <code>grad_xc</code>, <code>hess_cphf</code>, ...); the GPU adds
+its setups (<code>setup_jk</code>, <code>setup_kernels</code> (the SCF's J/K setup's kernels compiled after the host's
+setup, with <code>threads</code> 2 or more: a first run's compile, about 0 with the kernel cache warm; their
+count is the resource <code>jk_setup_kernels_compiled</code>), <code>setup_xc</code>, <code>setup_vv10</code>,
+<code>grad_2e_shared_setup</code>, <code>grad_xc_setup</code>, <code>hess_cphf_setup_xc</code>) and its engines' device phases;
+<a href="../timings/">timings.md</a> lists every key, and how the J and K seconds of each device engine are
+told apart.</p>
+<h2 id="precision">Precision<a class="headerlink" href="#precision" title="Permanent link">&para;</a></h2>
+<p>Three settings decide the arithmetic (the <code>precision</code> group, Using it above): <code>precision.fp64</code>,
+how the GPU reaches FP64 accuracy in the exchange GEMMs (native or emulated); <code>precision.fp32</code>,
+where FP32 may run outside the SCF loop (<code>off</code>, linus's validated uses at <code>auto</code>, or the opt-in
+<code>on</code>); and <code>precision.response</code>, the arithmetic of the response exchange.</p>
+<ul>
+<li>FP64 accuracy by default, everywhere (VV10's pair sums in double-float on FP64-poor cards,
+  below).
+  <code>precision.fp64: "auto"</code> (the default) picks the card's faster FP64-quality arithmetic from its
+  compute capability, a fixed rule, so a card's results do not depend on a
+  timing:</li>
+<li><code>native</code> where native FP64 is faster: cards whose INT8 tensor cores run at most about 32x
+    their FP64 rate (A100: 8.0, H100/H200: 9.0) or that have none (V100, P100). On an H200
+    the exchange per call is 1.2-1.9x faster in FP64 than emulated (ts61, ts113 TZVP);</li>
+<li><code>emulated</code> (below) where emulation is faster: the cards with FP64 at 1/32-1/64 of FP32
+    (RTX and RTX PRO, L40/L4, A40/A10, T4: INT8 about 500x FP64; on the RTX PRO 6000 the
+    exchange per call is 5.6-7.6x faster and a TZVP SCF about 2x), and B200 (sm_100: INT8 about
+    112x FP64; extrapolated from the two measured cards, not measured), B300, Thor, GB10.</li>
+<li><code>resolved.settings.precision.fp64</code> reports the choice and <code>resolved.reasons["precision.fp64"]</code>
+    why, e.g. <code>"auto: emulated (compute capability 12.0: INT8 tensor cores about 500x FP64; FP64
+    emulation on INT8 tensor cores is faster than native FP64 here, at FP64 accuracy)"</code>.
+    <code>native</code> set explicitly is used on every card, <code>emulated</code> on every card where a family that
+    can emulate runs on the device (the density-fitted exchange and fit; elsewhere it is an input
+    error), and <code>auto</code> resolves to <code>native</code> where none ran there. Energies of
+    <code>emulated</code> stay within about 3e-12 Eh of <code>native</code> with the same iterations, so the defaults
+    of two cards agree to round-off.</li>
+<li><strong>VV10's pair sums</strong> (-V functionals) follow the card class, as the exchange does
+  (<code>precision.fp32: "auto"</code>, the default): native FP64 on FP64-rich cards (H100, H200, A100;
+  on an H200 3.2x faster than double-float: the u1an39/def2-TZVP ωB97M-V pair kernel 27 against
+  86 ms per SCF call), and on cards with little FP64 throughput double-float arithmetic: each
+  value the unevaluated sum of two FP32 numbers (about 46 bits), each point's sums added in FP64
+  in a fixed order. A pair costs one division and about 25 operations, so there the FP32 units
+  do it several times faster (on the card below 6.5x native FP64, which there runs slower than 8
+  CPU cores). A precision study found double-float FP64-equal: on 55 -V cases (water,
+  L-lactide, the 39-atom anion; ωB97M-V, ωB97X-V, B97M-V; closed and open shells; energies,
+  gradients, the device loop, C-PCM) the energies are within 2.7e-12 Eh of the CPU backend with
+  the same SCF iterations and within 4.3e-12 Eh of native FP64 pair sums (VV10's energy within
+  2.3e-14 Eh), the gradients as close to the CPU's as with FP64. <code>precision.fp32: "off"</code> (as in
+  <code>precision: "fp64"</code>) runs them in native FP64 on every card, <code>"on"</code> in double-float (the
+  gradient's in FP32); <code>resolved.record.backend.vv10_arithmetic</code> reports which (e.g.
+  <code>{"scf": "fp64", "gradient": "fp64"}</code> on an H200, <code>"df64"</code> on an RTX PRO 6000) and
+  <code>resolved.record.backend.arithmetic</code> why. Each arithmetic computes the same bits on every card
+  of its class (IEEE-rounded operations only, no atomics, a fixed order); see
+  <a href="#reproducibility">Reproducibility</a>.</li>
+<li><code>precision.fp64: "emulated"</code>: the density-fitted exchange GEMMs of the SCF, of the
+  CPHF/CPKS responses and of a Hessian's explicit terms (the exchange part of the derivative
+  Fock matrices) run in FP64 emulation on the card's INT8 tensor cores (the Ozaki scheme:
+  each value cut into 7 signed 8-bit slices, 55 bits relative to the largest value it is
+  multiplied with, the slice products summed exactly in integers). The density-fitting tensor
+  is sliced once per calculation when its sliced copy fits the device beside the other
+  engines; otherwise each build slices the parts it streams. The exchange matrices stay within
+  2e-14 (relative) of FP64 and the energies within 2e-12 Eh, with the same SCF iterations and
+  convergence history even at tight thresholds: the emulation has a fixed precision, so it is
+  smooth in the density, and it is bitwise reproducible run to run.</li>
+<li>The density-fitting setup's fit (the triangular solve with the metric's Cholesky factor,
+    most of the setup) runs on the INT8 tensor cores too: blocked, every product an Ozaki GEMM,
+    the diagonal blocks refined once, so it keeps the triangular solve's accuracy (the SCF's
+    Coulomb and exchange energies equal the FP64 fit's to 1e-13 Eh). It is FP64 when its
+    workspace (about 1 GiB at 2155 functions) does not fit the device, with the reason.</li>
+<li>When the emulation cannot be set up (device memory, a card or library without INT8 GEMMs)
+    it falls back at setup to cuBLAS's own FP64 emulation (55-bit fixed mantissa), and then to
+    FP64 (the Hessian's terms directly to FP64). <code>resolved.record.backend.emulation</code> reports, per
+    family (<code>jk</code>, <code>response_jk</code>, <code>hessian_jk</code>), what ran and why, and for <code>jk</code> the fit's tier:
+    <code>[{"kernel": "jk", "scheme": "ozaki", "bits": 55, "presliced": true, "fit": {"scheme":
+    "ozaki", "bits": 55}}]</code>.</li>
+<li>It pays for TZVP-size molecules and up; on small ones it is about as fast as FP64.</li>
+<li>A response whose exchange runs on the stored operator (below) emulates the operator's
+    setup with cuBLAS's 55-bit emulation instead (<code>"scheme": "cublas"</code> for <code>response_jk</code>, with
+    the reason); its large, square GEMMs gain 2.5x there, and the Ozaki planes would sit unused.</li>
+<li>The XC terms stay in FP64 under <code>emulated</code>: their products are small (one per grid
+    batch), where emulation costs time. The CPKS kernel follows <code>precision.response</code> (below);
+    where it runs in FP64, its two large GEMMs per 512-point block (P = F A, dV = F^T Z) run in
+    the Ozaki scheme (<code>resolved.record.backend.response</code>'s <code>xc: "emulated"</code>): 1.5-1.6x per product
+    (u1an39/def2-TZVP 4.50 -&gt; 2.79 s), within 5e-14 of FP64.</li>
+<li><code>precision.fp32: "on"</code> (opt-in, never the default; the shorthand <code>precision: "mixed"</code>): the
+  XC gradient's, the CPKS XC kernel's and the Hessian XC terms' potential-derivative products in
+  FP32 (each grid batch, at most 256 points or its functions, summed in FP32; the batches in
+  FP64), where a precision study found the errors at least 10x below the default grids' own:
+  gradients within 3e-8 Eh/bohr of FP64 (over 500x below the grid's error), frequencies within
+  2e-4 cm⁻¹ (u1an39 and ts61 B3LYP/def2-SVP Hessians: over 1000x below the grid's error, linus:3
+  against linus:4). On this card the FP32 CPKS kernel is about 9x faster than in FP64, the XC
+  gradient about 1.8x and the Hessian's XC terms about 2.3x. The VV10 gradient's pair sums run in
+  FP32 too (each tile of 128 pairs summed in FP32, the tiles in FP64; the SCF's stay
+  double-float): on -V gradients it is within 4e-8 Eh/bohr of FP64 pair sums (VV10's own part
+  about 1e-10), at least 130x below the NLC grid's own error (linus:1 against PySCF level 4), and
+  its pair kernel is about 5x faster than double-float. SCF energies and iterations are those of
+  the default <code>precision.fp32: "auto"</code> (the SCF loop is untouched), and <code>precision.response</code>
+  decides the response J/K as usual, except below.</li>
+<li><strong>The exchange GEMMs follow <code>precision.fp64</code></strong>: <code>precision.fp32: "on"</code> takes the card's
+    choice there, so on FP64-poor cards at the default <code>precision.fp64: "auto"</code> it runs with the
+    emulated exchange. Before the precision settings were split, <code>mixed</code> kept the exchange in
+    native FP64; that is <code>precision: {"fp64": "native", "fp32": "on"}</code> now, and the <code>mixed</code>
+    measurements on this page were taken with it.</li>
+<li>Where the response runs single precision (<code>precision.response: fp32</code>, or <code>auto</code> where the
+    CPU's rule runs single precision), <code>precision.fp32: "on"</code> runs its exchange on a <strong>stored
+    operator in FP32</strong> (setup in FP32 sums over blocks of 256 auxiliary functions added in
+    FP64, half the FP64 operator's bytes, streamed from host memory as far as needed; else the
+    FP32 exchange through the tensor). Against FP64 its Hessians lie within 2.7e-7 Eh/bohr² and
+    4.4e-4 cm⁻¹ (la18 and u1an39, B3LYP and ωB97X-D3BJ, RKS and UKS; 2-3.5x the FP32 tensor
+    exchange's, still far below the grid's error); a ts61/def2-TZVP product takes 1.25 s instead
+    of 13.6 s (setup 13 s).</li>
+<li>Measured and not offered: an FP32 potential (densities and E_xc kept in FP64) changed SCF
+    energies by at most 1.4e-11 Eh in 40 of 41 test cases (a slow open-shell SCF stopped
+    3.8e-6 Eh away at the default thresholds) but made the SCF take 1-6 more iterations on
+    TZVP-size molecules, which cost more than it saved; full FP32 XC (FP32 densities too)
+    changes E_xc at first order, by as much as the grid error itself on small molecules.</li>
+<li><strong>A Hessian's response exchange on a stored operator.</strong> K is linear in the response's
+  first-order orbitals, so per spin channel it is one (n o) x (n o) matrix (n functions, o
+  occupied orbitals), built once and then applied to all perturbations as GEMMs. Each CPKS
+  iteration's exchange then costs 35-75x less than through the density-fitting tensor
+  (range-separated hybrids no more than global ones), for a one-time setup of a third to half
+  an iteration's former cost and (n o)²/2 doubles of device memory: 13 GiB for a 39-atom anion
+  with def2-SVP (483 functions), 41 GiB for a 61-atom molecule (666 functions), 61 GiB for the
+  anion with def2-TZVP. linus builds it only when the products pay for it (a Hessian's 3N
+  perturbations; a polarizability's three only for small molecules). Its device memory is
+  granted at the response's setup, where the decision is made, and the operator is built at
+  the first product within it, so the Hessian's other device work in between cannot change
+  the decision (<code>operator_granted_gib</code> in <code>resolved.record.backend.response</code>; the DF gradient's
+  and Hessian's, the XC gradient's and Hessian's workspaces and the PCM's surface matrices are
+  granted the same way, an engine that holds more at once than its grant recorded in
+  <code>resolved.record.backend.plan_violations</code>). An IR run's
+  electric-field response, which needs the same exchange of the same orbitals, runs on the
+  Hessian's operator, kept alive past the Hessian (when it is FP64; not after <code>auto</code>'s FP32
+  fallback): 750 -&gt; 145 ms per field iteration's exchange for the 39-atom anion. It is stored in chunks
+  of whole orbitals (1 GiB): as many as fit beside the other engines stay on the device, and
+  with <code>precision.response: "fp64"</code> (or where <code>auto</code> finds the streamed operator the cheaper
+  path, below) the rest go to page-locked host memory (at most 60% of
+  <code>memory_gib</code>, else of the machine's or the container's memory) and are copied back to the
+  device in every product on a second stream, behind the products of the chunks before them.
+  A 61-atom molecule with def2-TZVP (1343 functions) needs 167 GiB, 115 GiB of them in host
+  memory on a 96 GB card: its products take 12.9 s (all 183 perturbations) whether 113 or all
+  167 GiB stream over PCIe (57 GB/s each way on this card), against ~357 s through the tensor,
+  and its FP64 Hessian takes 628 s instead of 2548 s. The products are bitwise the same with
+  any split between device and host. Where the operator does not fit (not even with the host
+  part), the exchange runs through the tensor, with the reason. Its results agree with the
+  tensor path to round-off (the products within 1e-14, relative). Its products always run in
+  FP64; its setup in FP64, or in cuBLAS's FP64 emulation (55 bits) with <code>emulated</code>.</li>
+<li><code>precision.response</code> on the GPU (Hessians, frequencies, IR spectra; polarizabilities always
+  run in double precision):</li>
+<li><code>fp64</code>: FP64 throughout (the exchange on the operator, on the device and in host memory
+    as far as needed, else the tensor; the CPKS XC kernel in FP64).</li>
+<li><code>fp32</code>: the exchange GEMMs in FP32 through the tensor (J in FP64) and the CPKS XC
+    kernel's products in FP32, as <code>precision.fp32: "on"</code> runs them. The GPU's single-precision
+    Hessians stay within the CPU single-precision mode's errors (about 1e-8 Eh/bohr²). (The FP32
+    stored operator, 2-3.5x further from FP64, runs only with <code>precision.fp32: "on"</code>.)</li>
+<li><code>auto</code> (the default): with <code>precision.fp32: "off"</code> FP64 throughout, as <code>fp64</code>. Otherwise,
+    where the CPU's rule runs single precision (a large exchange, at the default <code>response.tol</code>;
+    la18-size molecules and up), the GPU runs the CPKS XC kernel in FP32 (its frequency errors,
+    at most 5.8e-5 cm⁻¹ in the precision study, are far below the grid's).
+    Its exchange takes, on cards with little FP64 throughput, <strong>the path a cost model estimates
+    cheaper</strong>: the stored operator in FP64 (its setup in cuBLAS's emulation under
+    the card's <code>precision.fp64</code> default, emulated; on the device, or streamed from host memory as
+    far as it does not fit) or FP32 through the tensor in every product. Both are far more
+    accurate than the response needs: against the operator, the FP32 exchange moves Hessians by
+    1e-8 to 5e-8 Eh/bohr² and frequencies by 2e-5 to 1.1e-4 cm⁻¹ with def2-SVP (la18, the
+    39-atom anion, ts61), 1.8e-7 Eh/bohr² and 6.9e-4 cm⁻¹ for the anion with def2-TZVP, inside
+    the CPU default's own error. Where the CPU runs double precision (a small exchange, or <code>response.tol</code> set below what
+    single precision reaches, 1e-6), FP64 throughout. On devices with full FP64 throughput (A100,
+    H100/H200: compute capability 8.0, 9.0) <code>auto</code> stays FP64 throughout, with the FP64 operator
+    streamed beyond the device as for <code>fp64</code> (on an H200 a ts61/def2-TZVP product takes 1.4 s
+    with 70 of its 167 GiB in host memory). The CPU keeps its own rule and FP64 kernel.</li>
+<li>
+<p><strong>The cost model</strong> estimates each path's seconds from quantities known before the solve:
+    the operator's setup and product flops and the tensor path's product flops (from the
+    functions, auxiliary functions and occupied orbitals per spin, and the range-separated
+    exchange's second operator), the operator's bytes on the device and in host memory, six
+    products of the 3N perturbations over the CPKS (5.7-6.4 measured), and with IR intensities
+    (<code>--ir</code>) the electric-field solve's 12-13 products of three perturbations, which the
+    operator serves too while after the FP32 exchange the field solve takes its own FP64 J/K
+    through the tensor. The rates (FP64 GEMMs 1.46 TFLOP/s, the emulated setup 3.8, the FP32
+    tensor products 34.3, a three-column product on the operator 100 GB/s, PCIe 50 GB/s) were
+    measured on the RTX PRO 6000 and are scaled to another card by its multiprocessors, clock and
+    class (FP32 and FP64 units per multiprocessor): a fixed function of the device, so a card's
+    choice never depends on a timing, and a B200 (FP32 only twice its FP64) always keeps the
+    operator. On the RTX PRO 6000 (B3LYP, the defaults otherwise):</p>
+<table>
+<thead>
+<tr>
+<th>Hessian</th>
+<th>exchange: operator / FP32 tensor (s)</th>
+<th>whole run: before / after (s)</th>
+<th>auto now</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>la18/def2-SVP</td>
+<td>0.17 / 0.12</td>
+<td>2.94 / 2.83</td>
+<td>FP32 tensor</td>
+</tr>
+<tr>
+<td>u1an39/def2-SVP</td>
+<td>7.8 / 6.2</td>
+<td>28.4 / 27.0</td>
+<td>FP32 tensor</td>
+</tr>
+<tr>
+<td>u1an39/def2-SVP with IR intensities</td>
+<td>9.8 / 13.3 (with the field solve's)</td>
+<td>32.9 / 33.2 (the same path, bitwise)</td>
+<td>operator</td>
+</tr>
+<tr>
+<td>ts61/def2-SVP</td>
+<td>32.6 / 31.9</td>
+<td>98.0 / 98.9 (a tie: within the runs' spread)</td>
+<td>FP32 tensor</td>
+</tr>
+<tr>
+<td>u1an39/def2-TZVP</td>
+<td>29.3 / 20.3</td>
+<td>87.2 / 79.1</td>
+<td>FP32 tensor</td>
+</tr>
+<tr>
+<td>ts61/def2-TZVP (operator streamed)</td>
+<td>138 / 95</td>
+<td>369.5 (FP32 tensor before too)</td>
+<td>FP32 tensor</td>
+</tr>
+</tbody>
+</table>
+<p><code>resolved.record.backend.response</code> records the choice (<code>exchange</code>), the two estimates
+(<code>estimate_s</code>) and the reason, e.g. <code>"auto: the FP32 exchange through the tensor (estimated
+5.5 s against 6.6 s on the stored exchange operator in FP64), the CPKS kernel in FP32"</code>. An
+IR run's field solve reuses the Hessian's J/K only when it ran on the operator; after the
+FP32 exchange it builds its own in double precision, as before.
+  - The GPU solves the response in one level (no cheaper iteration J/K), so
+<code>resolved.record.response.two_level</code> is false.
+- <strong>The electric-field response of polarizabilities and IR spectra</strong> (three perturbations,
+  10-15 iterations; FP64 J/K and kernel at any <code>precision.response</code>) runs its XC kernel on
+  2048-point blocks with P = F A of every component and keeps the kernel's
+  perturbation-free part (collocation, Phi = F C) on the device across the iterations where it
+  fits; the Hessian's CPKS kernel keeps its 512-point blocks. On an RTX PRO 6000
+  (B3LYP/def2-SVP, FP64) a field iteration's kernel takes 55 ms for L-lactide (205 ms before)
+  and 494 ms for the 39-atom anion (800 ms), and an IR run's field response 0.68 s (2.65 s) and
+  8.3 s (21.0 s) with the Hessian's operator; at the card's <code>auto</code> (FP64 emulation, the large
+  GEMMs in the Ozaki scheme) L-lactide's takes 0.42 s (2.60 s). VV10's kernel (-V functionals)
+  adds to it.
+- <code>resolved.record.backend.response</code> reports each response's device arithmetic and why: e.g.
+  <code>[{"purpose": "hessian", "jk": "emulated", "exchange": "operator", "operator_gib": 13.3,
+  "estimate_s": {"operator": 8.3, "tensor": 11.8}, "xc": "fp32", "reason": "auto: the stored
+  exchange operator in FP64 (estimated 8.3 s against 12 s for the FP32 exchange through the
+  tensor), the CPKS kernel in FP32"}, {"purpose": "polarizability", "jk": "emulated",
+  "exchange": "operator", "operator_gib": 13.3, "xc": "emulated", "reason": "the hessian's
+  response J/K in double precision, kept for these products"}]</code> for an IR run on an RTX PRO 6000
+  (a standalone polarizability: its own J/K, <code>"reason": "polarizability: double precision"</code>).
+  <code>jk</code> is <code>fp64</code>, <code>fp32</code> or <code>emulated</code> (the tier in <code>emulation</code>), <code>exchange</code> is <code>operator</code> (with
+  <code>operator_gib</code>, and <code>operator_host_gib</code> for its part in host memory) or <code>tensor</code> (with
+  <code>operator_note</code> when the operator would have paid but did not fit), <code>estimate_s</code> the cost
+  model's seconds where <code>auto</code> weighed the two paths, <code>xc</code> is <code>fp64</code>, <code>emulated</code> or <code>fp32</code>.
+  A Hessian's <code>solver</code> says where the CPHF/CPKS solver's own algebra ran: <code>gpu</code> (the subspace,
+  its products and the residuals on the device, beside the products) or <code>cpu</code> with the reason in
+  <code>solver_note</code> (its subspace would take more than a quarter of the device memory free at the
+  response's setup, or outgrew the device and was solved again on the host).</p>
+</li>
+</ul>
+<h2 id="sharing-a-gpu">Sharing a GPU<a class="headerlink" href="#sharing-a-gpu" title="Permanent link">&para;</a></h2>
+<p>Several linus processes can run on one card at once (validation shards, job-runner tasks):
+small calculations use a few GB each and leave most of the card idle, so 4-8 of them per card
+give 2-3x the throughput. Each process plans its engines'
+storage against 95 % of the device memory free when it opens the device, so set
+<code>device_memory_gib</code> to cap it per process (its default comes from the environment,
+<code>LINUS_GPU_MEMORY_GIB</code>, in GiB), e.g. 7.45 GiB (8 GB) for 8-16 small processes per card;
+<code>resolved.record.backend.device</code> reports <code>memory_limit_gib</code> (what the process plans against) and
+<code>memory_cap_gib</code>. A setup that does not fit the cap falls back to the CPU with its reason in
+<code>resolved.record.backend.fallbacks</code>, as any out-of-memory setup does (an implicit solvent in the
+predicted mode then follows the J/K to the CPU); the result then agrees with the device's to
+round-off, as the CPU's does. With <code>jk</code> unset the cap also enters the automatic switch (above): a
+hybrid or Hartree-Fock whose density-fitting tensors fit neither the cap nor host memory runs the
+device's <code>jk: "exact"</code> instead of density fitting, another method's result; set <code>jk</code> where results
+must not depend on the cap. The explicit XC terms of
+Hessians size their accumulators to the memory left instead (more passes over the grid, the same
+bits). The engines' device
+reserves take at most a quarter of the limit each (the response's exchange workspace, the memory
+its stored operator and the Ozaki exchange's pre-sliced planes leave free; else 8 GiB, 6 GiB and
+the larger of 8 GiB and a tenth of the limit), so a calculation that fits the cap takes the same
+path as without it. Hessians need the most: for the 39-atom anion of the validation (def2-SVP,
+483 functions, 2738 auxiliary) the stored FP64 exchange operator takes 13.3 GiB (26.5 GiB for
+its open-shell cation's two spins) and the explicit terms' exchange 12.6 GB, so a cap of 32 GB
+(29.8 GiB; 44 GB, 41.0 GiB, for the open shell) keeps both on the device as without a cap. Under
+less the response's exchange runs on the operator streamed from host memory or through the
+tensor in FP32 (<code>precision.response: auto</code>, by its cost model; with <code>fp64</code> the operator streams)
+and, under 8 GB (7.45 GiB), the explicit terms on the CPU (<code>hessian_jk</code> in the fallbacks), 2x
+slower, the Hessian within 3e-8 au.</p>
+<h2 id="reproducibility">Reproducibility<a class="headerlink" href="#reproducibility" title="Permanent link">&para;</a></h2>
+<p>GPU results are bitwise identical run to run on one device with the same driver and libraries,
+and do not depend on the number of host threads: every device kernel has one writer per
+output or sums in fixed point, cuBLAS runs in a fixed configuration, and the host parts are
+order-independent. They are not bitwise equal to the CPU's: they agree to round-off.</p>
+<p>The grid is the CPU's: the device computes the partition weights of PySCF's (Becke) grids with
+the CPU's operations, but per point only for the atoms whose cell function can matter. The
+others, each below 2^-100 (8e-31) of the sum of the cell functions by a rigorous bound, are left
+out of that sum. A weight can therefore differ from the CPU's only where those terms change the
+sum's last bit (none did in the tests, up to 376 atoms); far inside every tolerance below. The
+gradient's weight derivatives (the grid response) likewise leave out, per group of points, the
+atoms whose cell functions are negligible there: each left-out term is below 3.4e-18 |f w| / N
+(f the XC energy density, w the point's atomic quadrature weight before partitioning, N the
+atoms) by a rigorous bound, the guarantee of the screen it replaced; gradients agree with the
+CPU's to round-off.</p>
+<p>Across cards, the defaults (<code>precision: "auto"</code>) are chosen per card class, so bits are shared
+only within a class: FP64-rich cards (H100, H200, A100) run the exchange in native FP64 and
+VV10's pair sums in FP64, FP64-poor cards (RTX, RTX PRO, L40) the exchange in FP64 emulation
+and VV10 in double-float. Two cards of different classes agree to round-off (energies within
+about 3e-12 Eh with the same iterations), not bitwise. Within a class, two cards give the same
+bits only with the same architecture, multiprocessor count, driver and libraries (cuBLAS chooses
+its kernels per architecture; the generated kernels are compiled per architecture; the XC
+gradient's weight derivatives group their sums by the multiprocessor count, and <code>jk: "exact"</code>'s
+exchange gradient splits its launches by it). <code>precision: "fp64"</code>
+(native FP64 everywhere) removes the class difference but not the architecture's.</p>
+<h2 id="validating">Validating<a class="headerlink" href="#validating" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>linus-cli<span class="w"> </span>--features<span class="w"> </span>gpu
+python3<span class="w"> </span>reference/validate_gpu.py<span class="w"> </span>--linus-bin<span class="w"> </span>target/release/linus<span class="w">            </span><span class="c1"># the whole matrix (468 cases)</span>
+python3<span class="w"> </span>reference/validate_gpu.py<span class="w"> </span>--cases<span class="w"> </span><span class="s1">'la18.*'</span><span class="w"> </span>--prefix<span class="w"> </span><span class="s1">'taskset -c 0-7'</span><span class="w">    </span><span class="c1"># a subset, pinned</span>
+<span class="nv">LINUS_GPU_REQUIRED</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--profile<span class="w"> </span>test-fast<span class="w"> </span>-p<span class="w"> </span>linus<span class="w"> </span>--features<span class="w"> </span>gpu<span class="w"> </span>--test<span class="w"> </span>gpu<span class="w">   </span><span class="c1"># the Rust tests</span>
+<span class="nv">LINUS_GPU_REQUIRED</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--profile<span class="w"> </span>test-fast<span class="w"> </span>-p<span class="w"> </span>linus-gpu<span class="w"> </span>--features<span class="w"> </span>gpu<span class="w">          </span><span class="c1"># the engines</span>
+</code></pre></div>
+<p><code>reference/validate_gpu.py</code> runs each case with <code>--backend cpu</code> and <code>--backend gpu</code> of the same
+binary and checks energies (1e-10 Eh, same SCF iterations), gradients (1e-9 Eh/bohr; <code>jk: "exact"</code>'s
+with <code>jk.screening</code> 1e-14 on both sides, 1e-10, the device's arithmetic alone), Hessians
+(1e-10 Eh/bohr², same CPHF iterations; one slow UHF case, la18 HF UKS, 2e-10), frequencies (1e-6
+cm⁻¹), polarizabilities (1e-8 au), dipole derivatives (1e-8 au) and IR intensities (1e-8 of the
+largest), <code>resolved.record.backend</code> (placement and fallbacks) and, for marked cases, bitwise
+reproducibility of a second GPU run. With f shells (def2-TZVP) the default 1e-12 would be the
+larger error: the CPU's own J screening (it takes the exchange's quartet rule) moves its gradient
+by about 2e-9 Eh/bohr (u1an39 B3LYP: 2.0e-9 from its own at 1e-14, the device's 3.1e-10 from its
+own), while the two at 1e-14 agree to 1.8e-11. Without a device the Rust tests skip unless
+<code>LINUS_GPU_REQUIRED=1</code>. The GPU side pins <code>precision: "fp64"</code> and <code>scf_loop: "host"</code> unless a
+case names another (the <code>*.emu.*</code> cases <code>precision.fp64: "emulated"</code>, the <code>*.dloop.*</code> cases the
+device loop; the <code>*.default.freq</code> cases pin only <code>precision.fp64: "native"</code>, so that their
+response keeps its default), so every card checks the same arithmetic; the <code>*.auto.*</code> cases keep
+the defaults and check what <code>auto</code> chose for the card.</p>
+<p>The <code>*.default.freq</code> cases keep the default <code>precision.response</code> (<code>auto</code>) on both backends and are
+held to the default-precision bars: frequencies within 3e-3 cm⁻¹, IR intensities within 1e-3 of
+the largest and Hessians within 1e-6 Eh/bohr² of the CPU's default, and, the device's own error,
+frequencies within 3e-4 cm⁻¹ and Hessians within 1e-7 Eh/bohr² of the CPU's FP64 response. The
+first bar covers the CPU default's two-level single-precision response, the larger error by far
+(L-lactide cation ωB97X-D3BJ: 2.0e-3 cm⁻¹ from FP64 on its 629i mode; the C library's <code>erf</code>
+rounding moves it by ~4e-4 cm⁻¹); the GPU's default is within 8.9e-5 cm⁻¹ of FP64 there on an
+RTX PRO 6000 (its FP32 CPKS kernel) and within 1e-7 cm⁻¹ on an H200.</p>
+<p>The dipole derivatives (and IR intensities) are stationary in the CPHF/CPKS response, as the
+Hessian is: their error is quadratic in the residual, so the backends' different round-off in
+the solve no longer shows up there (water, L-lactide and the 39-atom anion, B3LYP and
+ωB97X-D3BJ, FP64 and emulated: dipole derivatives within 4.7e-10 au, IR intensities within
+7.7e-10 of the largest; when they were linear in the residual, up to 2.9e-7 au). One check
+follows from the solve rather than from the device's arithmetic: the
+shared-subspace solver's final residual is round-off sensitive (it drops near-dependent
+directions and converged right-hand sides: GPU and CPU residuals differ by 1-25 % at the same
+iteration count), so a solve that stops right at its tolerance can take one iteration more on
+either backend. The script allows that one iteration only when the side with fewer iterations
+stopped within a factor 2 of the tolerance, shows each such flip in the case's line and counts
+them; it never excuses the accuracy checks, and the SCF's iteration counts must match.</p>
+<p>On the card below the whole matrix passes (75 cases, def2-SVP, <code>jk: "df"</code>): energies of water,
+L-lactide (la18), a 39-atom anion (u1an39) and a 61-atom transition state (ts61) with HF,
+B3LYP, ωB97X-D3BJ and CAM-B3LYP, closed and open shells, within 3.6e-12 Eh of the CPU backend
+with the same SCF iterations; gradients within 4.3e-12 Eh/bohr; Hessians (B3LYP, HF,
+ωB97X-D3BJ, CAM-B3LYP; response in FP64) within 4.5e-11 Eh/bohr², frequencies within 1.1e-7
+cm⁻¹, with the same CPHF iterations; a polarizability within 1.1e-11 au; the device SCF loop,
+an implicit solvent included; every repeated run bitwise identical.</p>
+<p>The integral-direct cases (105, <code>--cases '*.exact.*'</code>: water, la18 and u1an39 with HF, B3LYP,
+PBE, ωB97X-D3BJ, ωB97M-V and CAM-B3LYP, closed and open shells, the host and device loops, C-PCM
+water, and u1an39 with def2-TZVP's f shells; energies and 42 gradients) pass on the RTX PRO 6000:
+energies within 5e-11 Eh of the CPU's exact J/K at the default screening, with the same SCF
+iterations (range-separated hybrids 3.9e-11, C-PCM 7.3e-12, def2-TZVP 6.4e-12); gradients at
+matched screening within 2.1e-11 Eh/bohr (def2-TZVP; in a sweep of 13 molecules up to 113 atoms,
+B3LYP and PBE with def2-SVP, within 1.3e-11 Eh/bohr, the energies within 9e-12 Eh); repeated
+runs bitwise identical.</p>
+<p>The implicit-solvent cases (67, <code>--cases '*pcm*'</code>, THF): C-PCM, IEF-PCM and SMD at the <code>pyscf</code>
+and <code>orca</code> presets, the <code>predicted</code> and <code>exact</code> SCF modes, the host and device loops, water,
+L-lactide and the 39-atom anion with B3LYP and ωB97X-D3BJ, closed and open shells: energies
+within 3.6e-12 Eh with the same SCF iterations, gradients within 4.4e-12 Eh/bohr, a C-PCM
+Hessian (its PCM terms on the CPU) within 2.0e-11 Eh/bohr², repeated runs bitwise identical. The
+device's surface integrals match linus-ints' reference to a few 1e-15 (relative), Gaussian and
+point charges alike.</p>
+<p>The -V functionals' cases (55, <code>--cases '*-v.*'</code>: water, L-lactide and the 39-atom anion with
+ωB97M-V, ωB97X-V and B97M-V, closed and open shells, energies and gradients, the device loop,
+C-PCM) are held to a tighter bar, 1e-11: energies within 2.7e-12 Eh with the same SCF
+iterations, gradients within 5.6e-12 Eh/bohr except two open-shell L-lactide-cation gradients
+whose SCF takes ~60 iterations (4e-11 Eh/bohr, as far as the GPU backend was from the CPU there
+before VV10 moved to the device; bound 1e-10). The stored PySCF VV10 comparisons
+(<code>reference/checks/pyscf_vv10_gpu.py</code>) pass on the GPU backend as on the CPU.</p>
+<p>The meta-GGA frequencies (8 cases, <code>--cases '*.r2scan.*,*.wb97m-d3bj.*'</code>: water and L-lactide
+with r2SCAN and ωB97M-D3BJ, closed and open shells, the Hessians' explicit XC terms on the
+device) pass at the global tolerances on an H200 and on the card below: Hessians within 3.3e-11
+Eh/bohr², frequencies within 1.9e-7 cm⁻¹, the same CPHF iterations, a repeated run bitwise
+identical. r2SCAN's cases converge the response to 1e-9 on both backends: at the default 1e-6
+its Hessians follow where the CPHF solver stops, which round-off moves (water: the same 6
+iterations end at a max residual of 7.9e-7 on the CPU and 1.3e-7 on the GPU, and the Hessians
+differ by 3.4e-9 Eh/bohr² whichever backend computes the explicit XC terms; at 1e-9, 3.2e-12).
+Its frequencies stay within 1e-6 cm⁻¹ at the default either way (L-lactide 8.6e-7 cm⁻¹).</p>
+<h2 id="performance">Performance<a class="headerlink" href="#performance" title="Permanent link">&para;</a></h2>
+<p>Wall-clock seconds of whole calculations through the CLI (setup, SCF, derivatives) on one NVIDIA
+RTX PRO 6000 Blackwell Max-Q (a workstation card with modest FP64 throughput, about 1.7
+TFLOP/s) against 8 Zen 5 cores (8 threads) of the same machine; <code>jk: "df"</code>, default grids and
+settings; one run each on an otherwise idle GPU (rows marked * were measured before the
+per-batch XC engines: the better of two runs, ts113 one run; the emulated column with the host
+SCF loop; the Hessians one run each; the <code>mixed</code> column with the exchange in native FP64, now
+<code>precision: {"fp64": "native", "fp32": "on"}</code>):</p>
+<table>
+<thead>
+<tr>
+<th>calculation</th>
+<th>CPU</th>
+<th>GPU</th>
+<th>GPU, device loop</th>
+<th>GPU, emulated exchange</th>
+<th>GPU, <code>mixed</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>u1an39 B3LYP/def2-TZVP energy (1034 functions, 14 iterations)</td>
+<td>34.8</td>
+<td>21.0 (1.7x)</td>
+<td>18.3 (1.9x)</td>
+<td>10.4 (3.4x)</td>
+<td>(as GPU)</td>
+</tr>
+<tr>
+<td>u1an39 ωB97X-D3BJ/def2-TZVP energy *</td>
+<td>54.7</td>
+<td>34.6 (1.6x)</td>
+<td>31.8 (1.7x)</td>
+<td>15.8 (3.5x)</td>
+<td></td>
+</tr>
+<tr>
+<td>ts61 B3LYP/def2-TZVP energy (1343 functions, 13 iterations)</td>
+<td>87.6</td>
+<td>51.7 (1.7x)</td>
+<td>47.3 (1.9x)</td>
+<td>21.7 (4.0x)</td>
+<td>(as GPU)</td>
+</tr>
+<tr>
+<td>ts113 B3LYP/def2-TZVP energy (2155 functions, 14 iterations) *</td>
+<td>487.6</td>
+<td>295.8 (1.65x)</td>
+<td></td>
+<td>125.6 (3.9x)</td>
+<td></td>
+</tr>
+<tr>
+<td>u1an39 B3LYP/def2-TZVP gradient</td>
+<td>45.3</td>
+<td>27.4 (1.65x)</td>
+<td></td>
+<td></td>
+<td>27.0 (1.7x)</td>
+</tr>
+<tr>
+<td>ts61 B3LYP/def2-TZVP gradient</td>
+<td>108.2</td>
+<td>63.4 (1.7x)</td>
+<td></td>
+<td></td>
+<td>62.2 (1.7x)</td>
+</tr>
+<tr>
+<td>la18 B3LYP/def2-SVP Hessian *</td>
+<td>8.1</td>
+<td>7.1 (1.1x)</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>u1an39 B3LYP/def2-SVP Hessian (default response precision)</td>
+<td>196.2</td>
+<td>47.3 (4.1x)</td>
+<td></td>
+<td></td>
+<td>44.7 (4.4x)</td>
+</tr>
+<tr>
+<td>u1an39 B3LYP/def2-SVP Hessian, <code>precision.response: "fp64"</code></td>
+<td>321.4</td>
+<td>59.4 (5.4x)</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>ts61 B3LYP/def2-SVP Hessian (666 functions; default response precision)</td>
+<td>850.4</td>
+<td>168.6 (5.0x)</td>
+<td></td>
+<td></td>
+<td>159.8 (5.3x)</td>
+</tr>
+<tr>
+<td>ts61 B3LYP/def2-SVP Hessian, <code>precision.response: "fp64"</code></td>
+<td>1584.1</td>
+<td>213.8 (7.4x)</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>ts61 B3LYP/def2-TZVP Hessian (1343 functions; default response precision)</td>
+<td></td>
+<td>369.5</td>
+<td></td>
+<td></td>
+<td>263.1</td>
+</tr>
+<tr>
+<td>ts61 B3LYP/def2-TZVP Hessian, <code>precision.response: "fp64"</code></td>
+<td></td>
+<td>602.4</td>
+<td></td>
+<td>385.3</td>
+<td></td>
+</tr>
+<tr>
+<td>u1an39 B3LYP/def2-TZVP Hessian (default response precision)</td>
+<td></td>
+<td>147.7</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>u1an39 B3LYP/def2-TZVP Hessian, <code>precision.response: "fp64"</code></td>
+<td></td>
+<td>173.1</td>
+<td></td>
+<td>114.8</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>On this card the SCF's J/K and XC run at the speed of roughly 12-16 Zen 5 cores in FP64; the
+  XC terms alone (energy, potential, gradient) at about 3-3.4x 8 cores, and with <code>mixed</code> the
+  CPKS XC kernel at about 20x. The exchange GEMMs are FP64-bound, so <code>precision: "emulated"</code>
+  (FP64 emulation on the INT8 tensor cores) takes most of the J/K time away: a ts61
+  B3LYP/def2-TZVP iteration's J/K drops from 2.6 s to 0.35 s, a ts113 one from 15 s to 2.8 s,
+  and XC becomes the larger part. Before this release the emulated column used cuBLAS's
+  emulation (u1an39 19.3 s, ts61 40.2 s, ts113 162.1 s). Cards with full FP64 rates
+  (data-center GPUs) shift all of this further towards the device.</li>
+<li>A Hessian on the GPU (u1an39 B3LYP/def2-SVP at the default precision, 47.3 s): the CPHF/CPKS
+  solve 21.3 s (its exchange on the stored operator in FP64, the CPKS kernel in FP32 where the
+  CPU runs single precision), the explicit two-electron terms 10.3 s (against 52.3 s on 8
+  cores), the SCF 7.1 s, the explicit XC terms 4.2 s (against 16.1 s). At ts61: the response
+  85 s, the two-electron terms 35.7 s (218.8 s), the SCF 19.8 s, the XC terms 16.5 s (60.1 s).
+  Both explicit parts are FP64-bound (DGEMMs; the XC terms' fused kernel at 96 % of the FP64
+  pipe): with <code>precision: "emulated"</code> the two-electron terms' largest GEMM runs on the tensor
+  cores, with <code>mixed</code> the XC terms' products in FP32 (u1an39 4.2 -&gt; 2.0 s, ts61 16.5 -&gt; 7.1 s).
+  With <code>precision.response: "fp64"</code> the response takes 33.5 s at u1an39, 130 s at ts61 and
+  349 s at ts61/TZVP (2304 s before its stored operator streamed beyond the card; the TZVP
+  rows were measured on an identical card, the response's solver already in
+  BLAS-3).</li>
+<li>Meta-GGA Hessians (since this release their explicit XC terms run on the device too; before,
+  on 8 CPU cores beside the GPU; u1an39/def2-SVP frequencies at the default precision, one run
+  each): r2SCAN 51.8 -&gt; 30.5 s, the explicit XC terms 34.2 -&gt; 12.7 s; the radical's r2SCAN UKS
+  68.8 s (its XC terms 24.8 s); ωB97M-D3BJ 104.4 -&gt; 82.8 s. The tau term triples the fused
+  potential kernel's work (three more products per point; at 97 % of the FP64 pipe, as the
+  GGA's), so a meta-GGA's XC terms take about 3x a GGA's (B3LYP 4.2 s). With <code>mixed</code>: r2SCAN
+  21.3 s (XC terms 3.7 s), UKS 49.6 s (6.8 s), ωB97M-D3BJ 53.7 s; frequencies within 5.7e-4
+  cm⁻¹ (r2SCAN, closed and open shells) and 1.6e-3 cm⁻¹ (ωB97M-D3BJ) of FP64, IR intensities
+  within 3.3e-6 of the largest, the CPHF's own stopping noise included (L-lactide r2SCAN with
+  the response converged further: 1.7e-4 cm⁻¹, IR 2.8e-6); r2SCAN's frequencies move by up to
+  several cm⁻¹ between the default grid and a converged one.</li>
+<li>Small molecules (water, la18 energies) do not gain: kernel launches and transfers dominate.</li>
+</ul>
+<p><strong>-V functionals</strong> (ωB97M-V; VV10 on the device since this release, before on 8 CPU cores beside
+the GPU; the same settings, medians of 2-3 runs after a warm-up, the two builds interleaved):</p>
+<table>
+<thead>
+<tr>
+<th>calculation</th>
+<th>GPU, VV10 on the CPU</th>
+<th>GPU</th>
+<th>of which VV10 (before -&gt; now)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>u1an39 ωB97M-V/def2-SVP energy (483 functions, 14 iterations)</td>
+<td>15.5</td>
+<td>10.7 (1.44x)</td>
+<td>5.96 -&gt; 1.13</td>
+</tr>
+<tr>
+<td>u1an39 ωB97M-V/def2-SVP gradient</td>
+<td>19.6</td>
+<td>13.9 (1.41x)</td>
+<td>7.31 -&gt; 1.58</td>
+</tr>
+<tr>
+<td>ts61 ωB97M-V/def2-TZVP energy (1343 functions, 14 iterations)</td>
+<td>120.1</td>
+<td>106.6 (1.13x)</td>
+<td>17.4 -&gt; 3.6</td>
+</tr>
+<tr>
+<td>ts61 ωB97M-V/def2-TZVP gradient</td>
+<td>144.2</td>
+<td>128.1 (1.13x)</td>
+<td>21.6 -&gt; 5.1</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>A VV10 evaluation (the NLC grid's densities, the pair sums of ~113k active points, the
+  potential matrix) takes 0.075 s at u1an39 against 0.40 s on 8 cores; the pair kernel in
+  double-float 66 ms (FP64 430 ms, FP32 13 ms). At ts61/TZVP the FP64 exchange is most of the
+  remaining run; <code>precision: "emulated"</code> shortens it.</li>
+</ul>
+<p><strong>AFH's production job</strong>, single-point energy (no gradient): a 113-atom transition state
+(ts113), ωB97X-D3BJ/def2-TZVP (2155 functions), C-PCM(THF) on 11216 surface points, the default
+grid, <code>predicted</code> surface terms; linus's own total in seconds, one run each (the GPU runs alone
+on the card; CPU threads on one CCD, 64 threads on all eight):</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>total</th>
+<th>SCF iterations</th>
+<th>of which the PCM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CPU, 8 cores, RI-JK (<code>jk: "df"</code>)</td>
+<td>936.7</td>
+<td>13</td>
+<td>44.1</td>
+</tr>
+<tr>
+<td>CPU, 8 cores, RIJCOSX (<code>jk: "rij_snk"</code>, the CPU's production setting)</td>
+<td>394.7</td>
+<td>13</td>
+<td>43.7</td>
+</tr>
+<tr>
+<td>CPU, 64 cores, RI-JK</td>
+<td>379.3</td>
+<td>13</td>
+<td>12.0</td>
+</tr>
+<tr>
+<td>GPU, host loop</td>
+<td>502.8</td>
+<td>13</td>
+<td>9.4</td>
+</tr>
+<tr>
+<td>GPU, device loop</td>
+<td>487.3</td>
+<td>13</td>
+<td>9.2</td>
+</tr>
+<tr>
+<td>GPU, device loop, <code>precision: "emulated"</code></td>
+<td><strong>118.0</strong></td>
+<td>13</td>
+<td>8.4</td>
+</tr>
+<tr>
+<td>GPU, device loop, <code>precision: "emulated"</code>, before the device's density-fitting setup and XC engines</td>
+<td>188.6</td>
+<td>13</td>
+<td>8.4</td>
+</tr>
+<tr>
+<td>GPU, device loop, gas phase (no solvent)</td>
+<td>508.7</td>
+<td>14</td>
+<td>-</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The implicit solvent costs the GPU 0.64 s per SCF iteration on 11216 points (3.2 s on 8
+  cores, 0.8 s on 64); the solvated SCF needs one iteration fewer than the gas phase here, as
+  on the CPU.</li>
+<li>On this card the run is 1.9x 8 cores with the same method (RI-JK), but the CPU's RIJCOSX
+  (whose exchange approximation is about 1 mEh off RI-JK here) and 64 cores are faster: the
+  exchange is FP64-bound on a workstation card.</li>
+<li>On the GPU the run is the exchange: J/K 369.7 s (13 builds of a range-separated hybrid's two
+  tensors, B^ω streamed from page-locked host memory at this size), the density-fitting setup
+  70.3 s, XC 32.6 s, the PCM 9.4 s, the SCF loop's own work 11.1 s (host loop; 2.3 s on the
+  device loop), the rest 9.7 s.</li>
+<li>With <code>precision: "emulated"</code> the exchange runs on the INT8 tensor cores: J/K 70.9 s instead
+  of 368.5 s, the whole job 118.0 s, 4.1x the FP64 GPU run, 3.3x the CPU's RIJCOSX on 8 cores
+  and 3.2x RI-JK on 64 cores, with the same energy (1.8e-12 Eh from the FP64 GPU run) and
+  iterations. The tensors stay where FP64 keeps them (B on the device, B^ω streamed); the
+  sliced copy of the tensor (168 GiB) does not fit, so each build slices the blocks it reads
+  (<code>resolved.record.backend.emulation</code> says so). The density-fitting setup takes 16.8 s: its
+  integrals run on the device and its fit (the triangular solve with the metric's factor,
+  most of the setup) on the INT8 tensor cores at FP64 quality (70.2 s before, when the fit ran
+  in FP64 and B^ω's page-locked memory took 8 s to set up); XC 14.7 s (31.5 s before the
+  per-batch XC engines). The exchange's builds are now most of the run.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      
+<div class="md-progress" data-md-component="progress" role="progressbar" aria-label="Loading"></div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["content.tabs.link","content.code.annotate","content.code.copy","announce.dismiss","navigation.tabs","navigation.instant","navigation.instant.prefetch","navigation.instant.preview","navigation.instant.progress","navigation.path","navigation.sections","navigation.top","navigation.tracking","search.suggest","toc.follow"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"latest","provider":"mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.6e080b7b.min.js"></script>
+      
+      
+    
+  </body>
+</html>

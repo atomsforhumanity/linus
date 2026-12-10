@@ -1,0 +1,1947 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Hartree-Fock and DFT energies, gradients and Hessians on CPUs and NVIDIA GPUs">
+      
+      
+      
+        <link rel="canonical" href="https://linus.docs.afh.org/0.1/python/">
+      
+      
+      
+        <link rel="describedby" href="../llms.txt">
+        
+          <link rel="alternate" type="text/markdown" href="./index.md">
+        
+      
+      
+        <link rel="prev" href="../usage/">
+      
+      
+        <link rel="next" href="../cli/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.6">
+    
+    
+      
+        <title>Python - linus</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/classic/main.616b03a6.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,500,500i,700,700i%7CRoboto+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+          <aside class="md-banner md-banner--warning">
+            <div class="md-banner__inner md-grid md-typeset">
+              
+  These docs are for a version other than the latest release.
+  <a href="../.."><strong>Go to the latest release's docs.</strong></a>
+
+            </div>
+            <script>var el=document.querySelector("[data-md-component=outdated]"),base=new URL("..",location),outdated=__md_get("__outdated",sessionStorage,base);!0===outdated&&el&&(el.hidden=!1)</script>
+          </aside>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="linus" class="md-header__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            linus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Python
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7M9 21v-1h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1m3-17a5 5 0 0 0-5 5c0 2.05 1.23 3.81 3 4.58V16h4v-2.42c1.77-.77 3-2.53 3-4.58a5 5 0 0 0-5-5"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="./.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../usage/" class="md-tabs__link">
+          
+  
+  Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/settings/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../agents/" class="md-tabs__link">
+        
+  
+  For AI agents
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../changelog/" class="md-tabs__link">
+        
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="linus" class="md-nav__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    linus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guide
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Guide
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Recipes
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#installing" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Installing
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-input-and-the-command-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The input, and the command line
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-calculation-linuscompute" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        One calculation: <code>linus.compute</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sessions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sessions
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Sessions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#an-optimization-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        An optimization loop
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#paths-one-lineage-per-image" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Paths: one lineage per image
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#frequencies-after-an-optimization" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Frequencies after an optimization
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#orbitals-from-elsewhere" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Orbitals from elsewhere
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#many-calculations-qccompute" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Many calculations: qccompute
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Many calculations: qccompute">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#progress-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Progress events
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stopping" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stopping
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-worker-linus-in-its-own-process" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The worker: linus in its own process
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#analyses-and-converters" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Analyses and converters
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Errors
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-api-at-a-glance" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The API at a glance
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../grids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Grids
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../solvation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Solvation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gpu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  GPU
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python API
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../timings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Timings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Conventions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For AI agents
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Changelog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#installing" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Installing
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-input-and-the-command-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The input, and the command line
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-calculation-linuscompute" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        One calculation: <code>linus.compute</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sessions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sessions
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Sessions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#an-optimization-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        An optimization loop
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#paths-one-lineage-per-image" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Paths: one lineage per image
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#frequencies-after-an-optimization" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Frequencies after an optimization
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#orbitals-from-elsewhere" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Orbitals from elsewhere
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#many-calculations-qccompute" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Many calculations: qccompute
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Many calculations: qccompute">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#progress-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Progress events
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stopping" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stopping
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-worker-linus-in-its-own-process" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The worker: linus in its own process
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#analyses-and-converters" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Analyses and converters
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Errors
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-api-at-a-glance" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The API at a glance
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="./.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../usage/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Guide
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+
+<h1 id="linus-in-python">linus in Python<a class="headerlink" href="#linus-in-python" title="Permanent link">&para;</a></h1>
+<p>The Python package <code>linus</code> (<code>pip install afh-linus</code>) runs Hartree-Fock and Kohn-Sham DFT in your
+process, on <a href="https://github.com/atomsforhumanity/qcdata">qcdata</a> objects: a calculation is a
+<code>qcdata.ProgramInput</code>, and its results are qcdata's <code>ProgramOutput</code> and <code>Frame</code>. Everything is in
+atomic units (bohr, Eh, e·bohr). Every setting has the same name as in the command line and the
+JSON request (<a href="../cli/">cli.md</a>); recipes for common calculations are in <a href="../usage/">usage.md</a>.</p>
+<p>linus is a <strong>program</strong> in the sense of the qc* stack: it maps one <code>ProgramInput</code> to one
+<code>ProgramOutput</code>. It has no <strong>subprograms</strong> (other programs it runs as part of its own calculation);
+programs that do, such as qcopt's optimizations, run linus as their subprogram. linus's Python
+interface is two names, the same as every AFH program's: <code>linus.compute(inp)</code> for one calculation
+and <code>linus.Session(inp)</code> for one molecule at many geometries. Many calculations (lists, a result
+store, worker processes, a share of the machine for each) go through
+<a href="https://github.com/atomsforhumanity/qccompute">qccompute</a>, which runs linus by name. This page
+follows that order: the command line, <code>compute</code> and <code>Session</code>, then many calculations.</p>
+<h2 id="installing">Installing<a class="headerlink" href="#installing" title="Permanent link">&para;</a></h2>
+<p>Two distributions of the same version install the package <code>linus</code>; install one of them, not
+both (as with CuPy's per-CUDA packages). They install the Python package only: there is no
+<code>linus</code> command after <code>pip install</code> (the command-line program is built from the repository,
+<a href="../cli/#getting-the-command-line-program">cli.md</a>; everything it does, Python does with
+<code>linus.compute</code> and <code>linus.Session</code>).</p>
+<div class="highlight"><pre><span></span><code>python3<span class="w"> </span>-m<span class="w"> </span>venv<span class="w"> </span>.venv<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>.<span class="w"> </span>.venv/bin/activate<span class="w">    </span><span class="c1"># on Debian/Ubuntu: apt install python3-venv first</span>
+pip<span class="w"> </span>install<span class="w"> </span>afh-linus<span class="w">             </span><span class="c1"># the CPU build</span>
+pip<span class="w"> </span>install<span class="w"> </span>afh-linus-cuda13<span class="w">      </span><span class="c1"># the same with the GPU backend (NVIDIA GPUs, CUDA 13)</span>
+pip<span class="w"> </span>install<span class="w"> </span>qccompute<span class="w">             </span><span class="c1"># runners: lists, a result store, workers</span>
+</code></pre></div>
+<ul>
+<li><strong><code>afh-linus</code></strong> runs everything on the CPU. Pick it when the machine has no NVIDIA GPU.</li>
+<li><strong><code>afh-linus-cuda13</code></strong> runs everything <code>afh-linus</code> does, and runs calculations with
+  <code>backend: "gpu"</code> (or <code>"auto"</code>) on an NVIDIA GPU (<a href="../gpu/">gpu.md</a>). Nothing CUDA is needed to
+  install it; at run time the GPU needs an NVIDIA driver with CUDA 13 support (580 or newer) and
+  the CUDA 13 libraries NVRTC, cuBLAS and cuSOLVER where the dynamic loader finds them (a CUDA 13
+  toolkit's <code>lib64</code> on the loader path, or <code>LD_LIBRARY_PATH</code>). Without them, <code>backend: "cpu"</code>
+  (the default) and <code>"auto"</code> still run on the CPU, and <code>"gpu"</code> fails with a <code>backend</code> error that
+  names what is missing.</li>
+<li>With <a href="https://docs.astral.sh/uv/">uv</a>, whose environments have no <code>pip</code>: <code>uv venv</code> and
+  <code>uv pip install afh-linus</code> (or <code>uv add afh-linus</code> in a uv project).</li>
+<li><code>linus.GPU_BUILD</code> says which one is installed: True in <code>afh-linus-cuda13</code>, False in
+  <code>afh-linus</code> (<code>linus.__version__</code> is the same in both).</li>
+<li>Both are wheels for Linux x86-64 with glibc 2.28 or newer (manylinux_2_28) and CPython 3.11 or
+  newer (abi3), with the basis sets inside. They need numpy, pydantic and qcdata 0.24; qccompute
+  0.23 runs linus as the program <code>linus</code>.</li>
+</ul>
+<h2 id="the-input-and-the-command-line">The input, and the command line<a class="headerlink" href="#the-input-and-the-command-line" title="Permanent link">&para;</a></h2>
+<p>A calculation is a <code>qcdata.ProgramInput</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">qcdata</span><span class="o">,</span><span class="w"> </span><span class="nn">linus</span>
+
+<span class="n">water</span> <span class="o">=</span> <span class="n">qcdata</span><span class="o">.</span><span class="n">Structure</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"water.xyz"</span><span class="p">)</span>        <span class="c1"># Å in the file, bohr in memory</span>
+<span class="n">inp</span> <span class="o">=</span> <span class="n">qcdata</span><span class="o">.</span><span class="n">ProgramInput</span><span class="p">(</span><span class="n">program</span><span class="o">=</span><span class="s2">"linus"</span><span class="p">,</span> <span class="n">calctype</span><span class="o">=</span><span class="s2">"gradient"</span><span class="p">,</span> <span class="n">structure</span><span class="o">=</span><span class="n">water</span><span class="p">,</span>
+                          <span class="n">model</span><span class="o">=</span><span class="p">{</span><span class="s2">"method"</span><span class="p">:</span> <span class="s2">"b3lyp-d3bj"</span><span class="p">,</span> <span class="s2">"basis"</span><span class="p">:</span> <span class="s2">"def2-svp"</span><span class="p">},</span>
+                          <span class="n">keywords</span><span class="o">=</span><span class="p">{</span><span class="s2">"jk"</span><span class="p">:</span> <span class="s2">"df"</span><span class="p">})</span>
+</code></pre></div>
+<p>The command-line program, if you built it (<a href="../cli/#getting-the-command-line-program">cli.md</a>; pip
+does not install it), runs the same calculation from a shell, with the result as JSON:</p>
+<div class="highlight"><pre><span></span><code>linus<span class="w"> </span>water.xyz<span class="w"> </span>--method<span class="w"> </span>b3lyp-d3bj<span class="w"> </span>--basis<span class="w"> </span>def2-svp<span class="w"> </span>--jk<span class="w"> </span>df<span class="w"> </span>--grad<span class="w"> </span>--json
+</code></pre></div>
+<p>The model holds the method and the basis set; the keywords hold every other setting, with
+groups as dicts (<code>{"scf": {"convergence": "tight"}, "freq": {"thermo": "qrrho"}}</code>). A setting
+linus does not know is an error with a suggestion, and so is a setting that cannot take effect
+(a <code>grid</code> for Hartree-Fock, <code>freq</code> settings without a Hessian). <code>linus.default_options()</code> lists
+every setting at its default, <code>linus.settings_schema()</code> describes each one.</p>
+<ul>
+<li><strong>Threads.</strong> <code>threads</code> defaults to <code>"auto"</code>: the physical cores this process may use (its CPU
+  affinity mask and cgroup CPU quota; SMT siblings count once; on Apple silicon the performance
+  cores), at most 8. linus scales well to 8 cores and gains only about 2x more from 8 to 64; set
+  <code>threads</code> to a number to use more, or fewer on a shared machine. The count used is
+  <code>out.execution.threads</code> and <code>out.resolved.settings["threads"]</code> (<code>out.resolved.reasons</code>: which
+  probe gave it). Results are bitwise the same at any count. Under a qccompute runner the runner
+  decides instead (<a href="#many-calculations-qccompute">Threads</a>).</li>
+<li><strong>The same grid and auxiliary basis for every calctype.</strong> An energy, a gradient and a Hessian of
+  one molecule resolve the same XC grid (<code>linus:3</code>, linus's own) and auxiliary basis
+  (<code>def2-universal-jkfit</code>), so the energy is the same whichever you ask for, to 1e-10 Eh (the SCF
+  thresholds stay the calctype's: a Hessian converges its SCF further than an energy needs, which
+  moves the energy by about 1e-11 Eh; <a href="../grids/">grids.md</a>). To compare with PySCF on its grid, set <code>grid: "pyscf:3"</code>.</li>
+</ul>
+<h2 id="one-calculation-linuscompute">One calculation: <code>linus.compute</code><a class="headerlink" href="#one-calculation-linuscompute" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="n">out</span> <span class="o">=</span> <span class="n">linus</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">inp</span><span class="p">)</span>                 <span class="c1"># a qcdata.ProgramOutput</span>
+<span class="n">out</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">energy</span><span class="p">,</span> <span class="n">out</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">gradient</span> <span class="c1"># Eh, Eh/bohr (natoms x 3)</span>
+<span class="n">out</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">energy_components</span>            <span class="c1"># nuclear repulsion, one-electron, Coulomb, exchange, XC, dispersion, solvation</span>
+<span class="n">out</span><span class="o">.</span><span class="n">resolved</span><span class="o">.</span><span class="n">settings</span>                    <span class="c1"># every setting the run used, `auto`s resolved (`out.resolved.reasons`: why)</span>
+<span class="n">out</span><span class="o">.</span><span class="n">record</span><span class="p">[</span><span class="s2">"scf"</span><span class="p">][</span><span class="s2">"history"</span><span class="p">]</span>             <span class="c1"># the run record: SCF iterations, probes, memory plan, backend, sizes</span>
+<span class="n">out</span><span class="o">.</span><span class="n">execution</span><span class="o">.</span><span class="n">timings</span><span class="p">,</span> <span class="n">out</span><span class="o">.</span><span class="n">execution</span><span class="o">.</span><span class="n">threads</span><span class="p">,</span> <span class="n">out</span><span class="o">.</span><span class="n">execution</span><span class="o">.</span><span class="n">peak_memory_gib</span>   <span class="c1"># seconds per phase (docs/timings.md)</span>
+<span class="n">out</span><span class="o">.</span><span class="n">execution</span><span class="o">.</span><span class="n">devices</span>                    <span class="c1"># the GPU it ran on, if any (cpu_model and libc: set by a runner, None here)</span>
+<span class="n">out</span><span class="o">.</span><span class="n">logs</span>                                 <span class="c1"># with output.verbose: the SCF's progress (never printed in process)</span>
+</code></pre></div>
+<p><code>keywords={"accuracy": {"gradient": 1e-6}}</code> sets accuracy targets: linus picks its SCF and
+response thresholds for them and records them in <code>out.record["accuracy"]</code> with its error
+estimates (<a href="../usage/#11-accuracy-targets">usage.md, section 11</a>).</p>
+<p>A failed calculation raises a <code>linus.LinusError</code>, a <code>qcdata.ProgramError</code>, as every AFH program
+does: <code>e.error</code> is what went wrong (<code>kind</code>, <code>code</code>, <code>message</code>), <code>e.output</code> the failed
+<code>ProgramOutput</code> with what the calculation reached (an SCF that did not converge: its last energy in
+<code>e.results</code> and its history in <code>e.output.record["scf"]</code>):</p>
+<div class="highlight"><pre><span></span><code><span class="k">try</span><span class="p">:</span>
+    <span class="n">out</span> <span class="o">=</span> <span class="n">linus</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">inp</span><span class="p">)</span>
+<span class="k">except</span> <span class="n">linus</span><span class="o">.</span><span class="n">LinusError</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>            <span class="c1"># or qcdata.ProgramError, for any program</span>
+    <span class="n">e</span><span class="o">.</span><span class="n">error</span><span class="o">.</span><span class="n">kind</span><span class="p">,</span> <span class="n">e</span><span class="o">.</span><span class="n">error</span><span class="o">.</span><span class="n">code</span><span class="p">,</span> <span class="n">e</span><span class="o">.</span><span class="n">output</span><span class="o">.</span><span class="n">record</span><span class="p">[</span><span class="s2">"scf"</span><span class="p">][</span><span class="s2">"history"</span><span class="p">]</span>
+</code></pre></div>
+<p>A <code>hessian</code> carries its harmonic analysis and thermochemistry (<code>freq</code> settings):
+<code>out.results.vibrational_analysis</code> (<code>qcdata.VibrationalAnalysis</code>: frequencies in cm⁻¹, imaginary
+ones negative, normal modes, reduced masses, <code>n_imaginary()</code>, ...) and <code>out.results.thermochemistry</code>
+(a list of <code>qcdata.Thermochemistry</code>, one per <code>freq.temperature</code>). Optional outputs come from the
+<code>output</code> settings or a request's <code>outputs</code> (below). <code>results.wavefunction.orbitals</code> (a
+<code>qcdata.Orbitals</code>) always has the orbital energies and the occupations per spin;
+<code>output.orbitals</code> adds the coefficients and the basis set (with its ECPs, in qcdata's layout),
+<code>output.hamiltonian</code> the Fock matrices of the SCF's last build (<code>results.wavefunction.hamiltonian_a</code>,
+<code>_b</code> when unrestricted) with the <code>overlap</code> (H C = S C diag(ε) to rounding), <code>output.overlap</code> and
+<code>output.core_hamiltonian</code> those matrices; <code>output.molden</code> adds <code>results.files["orbitals.molden"]</code>.
+None of them changes another number. There is no density output: the SCF density is
+<code>orbitals.density()</code> (C n Cᵀ of the returned orbitals).</p>
+<h2 id="sessions">Sessions<a class="headerlink" href="#sessions" title="Permanent link">&para;</a></h2>
+<p>A <strong>session</strong> is one molecule (its atoms, charge and multiplicity), one model and one set of
+settings, computed at many geometries: an optimization, the images of a path, an IRC, finite
+differences. It keeps what makes the next step faster and steadier: per <strong>lineage</strong> (a chain of
+geometries, named by any JSON value; <code>None</code> is the default lineage) the last converged orbitals,
+from which the next SCF starts (made orthonormal at the new positions, when every atom moved less
+than 1 bohr), and the stability probes' state (they run at a lineage's first SCF, and again only
+when the HOMO-LUMO gap falls). On a 39-atom anion's optimization that is 15 SCF iterations per step
+from scratch against 11 from the last step, and the closed-shell probe once instead of every step
+(<a href="https://github.com/atomsforhumanity/linus/blob/main/bench/session/README.md">bench/session</a>).</p>
+<div class="highlight"><pre><span></span><code><span class="k">with</span> <span class="n">linus</span><span class="o">.</span><span class="n">Session</span><span class="p">(</span><span class="n">inp</span><span class="p">)</span> <span class="k">as</span> <span class="n">s</span><span class="p">:</span>                <span class="c1"># opened from the ProgramInput: atoms, model, settings</span>
+    <span class="n">f</span> <span class="o">=</span> <span class="n">s</span><span class="o">.</span><span class="n">compute</span><span class="p">()</span>                          <span class="c1"># the input's geometry and calctype: a qcdata.Frame</span>
+    <span class="n">f</span> <span class="o">=</span> <span class="n">s</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">x2</span><span class="p">)</span>                        <span class="c1"># new positions (bohr, natoms x 3): starts from f's orbitals</span>
+    <span class="n">f</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">energy</span><span class="p">,</span> <span class="n">f</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">gradient</span>
+    <span class="n">f</span><span class="o">.</span><span class="n">record</span><span class="p">[</span><span class="s2">"warm_start"</span><span class="p">],</span> <span class="n">f</span><span class="o">.</span><span class="n">record</span><span class="p">[</span><span class="s2">"scf"</span><span class="p">][</span><span class="s2">"guess"</span><span class="p">]</span>   <span class="c1"># where this SCF started, and from which lineage</span>
+</code></pre></div>
+<ul>
+<li><code>Session(inp, *, calctypes=None, ctx=None)</code>. <code>calctypes</code> are the calculations the session may
+  run, each with its lower derivatives (<code>["hessian"]</code> also gives gradients and energies); the
+  default is every one the method supports. A setting that applies to none of them is an error
+  here. <code>ctx</code> is passed only by a runner (below); you leave it out.</li>
+<li><code>compute(positions=None, calctype=None, *, accuracy=None, lineage=None, outputs=(), seed=(),
+  commit=True)</code> evaluates one geometry and returns a <code>qcdata.Frame</code>: the structure, <code>results</code>,
+  <code>warnings</code>, <code>record</code> (with qcdata's shared <code>warm_start</code> at its top) and <code>execution</code>. <code>accuracy</code>
+  (a <code>qcdata.Accuracy</code>, or a number for the calctype's highest derivative) replaces the input's
+  accuracy targets for this request. <code>outputs</code> adds optional
+  results to this request: <code>"orbitals"</code>, <code>"hamiltonian"</code> (the Fock matrices, with the overlap),
+  <code>"overlap"</code>, <code>"core_hamiltonian"</code>, and with a Hessian <code>"ir"</code> (IR intensities, dipole derivatives
+  and the polarizability).</li>
+<li>A failed request raises a <code>linus.LinusError</code>, which is a <code>qcdata.ProgramError</code> with the failed
+  frame in <code>.frame</code> (the partial results and the record); the session stays open and every lineage
+  stays as it was: a lineage's state changes only when a request succeeds.</li>
+<li><code>compute_many(requests)</code> runs a list of <code>qcdata.Request</code>s (or dicts of their fields) in order and
+  returns one frame per request. Every request runs; if any failed, it then raises
+  <code>qcdata.ProgramErrors</code>, an <code>ExceptionGroup</code> of each failed request's <code>LinusError</code>, with every
+  request's frame, the successful ones included, in <code>.results</code>.</li>
+<li><code>reset()</code> forgets every lineage, <code>reset(None)</code> the default one, <code>reset(name)</code> that one;
+  <code>lineages()</code> lists the lineages with a state.</li>
+<li><code>plan(calctype=None)</code> says what a request will do before it runs: the settings it will have
+  (<code>resolved</code>; <code>deferred</code> lists the ones only the run decides), the resources it needs
+  (<code>resources</code>: estimated peak host memory and device memory, each with its error band in
+  <code>record["estimates"]</code>; one GPU when it runs on the device; no threads, which the runner gives),
+  where each family of kernels runs,
+  and the memory plan (<code>record["memory"]</code>: <code>required_gib</code>, the smallest <code>memory_gib</code> that runs
+  the calculation in this process, which counts the Python process itself, and each phase's
+  parts; the <code>required_gib</code> of the <code>host_memory</code> failure below it).</li>
+<li><code>close()</code> (or the end of the <code>with</code> block) frees the session's threads, memory and GPU at once.</li>
+</ul>
+<p>A session runs one request at a time; a call from a second thread while one runs raises
+<code>InputError</code> (open a session per thread). The GIL is released while linus computes.</p>
+<h3 id="an-optimization-loop">An optimization loop<a class="headerlink" href="#an-optimization-loop" title="Permanent link">&para;</a></h3>
+<p>Any optimizer can drive a session: each step continues the default lineage. With SciPy's BFGS:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.optimize</span><span class="w"> </span><span class="kn">import</span> <span class="n">minimize</span>
+
+<span class="k">with</span> <span class="n">linus</span><span class="o">.</span><span class="n">Session</span><span class="p">(</span><span class="n">inp</span><span class="p">)</span> <span class="k">as</span> <span class="n">s</span><span class="p">:</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">energy_and_gradient</span><span class="p">(</span><span class="n">x</span><span class="p">):</span>
+        <span class="n">f</span> <span class="o">=</span> <span class="n">s</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">))</span>
+        <span class="k">return</span> <span class="n">f</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">energy</span><span class="p">,</span> <span class="n">f</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">gradient</span><span class="o">.</span><span class="n">ravel</span><span class="p">()</span>
+
+    <span class="n">opt</span> <span class="o">=</span> <span class="n">minimize</span><span class="p">(</span><span class="n">energy_and_gradient</span><span class="p">,</span> <span class="n">water</span><span class="o">.</span><span class="n">geometry</span><span class="o">.</span><span class="n">ravel</span><span class="p">(),</span> <span class="n">jac</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"BFGS"</span><span class="p">,</span>
+                   <span class="n">options</span><span class="o">=</span><span class="p">{</span><span class="s2">"gtol"</span><span class="p">:</span> <span class="mf">3e-4</span><span class="p">})</span>
+<span class="n">x_opt</span> <span class="o">=</span> <span class="n">opt</span><span class="o">.</span><span class="n">x</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span>
+</code></pre></div>
+<p>Line-search trials and accepted steps alike start from the previous request's orbitals, which is
+what you want: the trial geometries are close. For geometry optimizations, transition states and
+IRCs use qcopt (<a href="../usage/#4-transition-states-and-geometry-optimizations">usage.md, section 4</a>),
+which opens linus sessions itself.</p>
+<h3 id="paths-one-lineage-per-image">Paths: one lineage per image<a class="headerlink" href="#paths-one-lineage-per-image" title="Permanent link">&para;</a></h3>
+<p>The images of a nudged-elastic-band path each follow their own lineage, so each image's SCF starts
+from that image's previous iteration, not from its neighbour's. The first iteration seeds each
+image from the one before it (<code>seed</code>: the lineages to start from, in order, when the request's own
+lineage has no state yet):</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">qcdata</span><span class="w"> </span><span class="kn">import</span> <span class="n">Request</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">band_gradients</span><span class="p">(</span><span class="n">s</span><span class="p">,</span> <span class="n">images</span><span class="p">):</span>              <span class="c1"># images: a list of (natoms, 3) arrays, bohr</span>
+    <span class="n">requests</span> <span class="o">=</span> <span class="p">[</span><span class="n">Request</span><span class="p">(</span><span class="n">positions</span><span class="o">=</span><span class="n">x</span><span class="p">,</span> <span class="n">lineage</span><span class="o">=</span><span class="p">(</span><span class="s2">"image"</span><span class="p">,</span> <span class="n">k</span><span class="p">),</span> <span class="n">seed</span><span class="o">=</span><span class="p">[(</span><span class="s2">"image"</span><span class="p">,</span> <span class="n">k</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)]</span> <span class="k">if</span> <span class="n">k</span> <span class="k">else</span> <span class="p">[])</span>
+                <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">x</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">images</span><span class="p">)]</span>
+    <span class="n">frames</span> <span class="o">=</span> <span class="n">s</span><span class="o">.</span><span class="n">compute_many</span><span class="p">(</span><span class="n">requests</span><span class="p">)</span>       <span class="c1"># raises qcdata.ProgramErrors if an image failed</span>
+    <span class="k">return</span> <span class="p">[</span><span class="n">f</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">energy</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">frames</span><span class="p">],</span> <span class="p">[</span><span class="n">f</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">gradient</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">frames</span><span class="p">]</span>
+</code></pre></div>
+<p>A request's own lineage wins over its seed, and a seed naming a lineage without state is a fresh
+start, not an error. A request seeded from a lineage sees every earlier request of that lineage in
+the same list. Both branches of an IRC work the same way: <code>lineage=("irc", "forward")</code> and
+<code>("irc", "backward")</code>, both seeded from the transition state's lineage.</p>
+<h3 id="frequencies-after-an-optimization">Frequencies after an optimization<a class="headerlink" href="#frequencies-after-an-optimization" title="Permanent link">&para;</a></h3>
+<p>Open the session for Hessians from the start, and the Hessian at the optimized geometry starts from
+the optimization's last orbitals:</p>
+<div class="highlight"><pre><span></span><code><span class="n">inp_h</span> <span class="o">=</span> <span class="n">inp</span><span class="o">.</span><span class="n">model_copy</span><span class="p">(</span><span class="n">update</span><span class="o">=</span><span class="p">{</span><span class="s2">"keywords"</span><span class="p">:</span> <span class="p">{</span><span class="o">**</span><span class="n">inp</span><span class="o">.</span><span class="n">keywords</span><span class="p">,</span> <span class="s2">"freq"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"thermo"</span><span class="p">:</span> <span class="s2">"qrrho"</span><span class="p">,</span> <span class="s2">"temperature"</span><span class="p">:</span> <span class="p">[</span><span class="mf">298.15</span><span class="p">,</span> <span class="mf">310.15</span><span class="p">]}}})</span>
+<span class="k">with</span> <span class="n">linus</span><span class="o">.</span><span class="n">Session</span><span class="p">(</span><span class="n">inp_h</span><span class="p">,</span> <span class="n">calctypes</span><span class="o">=</span><span class="p">[</span><span class="s2">"hessian"</span><span class="p">])</span> <span class="k">as</span> <span class="n">s</span><span class="p">:</span>
+    <span class="o">...</span>                                       <span class="c1"># the optimization, s.compute(x) per step</span>
+    <span class="n">h</span> <span class="o">=</span> <span class="n">s</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">x_opt</span><span class="p">,</span> <span class="n">calctype</span><span class="o">=</span><span class="s2">"hessian"</span><span class="p">,</span> <span class="n">outputs</span><span class="o">=</span><span class="p">[</span><span class="s2">"ir"</span><span class="p">])</span>
+<span class="n">va</span><span class="p">,</span> <span class="n">th</span> <span class="o">=</span> <span class="n">h</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">vibrational_analysis</span><span class="p">,</span> <span class="n">h</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">thermochemistry</span>
+<span class="n">va</span><span class="o">.</span><span class="n">frequencies</span><span class="p">,</span> <span class="n">va</span><span class="o">.</span><span class="n">n_imaginary</span><span class="p">(),</span> <span class="n">va</span><span class="o">.</span><span class="n">ir_intensities</span>       <span class="c1"># cm^-1, km/mol</span>
+<span class="n">th</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">zero_point_energy</span><span class="p">,</span> <span class="n">th</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">total</span><span class="o">.</span><span class="n">gibbs</span><span class="p">,</span> <span class="n">th</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">gibbs_correction</span>
+<span class="n">h</span><span class="o">.</span><span class="n">record</span><span class="p">[</span><span class="s2">"vibrational_analysis"</span><span class="p">][</span><span class="s2">"warnings"</span><span class="p">]</span>              <span class="c1"># what to check (approximate symmetry, ...)</span>
+</code></pre></div>
+<p>The <code>freq</code> settings are fixed when the session opens (temperatures, thermochemistry model,
+<code>freq.ir</code> for every Hessian). Finite differences fan out from one state without keeping one per
+displacement: run each displacement in the center's lineage with <code>commit=False</code>, and each starts
+from the center's orbitals and leaves the lineage as it was:</p>
+<div class="highlight"><pre><span></span><code><span class="n">center</span> <span class="o">=</span> <span class="n">s</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">x0</span><span class="p">,</span> <span class="n">calctype</span><span class="o">=</span><span class="s2">"gradient"</span><span class="p">)</span>
+<span class="n">frames</span> <span class="o">=</span> <span class="n">s</span><span class="o">.</span><span class="n">compute_many</span><span class="p">([</span><span class="n">Request</span><span class="p">(</span><span class="n">positions</span><span class="o">=</span><span class="n">x0</span> <span class="o">+</span> <span class="n">d</span><span class="p">,</span> <span class="n">calctype</span><span class="o">=</span><span class="s2">"gradient"</span><span class="p">,</span> <span class="n">commit</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span> <span class="k">for</span> <span class="n">d</span> <span class="ow">in</span> <span class="n">displacements</span><span class="p">])</span>
+</code></pre></div>
+<h3 id="orbitals-from-elsewhere">Orbitals from elsewhere<a class="headerlink" href="#orbitals-from-elsewhere" title="Permanent link">&para;</a></h3>
+<p><code>ProgramInput.given</code> holds results already known at the input's structure; linus starts the default
+lineage's first SCF from <code>given.wavefunction.orbitals</code> (the record says <code>scf.guess.source:
+"given"</code>), for instance a frame's results with the <code>orbitals</code> output, from another session or an
+earlier run of the same molecule and basis set. Orbitals of another basis set, or no orbitals, are
+refused (<code>not_applicable</code>).</p>
+<div class="highlight"><pre><span></span><code><span class="n">first</span> <span class="o">=</span> <span class="n">linus</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">inp</span><span class="o">.</span><span class="n">model_copy</span><span class="p">(</span><span class="n">update</span><span class="o">=</span><span class="p">{</span><span class="s2">"keywords"</span><span class="p">:</span> <span class="p">{</span><span class="o">**</span><span class="n">inp</span><span class="o">.</span><span class="n">keywords</span><span class="p">,</span> <span class="s2">"output"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"orbitals"</span><span class="p">:</span> <span class="kc">True</span><span class="p">}}}))</span>
+<span class="n">warm</span> <span class="o">=</span> <span class="n">linus</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">inp</span><span class="o">.</span><span class="n">model_copy</span><span class="p">(</span><span class="n">update</span><span class="o">=</span><span class="p">{</span><span class="s2">"structure"</span><span class="p">:</span> <span class="n">moved</span><span class="p">,</span> <span class="s2">"given"</span><span class="p">:</span> <span class="n">first</span><span class="o">.</span><span class="n">results</span><span class="p">}))</span>
+</code></pre></div>
+<h2 id="many-calculations-qccompute">Many calculations: qccompute<a class="headerlink" href="#many-calculations-qccompute" title="Permanent link">&para;</a></h2>
+<p>qccompute runs AFH programs by name: the package installs the <code>qccompute.programs</code> entry point
+<code>linus</code> (<code>linus.qc.program</code>: capabilities, the settings and record schemas, plans, the numerics
+identity, and <code>compute</code> and <code>Session</code> themselves). A runner never changes a number by itself; it
+gives each calculation its share of the machine, and linus decides within it:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">qccompute</span>
+
+<span class="n">out</span> <span class="o">=</span> <span class="n">qccompute</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">inp</span><span class="p">)</span>                     <span class="c1"># the default runner: linus.compute in this process</span>
+<span class="n">outs</span> <span class="o">=</span> <span class="n">qccompute</span><span class="o">.</span><span class="n">compute</span><span class="p">([</span><span class="n">inp1</span><span class="p">,</span> <span class="n">inp2</span><span class="p">,</span> <span class="n">inp3</span><span class="p">])</span>     <span class="c1"># a list, sharing the runner's threads; failures</span>
+                                                 <span class="c1"># raise together after every input ran</span>
+<span class="k">with</span> <span class="n">qccompute</span><span class="o">.</span><span class="n">Runner</span><span class="p">(</span><span class="n">threads</span><span class="o">=</span><span class="mi">16</span><span class="p">,</span> <span class="n">gpus</span><span class="o">=</span><span class="p">[</span><span class="s2">"0"</span><span class="p">])</span> <span class="k">as</span> <span class="n">runner</span><span class="p">:</span>
+    <span class="n">outs</span> <span class="o">=</span> <span class="n">runner</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">inputs</span><span class="p">,</span> <span class="n">raise_exc</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>   <span class="c1"># failed outputs in place instead</span>
+    <span class="k">with</span> <span class="n">runner</span><span class="o">.</span><span class="n">session</span><span class="p">(</span><span class="n">inp</span><span class="p">)</span> <span class="k">as</span> <span class="n">s</span><span class="p">:</span>               <span class="c1"># linus's own Session, under the runner's grant</span>
+        <span class="n">f</span> <span class="o">=</span> <span class="n">s</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">x2</span><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li><strong>Threads</strong>: a calculation runs on its <code>threads</code> keyword, else on the count its runner gives it
+  capped at 8 (one CCD), else on 1 when the runner grants no threads. linus's own default
+  (<code>"auto"</code>, the machine's physical cores) applies only to a direct <code>linus.compute</code>,
+  <code>linus.Session</code> or the command line, so a runner that packs many jobs on a node keeps doing so. Results are
+  bitwise the same at every thread count. How a runner sets the count (a list's share, a session's,
+  1 for a calculation given GPUs) is qccompute's
+  <a href="https://qccompute.docs.afh.org/next/threads/">Threads</a> page. A GPU calculation still does
+  host-side work (XC setup, parts of gradients and Hessians): set <code>threads</code> on GPU inputs to give
+  it more than 1.
+  The GPUs a calculation asks for are one when it runs on the device (<code>backend</code> <code>gpu</code>, or <code>auto</code>
+  with a GPU), and its memory figures are linus's estimates.</li>
+<li><strong>The grant</strong> (<code>ctx</code>, a <code>qccompute.program.RunContext</code>), applied on every call (each
+  <code>compute</code>, and each session when it opens; a worker serves calls of different threads): linus
+  uses the smaller of each resource keyword and the grant, or the grant when the keyword is unset
+  (threads: at most 8, as above): <code>threads</code>, <code>memory_gib</code> and <code>device_memory_gib</code> (qc*'s shared resource keywords, left out of the
+  calculation key; a runner grants a memory keyword in place of its share, at most what it has, and
+  a memory grant comes before linus's own default, the cgroup limit or the RAM), and the GPUs
+  (<code>backend: gpu</code> or <code>auto</code> runs on the first GPU granted, opened by its CUDA ordinal in the process,
+  <code>ctx.device_ordinals()</code>; with none granted, on the CPU). A keyword the grant caps warns
+  (<code>resource_capped</code>), and <code>resolved.settings</code> records what ran. The memory and device can change a resolved choice:
+  at round-off, the one-sided DF coefficients where the tensor does not fit (<code>jk.df_long_range</code>)
+  and the GPU's arithmetic; and on a GPU with <code>jk</code> unset, a hybrid or Hartree-Fock whose DF
+  tensors fit neither the device nor host memory runs exact J/K instead (<code>resolved.settings.jk.kind</code>
+  "exact", the reason in <code>resolved.reasons</code>), a different method's result. In inputs whose results
+  must be bitwise across machines, set <code>jk</code> (its kind, and <code>jk.df_long_range</code> for DF) and <code>backend</code>.</li>
+<li><strong>Programs with subprograms</strong> (qcopt's optimizations, transition states and IRCs) run linus
+  through qccompute, as sessions, so every step after the first starts from the last one's
+  orbitals (<code>record["warm_start"]</code>) without anything linus-specific.</li>
+<li><strong>A result store</strong>: <code>compute(inputs, store=...)</code> looks every input up first and runs only the
+  misses. A store keeps each run with the numerics identity of linus that made it
+  (<code>linus.qc.program.numerics()</code>, the numerics epoch), and never stores a session's warm-started
+  frames: a warm start can reach a different SCF solution.</li>
+<li><strong>The run's environment</strong>: the runner records the machine's part on every output (<code>hostname</code>,
+  <code>cpu_model</code>, <code>libc</code>); linus records what only it knows: the GPU its backend opened (<code>devices</code>,
+  empty when it ran on the CPU, the device's name as the driver gives it, which is also
+  <code>nvidia-smi</code>'s) and the request's <code>peak_device_memory_gib</code>. A direct <code>linus.compute</code> has no runner,
+  so no machine fields.</li>
+</ul>
+<h3 id="progress-events">Progress events<a class="headerlink" href="#progress-events" title="Permanent link">&para;</a></h3>
+<p>With a progress listener (<code>progress=</code> on <code>qccompute.compute</code>, <code>submit</code>, <code>session</code> or a <code>Runner</code>'s
+methods; qccompute hands it to linus as <code>ctx.progress</code>), every calculation reports what it does
+while it runs, as small JSON objects with an <code>event</code> name (the runner adds <code>path</code>, here
+<code>["linus"]</code>, or the program names down to linus when it runs as a subprogram):</p>
+<table>
+<thead>
+<tr>
+<th>event</th>
+<th>fields</th>
+<th>when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stage_start</code></td>
+<td><code>stage</code></td>
+<td>a stage starts: <code>scf</code>, <code>gradient</code>, <code>hessian</code> (its response and assembly), <code>polarizability</code> (an IR run's electric-field response)</td>
+</tr>
+<tr>
+<td><code>stage_end</code></td>
+<td><code>stage</code>, <code>seconds</code>, <code>success</code></td>
+<td>the stage ends (<code>success</code> false when it failed: an SCF that did not converge, an error)</td>
+</tr>
+<tr>
+<td><code>scf_iteration</code></td>
+<td><code>iteration</code>, <code>energy</code> (Eh), <code>delta_energy</code> (Eh), <code>gradient</code> (max |F_ai|)</td>
+<td>after each SCF iteration's Fock build, on the CPU and on the device; the numbers are those of the record's <code>scf.history</code></td>
+</tr>
+<tr>
+<td><code>scf_escalation</code></td>
+<td><code>iteration</code>, <code>trigger</code> (<code>stagnation</code>, <code>blowup</code>, <code>two_thirds</code>), <code>from_iteration</code></td>
+<td>the SCF restarts within its budget from its lowest-energy orbitals with quasi-Newton steps, and trust-region Newton steps if those stall (the record's <code>scf.escalation</code>)</td>
+</tr>
+<tr>
+<td><code>response_iteration</code></td>
+<td><code>solve</code> (<code>hessian</code>, <code>polarizability</code>), <code>iteration</code>, <code>residual</code>, <code>unconverged</code>, <code>total</code></td>
+<td>after each iteration of a CPHF/CPKS solve: the largest residual left and the right-hand sides not yet converged of <code>total</code></td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">show</span><span class="p">(</span><span class="n">e</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">e</span><span class="p">[</span><span class="s2">"event"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"scf_iteration"</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"SCF </span><span class="si">{</span><span class="n">e</span><span class="p">[</span><span class="s1">'iteration'</span><span class="p">]</span><span class="si">:</span><span class="s2">3d</span><span class="si">}</span><span class="s2">  E = </span><span class="si">{</span><span class="n">e</span><span class="p">[</span><span class="s1">'energy'</span><span class="p">]</span><span class="si">:</span><span class="s2">.10f</span><span class="si">}</span><span class="s2">  |g| = </span><span class="si">{</span><span class="n">e</span><span class="p">[</span><span class="s1">'gradient'</span><span class="p">]</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="k">elif</span> <span class="n">e</span><span class="p">[</span><span class="s2">"event"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"stage_end"</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">e</span><span class="p">[</span><span class="s1">'stage'</span><span class="p">]</span><span class="si">}</span><span class="s2"> done in </span><span class="si">{</span><span class="n">e</span><span class="p">[</span><span class="s1">'seconds'</span><span class="p">]</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> s"</span><span class="p">)</span>
+
+<span class="n">out</span> <span class="o">=</span> <span class="n">qccompute</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">inp</span><span class="p">,</span> <span class="n">progress</span><span class="o">=</span><span class="n">show</span><span class="p">)</span>
+</code></pre></div>
+<p>Events are not results: no number depends on whether anyone listens, nothing in them is stored,
+and without a listener linus makes none. A listener runs on the calculation's threads while it
+runs (the GIL taken for the call): it should return quickly and never call back into the same
+session; an exception it raises is dropped. They cost nothing measurable: on water B3LYP/def2-SVP
+(48 ms, 11 events) and HF/STO-3G (10 ms) a no-op listener changed the median wall time by under
+0.2%. In a worker (<code>isolation="process"</code>) the events cross the pipe as they happen.</p>
+<h3 id="stopping">Stopping<a class="headerlink" href="#stopping" title="Permanent link">&para;</a></h3>
+<p><code>qccompute.stop(future)</code> (a <code>submit</code>ted calculation; qccompute hands the request to linus as
+<code>ctx.stop_requested()</code>) ends a calculation at its next step and keeps what it reached. linus asks
+before each stage (<code>scf</code>, <code>gradient</code>, <code>hessian</code>, <code>polarizability</code>) and between the iterations of
+its SCF and of its CPHF/CPKS solves, at most every 50 ms there, on the CPU loop and the device
+loop alike. The calculation then fails with kind <code>stopped</code> (<code>qcdata.ProgramError</code>, its output
+attached; the message says where: <code>stopped on request in the SCF after iteration 7</code>, <code>stopped on
+request before the gradient</code>) and holds what it reached: stopped in the SCF, the last iterate
+(its energy, orbitals and <code>scf.history</code>, whose last <code>step</code> is <code>stopped</code>), as for an SCF out of
+iterations; later, the converged SCF with the gradient (and an IR run's Hessian) computed before
+the stop. A runner never stores a stopped output. A direct call (no <code>ctx</code>) never asks; under a
+runner a check costs a GIL acquisition: nothing measurable alone (water B3LYP/def2-SVP gradient,
+49 ms, 2 checks), up to a GIL switch interval each beside a busy Python thread.</p>
+<div class="highlight"><pre><span></span><code><span class="n">fut</span> <span class="o">=</span> <span class="n">qccompute</span><span class="o">.</span><span class="n">submit</span><span class="p">(</span><span class="n">inp</span><span class="p">)</span>
+<span class="o">...</span>
+<span class="n">qccompute</span><span class="o">.</span><span class="n">stop</span><span class="p">(</span><span class="n">fut</span><span class="p">)</span>                     <span class="c1"># ends at its next step</span>
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">fut</span><span class="o">.</span><span class="n">result</span><span class="p">()</span>
+<span class="k">except</span> <span class="n">qcdata</span><span class="o">.</span><span class="n">ProgramError</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+    <span class="k">assert</span> <span class="n">e</span><span class="o">.</span><span class="n">error</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"stopped"</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">e</span><span class="o">.</span><span class="n">output</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">energy</span><span class="p">)</span>      <span class="c1"># what it reached</span>
+</code></pre></div>
+<h3 id="the-worker-linus-in-its-own-process">The worker: linus in its own process<a class="headerlink" href="#the-worker-linus-in-its-own-process" title="Permanent link">&para;</a></h3>
+<p>In process, a crash of the calculation (a segfault, a GPU fault that poisons the device, an
+out-of-memory kill) ends your Python too. A <strong>worker</strong> hosts sessions in a separate process and
+answers over a pipe, so the caller survives: the client sees the worker's end, reports it
+(<code>environment</code>, <code>worker_died</code>) and can start a new one; the lineages on the dead worker are lost
+and the next step starts fresh, which its record shows. <code>qccompute.Runner(isolation="process")</code>
+runs every calculation and session in workers. qccompute's serve loop is the worker for every AFH
+program; it finds linus by the <code>qccompute.programs</code> entry point:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>qccompute.serve<span class="w"> </span>linus<span class="w">                  </span><span class="c1"># JSON lines on stdin/stdout, one client</span>
+python<span class="w"> </span>-m<span class="w"> </span>qccompute.serve<span class="w"> </span>linus<span class="w"> </span>--socket<span class="w"> </span>PATH<span class="w">    </span><span class="c1"># a Unix socket, one client at a time</span>
+</code></pre></div>
+<p>Run each worker under its own memory cap (a cgroup: <code>systemd-run --user --scope -p
+MemoryMax=32G ...</code>, or the pod's), never an address-space limit (CUDA reserves huge virtual
+ranges), and give it its GPU when you start it (<code>CUDA_VISIBLE_DEVICES</code>): a worker's device is
+fixed for its life. Spawn workers; never fork a process whose GPU has started.</p>
+<p>The protocol, one JSON object per line:</p>
+<ul>
+<li>The worker's first line is its hello: <code>protocol</code> (1), <code>program</code>, <code>version</code> and <code>capabilities</code>
+  (every method with its calctypes, and in <code>extras</code> the <code>numerics_epoch</code>), so a scheduler can
+  refuse a request, or a store its results, without importing linus.</li>
+<li>Every message carries an <code>id</code>; the reply is <code>{"id", "ok": true, "result"}</code> or <code>{"id", "ok":
+  false, "error"}</code> (an ErrorInfo). <code>ok: false</code> is for the message itself (bad JSON, an unknown op or
+  session, an open or a plan linus refuses); a calculation that fails is a result, a failed Frame
+  or ProgramOutput with its <code>error</code>.</li>
+<li>The ops mirror the session: <code>open {input, calctypes, ctx}</code> -&gt; <code>{session}</code>; <code>compute {session,
+  positions, calctype, accuracy, lineage, outputs, seed, commit}</code> -&gt; a Frame; <code>compute_many
+  {session, requests}</code> -&gt; Frames; <code>reset {session, lineage}</code> (absent: every lineage; null: the
+  default one); <code>lineages {session}</code>; <code>plan {session}</code>, <code>{session, calctype}</code> or <code>{input}</code>; <code>close
+  {session}</code>; and <code>compute {input, ctx}</code>, a one-off, -&gt; a ProgramOutput. <code>ctx</code> is <code>{threads,
+  memory_gib, device_memory_gib, scratch_dir, gpus}</code> (<code>gpus</code> empty or the worker's own).</li>
+<li>Floats cross as shortest round-trip decimals, so results are bitwise those of the same requests
+  in process. NaN and Infinity never cross: a message holding one is refused, and a result holding
+  one is a failed frame (kind <code>numerical</code>, code <code>non_finite</code>).</li>
+<li>End of input closes every session and the worker exits 0. After answering a request whose error
+  is <code>device_lost</code> (a GPU fault after which nothing can run on that device in the process), the
+  worker exits 3.</li>
+<li>On a socket, the sessions outlive a client's connection: the next client continues them.</li>
+<li>stdout carries the protocol only; whatever libraries print goes to stderr, with the logs.</li>
+</ul>
+<p>qccompute's runner is the client (<code>Runner(isolation="process")</code>): its worker sessions have the
+API of <code>linus.Session</code>, so code moves between in process and a worker by one argument. By hand, a
+client is a few lines:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">json</span><span class="o">,</span><span class="w"> </span><span class="nn">subprocess</span><span class="o">,</span><span class="w"> </span><span class="nn">qcdata</span>
+
+<span class="n">w</span> <span class="o">=</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">Popen</span><span class="p">([</span><span class="s2">"python"</span><span class="p">,</span> <span class="s2">"-m"</span><span class="p">,</span> <span class="s2">"qccompute.serve"</span><span class="p">,</span> <span class="s2">"linus"</span><span class="p">],</span> <span class="n">stdin</span><span class="o">=</span><span class="n">subprocess</span><span class="o">.</span><span class="n">PIPE</span><span class="p">,</span>
+                     <span class="n">stdout</span><span class="o">=</span><span class="n">subprocess</span><span class="o">.</span><span class="n">PIPE</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="n">hello</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">w</span><span class="o">.</span><span class="n">stdout</span><span class="o">.</span><span class="n">readline</span><span class="p">())</span>          <span class="c1"># {"protocol": 1, "program": "linus", ...}</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">ask</span><span class="p">(</span><span class="o">**</span><span class="n">msg</span><span class="p">):</span>
+    <span class="n">w</span><span class="o">.</span><span class="n">stdin</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">msg</span><span class="p">)</span> <span class="o">+</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+    <span class="n">w</span><span class="o">.</span><span class="n">stdin</span><span class="o">.</span><span class="n">flush</span><span class="p">()</span>
+    <span class="n">reply</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">w</span><span class="o">.</span><span class="n">stdout</span><span class="o">.</span><span class="n">readline</span><span class="p">())</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">reply</span><span class="p">[</span><span class="s2">"ok"</span><span class="p">]:</span>
+        <span class="k">raise</span> <span class="n">qcdata</span><span class="o">.</span><span class="n">ProgramError</span><span class="p">(</span><span class="n">qcdata</span><span class="o">.</span><span class="n">ErrorInfo</span><span class="o">.</span><span class="n">model_validate</span><span class="p">(</span><span class="n">reply</span><span class="p">[</span><span class="s2">"error"</span><span class="p">]))</span>
+    <span class="k">return</span> <span class="n">reply</span><span class="p">[</span><span class="s2">"result"</span><span class="p">]</span>
+
+<span class="n">sid</span> <span class="o">=</span> <span class="n">ask</span><span class="p">(</span><span class="nb">id</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">op</span><span class="o">=</span><span class="s2">"open"</span><span class="p">,</span> <span class="nb">input</span><span class="o">=</span><span class="n">inp</span><span class="o">.</span><span class="n">model_dump</span><span class="p">(</span><span class="n">mode</span><span class="o">=</span><span class="s2">"json"</span><span class="p">),</span> <span class="n">ctx</span><span class="o">=</span><span class="p">{</span><span class="s2">"threads"</span><span class="p">:</span> <span class="mi">8</span><span class="p">})[</span><span class="s2">"session"</span><span class="p">]</span>
+<span class="n">f</span> <span class="o">=</span> <span class="n">qcdata</span><span class="o">.</span><span class="n">Frame</span><span class="o">.</span><span class="n">model_validate</span><span class="p">(</span><span class="n">ask</span><span class="p">(</span><span class="nb">id</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">op</span><span class="o">=</span><span class="s2">"compute"</span><span class="p">,</span> <span class="n">session</span><span class="o">=</span><span class="n">sid</span><span class="p">,</span> <span class="n">positions</span><span class="o">=</span><span class="n">x2</span><span class="o">.</span><span class="n">tolist</span><span class="p">()))</span>
+<span class="n">f</span><span class="o">.</span><span class="n">success</span><span class="p">,</span> <span class="n">f</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">energy</span><span class="p">,</span> <span class="n">f</span><span class="o">.</span><span class="n">record</span><span class="p">[</span><span class="s2">"warm_start"</span><span class="p">]</span>
+<span class="n">w</span><span class="o">.</span><span class="n">stdin</span><span class="o">.</span><span class="n">close</span><span class="p">();</span> <span class="n">w</span><span class="o">.</span><span class="n">wait</span><span class="p">()</span>                        <span class="c1"># end of input: the sessions close, exit 0</span>
+</code></pre></div>
+<p>Use a worker for GPU runs and long ones; in process for short CPU work. Per request the worker adds
+the frame's serialization and the pipe, 0.25 ms on a water B3LYP/STO-3G gradient (a 7.8 kB frame, 36 ms
+in process); over whole optimizations a worker's session is as fast as one in process, and on a GPU 1.5-3.8×
+faster than a new process per gradient (<a href="https://github.com/atomsforhumanity/linus/blob/main/bench/session/README.md#rerun-through-the-session-api-2026-11-13">bench/session/README.md</a>).</p>
+<h2 id="analyses-and-converters">Analyses and converters<a class="headerlink" href="#analyses-and-converters" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>linus.vib.harmonic_analysis(numbers, positions, hessian, dipole_derivatives=None, **freq)</code>: the
+  harmonic analysis of any program's Cartesian Hessian, as a <code>qcdata.VibrationalAnalysis</code>;
+  <code>linus.vib.thermochemistry(analysis, energy, multiplicity, **freq)</code>: its ideal-gas
+  thermochemistry, one <code>qcdata.Thermochemistry</code> per temperature; <code>linus.vib.atomic_mass(z, table)</code>.</li>
+<li><code>linus.convert</code>: <code>to_pyscf(structure, wavefunction)</code> (a PySCF <code>Mole</code>, <code>mo_coeff</code>, <code>mo_energy</code>,
+  <code>mo_occ</code> in PySCF's AO order and normalization), <code>from_pyscf(mol, mo_coeff, mo_energy, mo_occ)</code>
+  (a structure and a <code>Wavefunction</code>), <code>to_pyscf_mol(structure, basis)</code>, <code>from_pyscf_mol</code>:
+  functions on qcdata's <code>Wavefunction</code> (its orbitals' coefficients with its <code>basis</code>) and
+  <code>BasisSet</code> (with its ECPs and the core electrons each replaces), for any program's orbitals.
+  linus's AO order is qcdata's default convention (PySCF's).</li>
+<li>Molden files of a wavefunction: qcinf's <code>qcinf.molden.write(wavefunction, structure)</code> (and
+  <code>qcinf.molden.read</code>), which writes ECP atoms with their cores (<code>[core]</code>) as linus's
+  own file does (<code>output.molden</code>, <code>results.files["orbitals.molden"]</code>).</li>
+</ul>
+<h2 id="errors">Errors<a class="headerlink" href="#errors" title="Permanent link">&para;</a></h2>
+<p>Every exception linus raises for a calculation is a <code>linus.LinusError</code>, also a
+<code>qcdata.ProgramError</code> (so a program with subprograms catches one class for every program) and a
+<code>RuntimeError</code>, with <code>error</code> (qcdata's <code>ErrorInfo</code>: <code>kind</code>, <code>code</code>, <code>message</code>), <code>kind</code> (the CLI's
+<code>error_kind</code>), <code>results</code> (what the calculation reached), and the failed <code>frame</code> of a session
+request or the failed <code>output</code> of <code>linus.compute</code>. <code>Session.compute_many</code> raises
+<code>qcdata.ProgramErrors</code>, an <code>ExceptionGroup</code> of them with every request's frame in <code>results</code>:</p>
+<table>
+<thead>
+<tr>
+<th>class</th>
+<th>also a</th>
+<th>kind</th>
+<th>when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>InputError</code></td>
+<td><code>ValueError</code></td>
+<td><code>input</code>, <code>basis</code></td>
+<td>settings, a molecule or a request linus cannot run as given; codes <code>unknown_key</code>, <code>not_applicable</code>, <code>no_effect</code>, <code>out_of_range</code> (<code>threads</code>), <code>ambiguous_value</code> (<code>dispersion: "d3"</code>), <code>session_closed</code>, else <code>invalid_value</code> (<code>basis_set</code> for a basis set file)</td>
+</tr>
+<tr>
+<td><code>UnsupportedError</code></td>
+<td><code>NotImplementedError</code></td>
+<td><code>unsupported</code></td>
+<td>a valid request linus does not implement (an RIJCOSX Hessian, ROHF, a calctype other than energy, gradient, hessian; methods such as MP2, CCSD(T), double hybrids or TDDFT, named in the message with the <a href="https://github.com/atomsforhumanity/linus/issues/new/choose">feature-request form</a>); code <code>not_implemented</code></td>
+</tr>
+<tr>
+<td><code>ConvergenceError</code></td>
+<td></td>
+<td><code>convergence</code></td>
+<td>an SCF or a response did not converge (the frame has the SCF history)</td>
+</tr>
+<tr>
+<td><code>ResourceError</code></td>
+<td><code>MemoryError</code></td>
+<td><code>resource</code></td>
+<td>not enough memory for the request as set up; codes <code>host_memory</code>, <code>device_memory</code>, with <code>error.details</code> <code>required_gib</code> and <code>available_gib</code> (both as the memory budget, <code>memory_gib</code> or <code>device_memory_gib</code>: resubmit with <code>required_gib</code>)</td>
+</tr>
+<tr>
+<td><code>NumericalError</code></td>
+<td><code>ArithmeticError</code></td>
+<td><code>numerical</code></td>
+<td>non-finite energies, singular matrices; code <code>numerical_failure</code></td>
+</tr>
+<tr>
+<td><code>BackendError</code></td>
+<td></td>
+<td><code>backend</code></td>
+<td>the GPU backend failed; code <code>device_lost</code> when it poisoned the device context, else <code>backend_failure</code></td>
+</tr>
+</tbody>
+</table>
+<p>A bug inside linus (a Rust panic) raises an internal error (code <code>internal_error</code>) and closes
+that session; the process and its other sessions go on. Every error carries a code.</p>
+<h2 id="the-api-at-a-glance">The API at a glance<a class="headerlink" href="#the-api-at-a-glance" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>name</th>
+<th>what</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>linus.compute(inp, ctx=None)</code></td>
+<td>one calculation: a <code>qcdata.ProgramOutput</code>; a failure raises <code>LinusError</code></td>
+</tr>
+<tr>
+<td><code>linus.Session(inp, *, calctypes=None, ctx=None)</code></td>
+<td>one molecule, model and settings at many geometries (above)</td>
+</tr>
+<tr>
+<td><code>Session.compute</code>, <code>.compute_many</code>, <code>.reset</code>, <code>.lineages</code>, <code>.plan</code>, <code>.close</code>, <code>.calctypes</code>, <code>.closed</code>, <code>.input_data</code></td>
+<td>the session's requests and state (<code>input_data</code>: the ProgramInput it was opened with)</td>
+</tr>
+<tr>
+<td><code>linus.qc.program</code></td>
+<td>linus for qccompute's runners (the <code>qccompute.programs</code> entry point; <code>numerics(spec)</code>; <code>python -m qccompute.serve linus</code> hosts it in a worker)</td>
+</tr>
+<tr>
+<td><code>linus.vib</code>, <code>linus.convert</code></td>
+<td>analyses of any Hessian; PySCF and Molden converters on qcdata's orbitals</td>
+</tr>
+<tr>
+<td><code>linus.settings_schema(calctype=None)</code>, <code>linus.settings.Settings</code></td>
+<td>the settings' JSON Schema; typed stubs for editors</td>
+</tr>
+<tr>
+<td><code>linus.default_options()</code>, <code>linus.normalize_options(d)</code></td>
+<td>every setting at its default; settings as the library reads them</td>
+</tr>
+<tr>
+<td><code>linus.available_functionals()</code>, <code>available_basis_sets()</code>, <code>available_solvents()</code>, <code>basis_file(name)</code>, <code>basis_search_path()</code>, <code>solvent_table()</code></td>
+<td>what this build knows</td>
+</tr>
+<tr>
+<td><code>linus.capabilities()</code>, <code>linus.__version__</code>, <code>linus.NUMERICS_EPOCH</code></td>
+<td>calctypes, version, the numerics epoch results are keyed on</td>
+</tr>
+<tr>
+<td><code>linus.LinusError</code> and its subclasses</td>
+<td>the errors above (<code>qcdata.ProgramErrors</code> groups them)</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      
+<div class="md-progress" data-md-component="progress" role="progressbar" aria-label="Loading"></div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["content.tabs.link","content.code.annotate","content.code.copy","announce.dismiss","navigation.tabs","navigation.instant","navigation.instant.prefetch","navigation.instant.preview","navigation.instant.progress","navigation.path","navigation.sections","navigation.top","navigation.tracking","search.suggest","toc.follow"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"latest","provider":"mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.6e080b7b.min.js"></script>
+      
+      
+    
+  </body>
+</html>

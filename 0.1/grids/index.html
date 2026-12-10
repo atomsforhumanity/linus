@@ -1,0 +1,1583 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Hartree-Fock and DFT energies, gradients and Hessians on CPUs and NVIDIA GPUs">
+      
+      
+      
+        <link rel="canonical" href="https://linus.docs.afh.org/0.1/grids/">
+      
+      
+      
+        <link rel="describedby" href="../llms.txt">
+        
+          <link rel="alternate" type="text/markdown" href="./index.md">
+        
+      
+      
+        <link rel="prev" href="../cli/">
+      
+      
+        <link rel="next" href="../solvation/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.6">
+    
+    
+      
+        <title>Grids - linus</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/classic/main.616b03a6.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,500,500i,700,700i%7CRoboto+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+          <aside class="md-banner md-banner--warning">
+            <div class="md-banner__inner md-grid md-typeset">
+              
+  These docs are for a version other than the latest release.
+  <a href="../.."><strong>Go to the latest release's docs.</strong></a>
+
+            </div>
+            <script>var el=document.querySelector("[data-md-component=outdated]"),base=new URL("..",location),outdated=__md_get("__outdated",sessionStorage,base);!0===outdated&&el&&(el.hidden=!1)</script>
+          </aside>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="linus" class="md-header__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            linus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Grids
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7M9 21v-1h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1m3-17a5 5 0 0 0-5 5c0 2.05 1.23 3.81 3 4.58V16h4v-2.42c1.77-.77 3-2.53 3-4.58a5 5 0 0 0-5-5"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="./.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../usage/" class="md-tabs__link">
+          
+  
+  Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/settings/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../agents/" class="md-tabs__link">
+        
+  
+  For AI agents
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../changelog/" class="md-tabs__link">
+        
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="linus" class="md-nav__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    linus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guide
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Guide
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Recipes
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../python/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Grids
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Grids
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#why-one-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why one default
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-to-switch-to-linus2-for-speed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        When to switch to <code>linus:2</code> for speed
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#vv10-nonlocal-correlation-grids" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        VV10 (nonlocal correlation) grids
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#other-presets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Other presets
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../solvation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Solvation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gpu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  GPU
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python API
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../timings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Timings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Conventions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For AI agents
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Changelog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#why-one-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why one default
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-to-switch-to-linus2-for-speed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        When to switch to <code>linus:2</code> for speed
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#vv10-nonlocal-correlation-grids" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        VV10 (nonlocal correlation) grids
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#other-presets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Other presets
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="./.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../usage/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Guide
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+
+<h1 id="choosing-an-integration-grid">Choosing an integration grid<a class="headerlink" href="#choosing-an-integration-grid" title="Permanent link">&para;</a></h1>
+<p>linus picks the DFT integration grid itself (<code>grid: "auto"</code>, the default; CLI <code>--grid auto</code>),
+from its own grid family, and the same for every calculation, so a molecule's energy is the same
+whether you ask for an energy, a gradient or a Hessian:</p>
+<table>
+<thead>
+<tr>
+<th>Calculation</th>
+<th>Default grid</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Energies, gradients, Hessians, frequencies, IR</td>
+<td><strong>linus level 3</strong> (<code>linus:3</code>)</td>
+<td>linus's own grid (SSF partitioning without atomic size adjustment, except Treutler's for the pairs of H with an atom beyond neon; Treutler-Ahlrichs radial grids; 434-point valence shells). Built for second derivatives: frequencies within 0.15 cm⁻¹ of the converged grid on the lactide benchmarks, where PySCF level 3 is off by up to 1.7 cm⁻¹. For energies and gradients it is as accurate as PySCF level 3 or better, with fewer points and a slightly faster XC (below)</td>
+</tr>
+<tr>
+<td>CPKS kernel inside Hessians</td>
+<td><code>linus:1</code> (meta-GGAs: <code>linus:2</code>)</td>
+<td>The response kernel of GGAs and hybrids tolerates coarse grids (&lt; 0.005 cm⁻¹ change); a meta-GGA's does not (r2SCAN on linus:1: frequencies up to 14 cm⁻¹ from linus:4, on linus:2 up to 9); with PySCF, ORCA and Psi4 XC grids the kernel uses the XC grid, as those programs do (<code>grid.kernel: auto</code> follows the XC grid's family); set with <code>grid.kernel</code></td>
+</tr>
+<tr>
+<td>VV10 of wB97M-V, wB97X-V, B97M-V</td>
+<td><code>linus:1</code></td>
+<td>Sub-µEh VV10 errors at the point count of ORCA 6.0.0's DefGrid3 NL grid; see <a href="#vv10-nonlocal-correlation-grids">VV10 grids</a>; set with <code>grid.nlc</code></td>
+</tr>
+</tbody>
+</table>
+<p>The auxiliary basis of RI-JK is one for every calculation too (<code>jk.aux: "auto"</code>:
+def2-universal-jkfit). The SCF thresholds stay each calculation's own (<code>scf.convergence:
+"auto"</code>: an energy stops at e_tol 1e-8 Eh and max |F_ai| &lt; 5e-7, a gradient at 1e-9 and 1e-7, a
+Hessian at 1e-9 and 1e-9): an energy's error is quadratic in the orbital gradient, so the three
+energies agree to about 1e-11 Eh while an energy does not pay for the iterations a Hessian needs.
+To compare with another program, set its grid (<code>pyscf:3</code> for PySCF's default level, <code>orca:2</code>,
+<code>psi4</code>): linus never uses another program's grid unless it is set.</p>
+<h2 id="why-one-default">Why one default<a class="headerlink" href="#why-one-default" title="Permanent link">&para;</a></h2>
+<p>Until numerics epoch 18, energies and gradients ran on PySCF's level 3 grid with
+def2-universal-jkfit, and Hessians on <code>linus:3</code> with <code>cc-pvtz-jkfit|def2-universal-jkfit</code>. The
+energy/gradient grid had been reviewed on 2026-11-07 and kept at PySCF level 3 because it is more
+accurate than the faster <code>linus:2</code> and point for point PySCF's default, on which the PySCF
+comparisons in <code>tests/</code> relied; the Hessian's settings came from the Hessian accuracy studies
+(<code>linus:3</code> for frequencies; cc-pVTZ-jkfit for its RI error in frequencies, 0.18-0.26 cm⁻¹ against
+0.61-0.78 with def2-universal-jkfit). A user
+who ran an energy and a Hessian of the same molecule got two energies: caffeine
+(<code>tests/molecules/caffeine.xyz</code>), B3LYP-D3BJ/def2-SVP, -679.9236469 Eh from the energy and
+-679.9237420 Eh from the Hessian (9.5e-5 Eh apart). Now the energy, gradient and Hessian runs
+give -679.9236501073462, -679.9236501073556 and -679.9236501073553 Eh (9.4e-12 Eh apart, the
+SCF thresholds' difference). The comparisons with PySCF set <code>grid: "pyscf:3"</code>.</p>
+<p>Making the SCF thresholds one set too (the Hessian's) was measured and rejected: a default
+energy took 31-45 % longer (12-14 SCF iterations became 18-19) for an energy that moved by at
+most 1.4e-11 Eh. cc-pVTZ-jkfit for every calculation was rejected too: its RI error in energies is
+3 to 6 times def2-universal-jkfit's and in gradients 1.6 to 2 times (below), and it costs 3-15 %
+more; for the smallest RI error in frequencies set <code>jk.aux: "cc-pvtz-jkfit|def2-universal-jkfit"</code>.</p>
+<p><strong>What it costs.</strong> Wall time of whole CLI jobs with the defaults (B3LYP, nothing else set), main
+before the change against this version, 8 threads on the 8 physical cores of one CCD (Zen 5,
+<code>taskset</code>), median of three runs, the two interleaved; other jobs ran on other cores of the
+machine meanwhile:</p>
+<table>
+<thead>
+<tr>
+<th>Case</th>
+<th>Job</th>
+<th>before (s)</th>
+<th>after (s)</th>
+<th>change</th>
+<th>energy moved by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L-lactide (18 atoms) SVP</td>
+<td>energy</td>
+<td>0.90</td>
+<td>0.83</td>
+<td>−8 %</td>
+<td>−15 µEh</td>
+</tr>
+<tr>
+<td>L-lactide TZVP</td>
+<td>energy</td>
+<td>2.69</td>
+<td>2.54</td>
+<td>−6 %</td>
+<td>−18 µEh</td>
+</tr>
+<tr>
+<td>39-atom anion SVP</td>
+<td>energy</td>
+<td>8.91</td>
+<td>8.69</td>
+<td>−2 %</td>
+<td>−6 µEh</td>
+</tr>
+<tr>
+<td>113-atom TS SVP</td>
+<td>energy</td>
+<td>115.6</td>
+<td>111.5</td>
+<td>−4 %</td>
+<td>−52 µEh</td>
+</tr>
+<tr>
+<td>L-lactide SVP</td>
+<td>energy + gradient</td>
+<td>1.22</td>
+<td>1.27</td>
+<td>+4 %</td>
+<td></td>
+</tr>
+<tr>
+<td>L-lactide TZVP</td>
+<td>energy + gradient</td>
+<td>3.72</td>
+<td>3.56</td>
+<td>−4 %</td>
+<td></td>
+</tr>
+<tr>
+<td>39-atom anion SVP</td>
+<td>energy + gradient</td>
+<td>12.04</td>
+<td>12.09</td>
+<td>+0 %</td>
+<td></td>
+</tr>
+<tr>
+<td>113-atom TS SVP</td>
+<td>energy + gradient</td>
+<td>141.4</td>
+<td>142.6</td>
+<td>+1 %</td>
+<td></td>
+</tr>
+<tr>
+<td>L-lactide SVP</td>
+<td>Hessian (frequencies)</td>
+<td>7.94</td>
+<td>7.60</td>
+<td>−4 %</td>
+<td>+101 µEh; frequencies up to 0.56 cm⁻¹</td>
+</tr>
+<tr>
+<td>39-atom anion SVP</td>
+<td>Hessian (frequencies)</td>
+<td>206.9</td>
+<td>196.3</td>
+<td>−5 %</td>
+<td>+442 µEh; frequencies up to 0.28 cm⁻¹</td>
+</tr>
+<tr>
+<td>Energies and gradients take the same SCF iterations as before and move by the grid only;</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>linus:3</code> has fewer points than PySCF level 3 (186k against 220k on L-lactide). Hessians move by</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>the auxiliary basis (def2-universal-jkfit is smaller than cc-pVTZ-jkfit for these elements).</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Accuracy.</strong> Grid error against PySCF level 7 (the same auxiliary basis and thresholds), B3LYP,
+gradient runs; and the RI error of the two auxiliary basis sets against exact J/K (<code>linus:3</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Case</th>
+<th><code>pyscf:3</code> energy / max gradient</th>
+<th><code>linus:2</code></th>
+<th><code>linus:3</code> (default)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L-lactide SVP</td>
+<td>+6.2 µEh / 3.7e-5 Eh/bohr</td>
+<td>+4.0 / 7.7e-5</td>
+<td>−9.1 / 2.9e-5</td>
+</tr>
+<tr>
+<td>L-lactide TZVP</td>
+<td>+5.8 / 4.7e-5</td>
+<td>+9.8 / 7.2e-5</td>
+<td>−11.8 / 3.2e-5</td>
+</tr>
+<tr>
+<td>39-atom anion SVP</td>
+<td>+15.8 / 1.1e-4</td>
+<td>+44.4 / 2.1e-4</td>
+<td>+10.3 / 3.1e-5</td>
+</tr>
+<tr>
+<td>113-atom TS SVP</td>
+<td>+80.8 / 3.2e-4</td>
+<td>−67.7 / 1.1e-3</td>
+<td>+28.6 / 1.0e-4</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>RI error against exact J/K (<code>linus:3</code>, SVP)</th>
+<th>energy (µEh)</th>
+<th>max gradient (Eh/bohr)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L-lactide, def2-universal-jkfit (default)</td>
+<td>−46.9</td>
+<td>1.4e-5</td>
+</tr>
+<tr>
+<td>L-lactide, cc-pVTZ-jkfit|def2-universal-jkfit</td>
+<td>−147.8</td>
+<td>2.9e-5</td>
+</tr>
+<tr>
+<td>39-atom anion, def2-universal-jkfit (default)</td>
+<td>−92.9</td>
+<td>1.6e-5</td>
+</tr>
+<tr>
+<td>39-atom anion, cc-pVTZ-jkfit|def2-universal-jkfit</td>
+<td>−534.6</td>
+<td>2.6e-5</td>
+</tr>
+</tbody>
+</table>
+<p><code>linus:3</code> is more accurate than PySCF level 3 in gradients on every molecule (up to 3.6 times on
+the 39-atom anion and 3.1 times on the 113-atom TS) and in energies on the two larger ones (the
+113-atom TS: 29 µEh against 81 µEh). The
+auxiliary basis is a trade: cc-pVTZ-jkfit, chosen for Hessians until epoch 18 (frequencies), has a
+larger RI error in energies (3 to 6 times) and gradients (1.6 to 2 times) than
+def2-universal-jkfit, most for the fluorinated anion, so the one default is def2-universal-jkfit.</p>
+<h2 id="when-to-switch-to-linus2-for-speed">When to switch to <code>linus:2</code> for speed<a class="headerlink" href="#when-to-switch-to-linus2-for-speed" title="Permanent link">&para;</a></h2>
+<p><code>linus:2</code> has about half the points of <code>linus:3</code>, which halves the XC time; how much of a whole
+job that saves depends on how much of it is XC (most on small molecules and def2-SVP, least on
+large def2-TZVP RI-JK jobs, where exchange dominates). The price is a larger grid error,
+above all in gradients (113-atom TS: 1.1e-3 Eh/bohr against 1.0e-4 for <code>linus:3</code>). Use it
+when throughput matters more than the last few hundredths of a kcal/mol: screening many
+conformers, single points that only feed relative energies, or loose optimizations; prefer
+<code>linus:4</code> for tight geometry optimizations and references.</p>
+<div class="highlight"><pre><span></span><code>linus mol.xyz --method b3lyp --basis def2-tzvp --grid linus:2          # CLI
+ProgramInput(..., model={"method": "b3lyp", "basis": "def2-tzvp"}, keywords={"grid": "linus:2"})   # Python
+</code></pre></div>
+<p><strong>Earlier measurements</strong> (2026-11-07), L-lactide (18 atoms), error against PySCF level 7, B3LYP:</p>
+<table>
+<thead>
+<tr>
+<th>Grid</th>
+<th>Points</th>
+<th>Energy error SVP / TZVP (µEh)</th>
+<th>max abs gradient error SVP / TZVP (Eh/bohr)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>linus:3</code> (default)</td>
+<td>186k</td>
+<td>−9.1 / −11.8</td>
+<td>2.9e-5 / 3.2e-5</td>
+</tr>
+<tr>
+<td><code>pyscf:3</code></td>
+<td>220k</td>
+<td>+6.2 / +5.8</td>
+<td>3.7e-5 / 4.7e-5</td>
+</tr>
+<tr>
+<td><code>linus:2</code></td>
+<td>101k</td>
+<td>+4.0 / +9.8</td>
+<td>7.7e-5 / 7.2e-5</td>
+</tr>
+<tr>
+<td><code>linus:4</code></td>
+<td>362k</td>
+<td>+0.5 / +0.1</td>
+<td>6.3e-6 / 1.1e-5</td>
+</tr>
+<tr>
+<td>Psi4 default (<code>psi4</code>)</td>
+<td>—</td>
+<td>−5.4 / +2.9</td>
+<td>4.1e-5 / 4.6e-5</td>
+</tr>
+<tr>
+<td><code>orca:2</code> (ORCA 6.0.0 DefGrid2)</td>
+<td>86k</td>
+<td>+3.9 / +10.9</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<h2 id="vv10-nonlocal-correlation-grids">VV10 (nonlocal correlation) grids<a class="headerlink" href="#vv10-nonlocal-correlation-grids" title="Permanent link">&para;</a></h2>
+<p>The -V functionals (wB97M-V, wB97X-V, B97M-V) add VV10 nonlocal correlation, a double sum over
+grid points that costs the square of the point count. Like PySCF, ORCA and Psi4, linus evaluates
+it on its own, coarser grid, chosen by <code>grid.nlc</code> (CLI <code>--set grid.nlc=...</code>, Python <code>grid={"nlc": ...}</code>). The
+default (<code>auto</code>) follows the XC grid, so that a reference program's grid comes with that
+program's VV10 grid:</p>
+<table>
+<thead>
+<tr>
+<th>XC grid</th>
+<th>NLC grid (<code>auto</code>)</th>
+<th>Note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>auto</code> (default), <code>linus:N</code>, others</td>
+<td><strong><code>linus:1</code></strong></td>
+<td>production default (below)</td>
+</tr>
+<tr>
+<td><code>pyscf:N</code></td>
+<td><code>pyscf:3</code></td>
+<td>PySCF 2.15's default <code>nlcgrids</code> (level 3 whatever the XC level); PySCF energies reproduced to 1e-12 Eh</td>
+</tr>
+<tr>
+<td><code>orca:3</code></td>
+<td>ORCA's NL grid of DefGrid3 (<code>GridSpec::orca_nl</code>), the <code>orca:1</code> XC grid</td>
+<td>ORCA 6.0.0's NL grid for DefGrid3 is its DefGrid1 XC grid (same point count); OMol25's level</td>
+</tr>
+<tr>
+<td><code>orca:1</code>, <code>orca:2</code></td>
+<td>ORCA's NL grid of DefGrid1/2, approximated (<code>GridSpec::orca_nl</code>)</td>
+<td>AngularGrid 1/2 at IntAcc 4.004; point counts fitted, not measured</td>
+</tr>
+<tr>
+<td><code>psi4</code></td>
+<td>Psi4's VV10 grid</td>
+<td>50 radial x 146 Lebedev points (<code>DFT_VV10_RADIAL_POINTS</code>, <code>DFT_VV10_SPHERICAL_POINTS</code>)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Accuracy</strong> of the VV10 energy and the VV10 part of the gradient at a fixed wB97M-V/def2-TZVPD
+density, against PySCF level 6 (L-lactide) or 4 (39-atom anion):</p>
+<table>
+<thead>
+<tr>
+<th>NLC grid</th>
+<th>points L-lactide / anion</th>
+<th>dE_vv10 L-lactide / anion (µEh)</th>
+<th>max abs dG_vv10 (Eh/bohr)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>linus:1</code> (default)</td>
+<td>49650 / 119348</td>
+<td>−0.8 / +0.5</td>
+<td>7.3e-6 / 1.0e-5</td>
+</tr>
+<tr>
+<td><code>orca:1</code> (ORCA 6.0.0 DefGrid3 NL)</td>
+<td>43962 / 114574</td>
+<td>+1.6 / +7.7</td>
+<td>6.1e-6 / 1.1e-5</td>
+</tr>
+<tr>
+<td><code>pyscf:1</code></td>
+<td>71576 / 184384</td>
+<td>−0.6 / +1.3</td>
+<td>7.6e-6 / 1.1e-5</td>
+</tr>
+<tr>
+<td><code>pyscf:3</code> (PySCF 2.15 default)</td>
+<td>219500 / 521692</td>
+<td>−0.1 / −0.4</td>
+<td>7.7e-7 / 3.3e-6</td>
+</tr>
+<tr>
+<td><code>pyscf:0</code></td>
+<td>15820 / 39044</td>
+<td>+129 / −311</td>
+<td>5.1e-5 / 8.8e-5</td>
+</tr>
+<tr>
+<td>ORCA 6.0.0 DefGrid2 NL (approx.)</td>
+<td>27943 / 74010</td>
+<td>+17 / −19</td>
+<td>1.5e-5 / 4.2e-5</td>
+</tr>
+<tr>
+<td>Psi4 default</td>
+<td>124399 / 266107</td>
+<td>−0.6 / −17</td>
+<td>2.1e-5 / 4.2e-5</td>
+</tr>
+<tr>
+<td><code>linus:2</code></td>
+<td>101234 / 244663</td>
+<td>+0.3 / +0.6</td>
+<td>1.3e-6 / 3.3e-6</td>
+</tr>
+</tbody>
+</table>
+<p><code>linus:1</code> is the default: errors below 1 µEh on both molecules, smaller than those of the XC grid
+(PySCF level 3: 2–16 µEh, 3e-5–1e-4 Eh/bohr), at the point count of ORCA's DefGrid3 NL grid and
+0.65x PySCF's level 1 (the pair sums cost 0.42x; PySCF 2.15's default, level 3, has 4.4x the
+points). ORCA's own DefGrid3 NL grid (<code>orca:1</code>) is nearly as cheap but 8 µEh off on the
+fluorinated anion; ORCA's DefGrid2 NL grid and Psi4's are 17–19 µEh off there. <code>linus:2</code> costs
+four times as much and gains little.</p>
+<p><strong>Meta-GGAs (wB97M-V/-D3BJ, B97M-V) on XC grids.</strong> From ORCA's DefGrid2 (<code>orca:2</code>) up, wB97M's
+grid errors are those of wB97X on the same grid (def2-TZVP, L-lactide and the 39-atom anion: 1–42
+µEh, gradients 1e-5–9e-5 Eh/bohr for both); only DefGrid1 (<code>orca:1</code>) breaks for the meta-GGA
+(−172 µEh on the anion, wB97X +22). The meta-GGA costs more per point (tau), not more
+points.</p>
+<h2 id="other-presets">Other presets<a class="headerlink" href="#other-presets" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>pyscf:N</code> (N = 0–9): PySCF 2.15's <code>dft.Grids</code> levels, reproduced point for point.</li>
+<li><code>psi4</code>: Psi4's default grid.</li>
+<li><code>linus:N</code> (N = 1–4): linus's own grids (SSF partitioning, Treutler–Ahlrichs radial grids).</li>
+<li><code>orca:N</code>: ORCA 6.0.0's DefGrid1–3, reproduced from ORCA's printed output (same points; B3LYP
+  energies within 2e-7 Eh of ORCA 6.0.0's B3LYP/G single points with def2-SVP and def2-TZVP,
+  VeryTightSCF, on the same bohr geometries), apart from ORCA's
+  basis-set-adaptive changes. Use it for comparisons with ORCA on the same grid. Until
+  2026-11-07 <code>orca:N</code> was a guessed ORCA-like grid (old L-lactide row: 90k points, +8.8 / −206.5
+  µEh, gradients 1.8e-4 / 1.7e-4 Eh/bohr; up to 1.9e-3 Eh off on molecules with K, P or Cl).
+  The DefGrid tables and the ORCA comparisons here are included with permission of FAccTs GmbH
+  (<a href="https://github.com/atomsforhumanity/linus/blob/main/THIRD_PARTY_NOTICES.md#orca-faccts-gmbh">THIRD_PARTY_NOTICES.md</a>).</li>
+<li>COSX grids (<code>cosx:N</code>, <code>gridx:A,B,C</code>) apply to seminumerical exchange (<code>jk.k_grid</code>), not to XC.</li>
+</ul>
+<p>See <code>crates/linus-grid/README.md</code> for how each preset is built and validated.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      
+<div class="md-progress" data-md-component="progress" role="progressbar" aria-label="Loading"></div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["content.tabs.link","content.code.annotate","content.code.copy","announce.dismiss","navigation.tabs","navigation.instant","navigation.instant.prefetch","navigation.instant.preview","navigation.instant.progress","navigation.path","navigation.sections","navigation.top","navigation.tracking","search.suggest","toc.follow"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"latest","provider":"mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.6e080b7b.min.js"></script>
+      
+      
+    
+  </body>
+</html>

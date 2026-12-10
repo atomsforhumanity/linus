@@ -1,0 +1,2044 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Hartree-Fock and DFT energies, gradients and Hessians on CPUs and NVIDIA GPUs">
+      
+      
+      
+        <link rel="canonical" href="https://linus.docs.afh.org/0.1/timings/">
+      
+      
+      
+        <link rel="describedby" href="../llms.txt">
+        
+          <link rel="alternate" type="text/markdown" href="./index.md">
+        
+      
+      
+        <link rel="prev" href="../reference/api/">
+      
+      
+        <link rel="next" href="../conventions/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.6">
+    
+    
+      
+        <title>Timings - linus</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/classic/main.616b03a6.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,500,500i,700,700i%7CRoboto+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+          <aside class="md-banner md-banner--warning">
+            <div class="md-banner__inner md-grid md-typeset">
+              
+  These docs are for a version other than the latest release.
+  <a href="../.."><strong>Go to the latest release's docs.</strong></a>
+
+            </div>
+            <script>var el=document.querySelector("[data-md-component=outdated]"),base=new URL("..",location),outdated=__md_get("__outdated",sessionStorage,base);!0===outdated&&el&&(el.hidden=!1)</script>
+          </aside>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="linus" class="md-header__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            linus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Timings
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7M9 21v-1h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1m3-17a5 5 0 0 0-5 5c0 2.05 1.23 3.81 3 4.58V16h4v-2.42c1.77-.77 3-2.53 3-4.58a5 5 0 0 0-5-5"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="./.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../usage/" class="md-tabs__link">
+          
+  
+  Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../reference/settings/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../agents/" class="md-tabs__link">
+        
+  
+  For AI agents
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../changelog/" class="md-tabs__link">
+        
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="linus" class="md-nav__button md-logo" aria-label="linus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    linus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/atomsforhumanity/linus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    atomsforhumanity/linus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guide
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Guide
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Recipes
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../python/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../grids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Grids
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../solvation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Solvation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gpu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  GPU
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Python API
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Timings
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Timings
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-the-keys-nest" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How the keys nest
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#j-and-k-per-jk-kind-and-stage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        J and K per J/K kind and stage
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Keys
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Keys">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-whole-call" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The whole call
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#energy-the-scf-stage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Energy (the SCF stage)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gradient" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Gradient
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hessian" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Hessian
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#polarizability-freqir" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Polarizability (<code>freq.ir</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Conventions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For AI agents
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Changelog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-the-keys-nest" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How the keys nest
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#j-and-k-per-jk-kind-and-stage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        J and K per J/K kind and stage
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Keys
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Keys">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-whole-call" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The whole call
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#energy-the-scf-stage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Energy (the SCF stage)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gradient" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Gradient
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hessian" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Hessian
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#polarizability-freqir" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Polarizability (<code>freq.ir</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="./.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../reference/settings/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Reference
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+
+<h1 id="timings">Timings<a class="headerlink" href="#timings" title="Permanent link">&para;</a></h1>
+<p>Every result carries the wall-clock seconds of the phases of the calculation: <code>timings</code> in the
+command line's JSON, <code>out.execution.timings</code> in Python (a dict), <code>Report::timings</code> in Rust. This
+page lists every key, the stage that emits it, which key contains it, and how the two-electron
+keys split into J (Coulomb) and K (exchange).</p>
+<ul>
+<li><strong>Unit</strong>: wall-clock seconds, summed over every time a phase ran in the call (an SCF's <code>jk</code> is
+  the sum over its iterations). Only seconds are here: sizes, counts and memory marks are in
+  <code>resources</code> (Python: <code>out.record["sizes"]</code>; <a href="../cli/#result">cli.md</a> gives their units).</li>
+<li><strong>Stages</strong>: <code>total</code> is the whole call. Its stages are <code>energy</code> (the SCF: setup, iterations and
+  final energy), <code>gradient</code>, <code>hessian</code> (the Hessian's own terms, after its gradient),
+  <code>polarizability</code> (with <code>freq.ir</code>: the electric-field response) and <code>dipole</code>; the rest of
+  <code>total</code> is the result's assembly, the harmonic analysis and the thermochemistry. A gradient
+  run has <code>energy</code> and <code>gradient</code>; a Hessian run <code>energy</code>, <code>gradient</code> and <code>hessian</code>.</li>
+<li><strong>Keys present</strong> depend on what ran: a key is absent when its phase did not run (no <code>xc</code> for
+  Hartree-Fock, no <code>pcm_*</code> in the gas phase, no <code>grad_*</code> in an energy run). Tools reading the
+  timings should treat a missing key as zero.</li>
+</ul>
+<h2 id="how-the-keys-nest">How the keys nest<a class="headerlink" href="#how-the-keys-nest" title="Permanent link">&para;</a></h2>
+<p>A key's name says where its time goes:</p>
+<ol>
+<li><strong>A key that extends another by <code>_part</code> is a part of it.</strong> <code>hess_cphf_jk</code> is inside
+   <code>hess_cphf</code>, <code>grad_2e_shared_mo_ints</code> inside <code>grad_2e_shared_mo</code>. The parts of a key never
+   overlap, so they sum to at most the key; the rest of the key is work between its timed parts.</li>
+<li><strong>The stage prefixes</strong>: <code>grad_*</code> keys are parts of <code>gradient</code>, <code>hess_*</code> of <code>hessian</code>, <code>pol_*</code>
+   of <code>polarizability</code>; keys without these prefixes are parts of <code>energy</code> (the column <em>part of</em>
+   below names the key for those whose name does not extend another).</li>
+<li><strong>J/K keys</strong> (<code>jk</code>, <code>grad_2e</code>, <code>hess_2e</code>, <code>hess_cphf_jk</code>, <code>pol_cphf_jk</code>) have exactly three
+   parts that sum to them: <code>&lt;key&gt;_j</code>, the seconds of J alone, <code>&lt;key&gt;_k</code>, of K alone, and
+   <code>&lt;key&gt;_shared</code>, the rest (one pass that makes both, and the setup, transfers and sums the two
+   share). A phase of such a key is placed under the part it belongs to
+   (<code>grad_2e_j_gamma</code>, <code>hess_cphf_jk_k_ints</code>, <code>hess_2e_shared_mo</code>).</li>
+</ol>
+<p>On the CPU both rules hold to the clock's resolution (the test
+<code>crates/linus/tests/timings_doc.rs</code> checks them and that this page lists every key). On the GPU
+backend some work runs side by side, so the parts of these keys can sum to more than the key:
+<code>energy</code> (the host's setup, <code>one_electron</code>, <code>grid</code>, runs beside the device's <code>setup_jk</code>),
+<code>setup_jk</code> of <code>rij_cgk</code> (its <code>setup_jk_k0</code> on the host beside the device's setup), <code>gradient</code>
+(the device's terms beside the host's one-electron pass) and <code>hessian</code> (the same for its
+explicit terms). Device phases (the keys marked <em>device</em> below, and the device engines' setup
+phases such as <code>grad_2e_shared_setup_*</code>) are the engines' own records, from events on the
+device's stream, which can overlap each other and the host's work around them. The J/K parts
+(<code>_j</code>, <code>_k</code>, <code>_shared</code>) sum to their key on every backend.</p>
+<h2 id="j-and-k-per-jk-kind-and-stage">J and K per J/K kind and stage<a class="headerlink" href="#j-and-k-per-jk-kind-and-stage" title="Permanent link">&para;</a></h2>
+<p>J and K are timed apart where they are separate code paths, around whole J or K builds (no timer
+inside a loop over integrals or grid points); where one pass makes both, its time is <code>_shared</code>
+and never split by guess. A pass that computes only J (pure functionals) counts as J, one that
+computes only K as K.</p>
+<table>
+<thead>
+<tr>
+<th>stage, key</th>
+<th><code>df</code></th>
+<th><code>exact</code></th>
+<th><code>rij_snk</code></th>
+<th><code>rij_cgk</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SCF, <code>jk</code> (CPU)</td>
+<td>separate: J from the fitted densities, K from the occupied orbitals' factors (range-separated hybrids: a K and b K_LR in one pass, K)</td>
+<td>shared: one integral-direct pass digests each quartet into J and K (<code>jk.exact_storage: incore</code>: separate contractions, J and K)</td>
+<td>separate builders: RI-J (J), COSX (K)</td>
+<td>separate builders: RI-J (J), compensated grid-K (K)</td>
+</tr>
+<tr>
+<td>SCF, <code>jk</code> (GPU)</td>
+<td>one device pass over the tensor's blocks: J's kernels (J), K's unpacking and products (K); uploads, streaming of a host tensor and downloads shared</td>
+<td>separate device passes: J-engine (J), exchange (K)</td>
+<td>(no device engine)</td>
+<td>separate: device DF or memory-lean J (J), device grid-K (K)</td>
+</tr>
+<tr>
+<td>gradient, <code>grad_2e</code></td>
+<td>shared with exchange (J's terms ride on the exchange's MO integrals and one derivative contraction); J without</td>
+<td>HF and global hybrids: shared (one pass); range-separated hybrids: a J pass and an exchange pass</td>
+<td>separate: RI-J gradient (J), COSX gradient with its grid (K)</td>
+<td>separate: RI-J gradient (J), grid-K gradient with its setup (K)</td>
+</tr>
+<tr>
+<td>gradient, <code>grad_2e</code> (GPU)</td>
+<td>one fused device pass: shared (J without exchange); its setup likewise</td>
+<td>the J-engine's and the exchange's derivative passes (device times): J, K; the setup shared</td>
+<td>(CPU)</td>
+<td>(CPU)</td>
+</tr>
+<tr>
+<td>Hessian, <code>hess_2e</code></td>
+<td>HF and global hybrids: one call of both, its <code>j1</code> (M^x) J, its <code>k1</code>, <code>cross</code> and H-bar (<code>hbar_ints</code>, <code>hbar_solve</code>) K, the rest shared; range-separated hybrids: a Coulomb call (J) and two exchange calls (K); pure functionals: J</td>
+<td>HF and global hybrids: shared (one pass for the second derivatives, one for J^x/K^x); range-separated hybrids: separate J and exchange passes</td>
+<td>(no Hessians)</td>
+<td>(no Hessians)</td>
+</tr>
+<tr>
+<td>Hessian, <code>hess_2e</code> (GPU)</td>
+<td>per call as the CPU's, a call of both all shared</td>
+<td>(CPU)</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>CPHF/CPKS, <code>hess_cphf_jk</code>, <code>pol_cphf_jk</code></td>
+<td>J from the fitted densities (J); exchange term 1, integral-direct (K: <code>k_ints</code>, <code>k_gemm</code>, <code>k_acc</code>); the occupied-space check and exchange term 2, which also makes J's fitted densities, shared</td>
+<td>shared: the products through the integral-direct J/K (one pass)</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>CPHF/CPKS (GPU)</td>
+<td>J's kernels (J: <code>j_device</code>); K's unpacking, products, contraction and stored operator (K); transfers shared</td>
+<td>(CPU)</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>An <code>rij_snk</code> energy's exchange has one more part outside <code>jk</code>: <code>k_final</code>, the exchange energy on
+the final COSX grid. The SCF's K time of such a run is <code>jk_k</code> plus <code>k_final</code>.</p>
+<h2 id="keys">Keys<a class="headerlink" href="#keys" title="Permanent link">&para;</a></h2>
+<h3 id="the-whole-call">The whole call<a class="headerlink" href="#the-whole-call" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>key</th>
+<th>part of</th>
+<th>when</th>
+<th>what</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>total</code></td>
+<td></td>
+<td>always</td>
+<td>the whole call</td>
+</tr>
+<tr>
+<td><code>energy</code></td>
+<td><code>total</code></td>
+<td>always</td>
+<td>the SCF stage: setup, iterations, final energy</td>
+</tr>
+<tr>
+<td><code>gradient</code></td>
+<td><code>total</code></td>
+<td>gradients, Hessians</td>
+<td>the gradient stage</td>
+</tr>
+<tr>
+<td><code>hessian</code></td>
+<td><code>total</code></td>
+<td>Hessians</td>
+<td>the Hessian's own terms after its gradient: explicit second derivatives, CPHF/CPKS, assembly</td>
+</tr>
+<tr>
+<td><code>polarizability</code></td>
+<td><code>total</code></td>
+<td><code>freq.ir</code></td>
+<td>the electric-field CPHF/CPKS and the dipole derivatives' correction</td>
+</tr>
+<tr>
+<td><code>dipole</code></td>
+<td><code>total</code></td>
+<td>always</td>
+<td>the dipole moment of the result</td>
+</tr>
+</tbody>
+</table>
+<h3 id="energy-the-scf-stage">Energy (the SCF stage)<a class="headerlink" href="#energy-the-scf-stage" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>key</th>
+<th>part of</th>
+<th>when</th>
+<th>what</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pairs</code></td>
+<td><code>energy</code></td>
+<td>always</td>
+<td>the basis set's shell pairs</td>
+</tr>
+<tr>
+<td><code>guess</code></td>
+<td><code>energy</code></td>
+<td>SAD guess</td>
+<td>the starting densities</td>
+</tr>
+<tr>
+<td><code>one_electron</code></td>
+<td><code>energy</code></td>
+<td>always</td>
+<td>S, T and V</td>
+</tr>
+<tr>
+<td><code>one_electron_v_pack</code>, <code>one_electron_v_device</code></td>
+<td></td>
+<td>GPU, large molecules</td>
+<td>V on the device: packing its job, the device pass</td>
+</tr>
+<tr>
+<td><code>ecp</code></td>
+<td><code>energy</code></td>
+<td>always (zero without ECPs)</td>
+<td>the ECP matrix</td>
+</tr>
+<tr>
+<td><code>grid</code></td>
+<td><code>energy</code></td>
+<td>DFT</td>
+<td>the XC grid's build</td>
+</tr>
+<tr>
+<td><code>grid_partition</code>, <code>grid_batches</code></td>
+<td></td>
+<td>grids partitioned on the device</td>
+<td>of <code>grid</code>: the partition weights, the cutoff and batching</td>
+</tr>
+<tr>
+<td><code>nlc_grid</code></td>
+<td><code>energy</code></td>
+<td>VV10 functionals</td>
+<td>the NLC grid's build</td>
+</tr>
+<tr>
+<td><code>setup_jk</code></td>
+<td><code>energy</code></td>
+<td>always</td>
+<td>the setup of the SCF's J/K builders: DF metric and tensors, the exact J/K's plan, RI-J and grid-K</td>
+</tr>
+<tr>
+<td><code>setup_jk_direct_pack</code>, <code>setup_jk_direct_device</code></td>
+<td></td>
+<td>GPU, <code>exact</code></td>
+<td>packing the integral-direct J/K's data, its device setup</td>
+</tr>
+<tr>
+<td><code>setup_jk_gridk</code>, <code>setup_jk_j</code>, <code>setup_jk_k0</code>, <code>setup_jk_k0_wait</code></td>
+<td></td>
+<td>GPU, <code>rij_cgk</code></td>
+<td>the device grid-K engine, J's engine, K[D0] on the host beside them, the wait for it</td>
+</tr>
+<tr>
+<td><code>setup_jk_df_layout</code>, <code>setup_jk_df_pack</code>, <code>setup_jk_j_df_layout</code>, <code>setup_jk_j_df_pack</code></td>
+<td></td>
+<td>GPU, memory-lean J</td>
+<td>the DF layout and its packing</td>
+</tr>
+<tr>
+<td><code>setup_jk_jdirect_*</code>, <code>setup_jk_j_jdirect_*</code></td>
+<td></td>
+<td>GPU, memory-lean J</td>
+<td>its engine's setup phases (<code>records</code>, <code>records_upload</code>, <code>records_kernels</code>, <code>metric</code>, <code>metric_potrf</code>, <code>hermite</code>)</td>
+</tr>
+<tr>
+<td><code>setup_kernels</code></td>
+<td><code>energy</code></td>
+<td>GPU</td>
+<td>the device kernels the J/K setup queued, compiled after the setups</td>
+</tr>
+<tr>
+<td><code>setup_xc</code>, <code>setup_xc_functional</code></td>
+<td><code>energy</code></td>
+<td>GPU, DFT</td>
+<td>the device XC engine's setup; of it, the functional compiled and checked</td>
+</tr>
+<tr>
+<td><code>setup_vv10</code></td>
+<td><code>energy</code></td>
+<td>GPU, VV10 functionals</td>
+<td>the device VV10 engine's setup</td>
+</tr>
+<tr>
+<td><code>pcm_setup</code></td>
+<td><code>energy</code></td>
+<td>solvent</td>
+<td>the cavity surface and the PCM operator</td>
+</tr>
+<tr>
+<td><code>scf_total</code></td>
+<td><code>energy</code></td>
+<td>always</td>
+<td>the SCF iterations, with the stability analyses and probes</td>
+</tr>
+<tr>
+<td><code>scf_setup</code></td>
+<td><code>scf_total</code></td>
+<td>GPU device loop</td>
+<td>the device loop's setup</td>
+</tr>
+<tr>
+<td><code>orthogonalizer</code></td>
+<td><code>scf_total</code></td>
+<td>always</td>
+<td>X from S (on the device loop: part of <code>scf_setup</code>)</td>
+</tr>
+<tr>
+<td><code>jk</code></td>
+<td><code>scf_total</code></td>
+<td>always</td>
+<td>the SCF's J/K builds: full and incremental, and COSX's rebuild of K on its next grid</td>
+</tr>
+<tr>
+<td><code>jk_j</code>, <code>jk_k</code>, <code>jk_shared</code></td>
+<td></td>
+<td>always</td>
+<td>of <code>jk</code>: J alone, K alone, shared (the table above)</td>
+</tr>
+<tr>
+<td><code>jk_k_gridk_*</code></td>
+<td></td>
+<td>GPU, <code>rij_cgk</code></td>
+<td><em>device</em>: the grid-K engine's phases (<code>gemm_y</code>, <code>ymax</code>, <code>ints</code>, <code>gemm_k</code>), every build of the SCF</td>
+</tr>
+<tr>
+<td><code>jk_j_jdirect_*</code></td>
+<td></td>
+<td>GPU, memory-lean J</td>
+<td><em>device</em>: the memory-lean J's phases (<code>gamma</code>, <code>fit</code>, <code>rows</code>), every build of the SCF</td>
+</tr>
+<tr>
+<td><code>xc</code></td>
+<td><code>scf_total</code></td>
+<td>DFT</td>
+<td>the XC potential and energy</td>
+</tr>
+<tr>
+<td><code>xc_vv10</code></td>
+<td></td>
+<td>VV10 functionals</td>
+<td>of <code>xc</code>: VV10's nonlocal term</td>
+</tr>
+<tr>
+<td><code>xc_vv10_pairs</code>, <code>xc_vv10_density</code>, <code>xc_vv10_vmat</code></td>
+<td></td>
+<td>VV10 functionals</td>
+<td>of <code>xc_vv10</code>: its pair sums, densities and potential matrices</td>
+</tr>
+<tr>
+<td><code>solvent</code></td>
+<td><code>scf_total</code></td>
+<td>solvent</td>
+<td>the reaction field's Fock term</td>
+</tr>
+<tr>
+<td><code>pcm_potential</code>, <code>pcm_solve</code>, <code>pcm_fock</code>, <code>pcm_predict</code>, <code>pcm_predicted_fock</code></td>
+<td><code>solvent</code></td>
+<td>solvent</td>
+<td>the PCM's electrostatic potential, its charges, its Fock matrix; the <code>predicted</code> mode's charge prediction and its potential and Fock matrix in one pass</td>
+</tr>
+<tr>
+<td><code>pcm_step</code>, <code>pcm_transfer</code></td>
+<td><code>solvent</code></td>
+<td>GPU solvent</td>
+<td>the device PCM's step and its host transfers</td>
+</tr>
+<tr>
+<td><code>fock</code></td>
+<td><code>scf_total</code></td>
+<td>always</td>
+<td>the Fock matrices from the terms, the energy and the orbital gradient</td>
+</tr>
+<tr>
+<td><code>diis</code></td>
+<td><code>scf_total</code></td>
+<td>DIIS steps</td>
+<td>the DIIS extrapolation (and its stored matrices' shift when COSX moves to its next grid)</td>
+</tr>
+<tr>
+<td><code>diag</code></td>
+<td><code>scf_total</code></td>
+<td>always</td>
+<td>diagonalization and new densities</td>
+</tr>
+<tr>
+<td><code>soscf</code>, <code>newton</code></td>
+<td><code>scf_total</code></td>
+<td><code>scf.soscf</code>, the escalation's Newton stage</td>
+<td>second-order steps</td>
+</tr>
+<tr>
+<td><code>stability</code>, <code>closed_shell_probe</code>, <code>mode_check</code></td>
+<td><code>scf_total</code></td>
+<td>open shells, probes, open-shell Hessians</td>
+<td>the stability analyses, the closed-shell probe, the Hessian's zero-mode check</td>
+</tr>
+<tr>
+<td><code>k_final</code></td>
+<td><code>energy</code></td>
+<td><code>rij_snk</code> with a COSX grid scheme</td>
+<td>the exchange energy on the final COSX grid</td>
+</tr>
+</tbody>
+</table>
+<h3 id="gradient">Gradient<a class="headerlink" href="#gradient" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>key</th>
+<th>part of</th>
+<th>when</th>
+<th>what</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>grad_pairs</code></td>
+<td><code>gradient</code></td>
+<td>always</td>
+<td>the derivative shell pairs</td>
+</tr>
+<tr>
+<td><code>grad_1e</code></td>
+<td><code>gradient</code></td>
+<td>always</td>
+<td>the one-electron terms (S, T, V, -W S^x)</td>
+</tr>
+<tr>
+<td><code>grad_1e_v_pack</code>, <code>grad_1e_v_device</code></td>
+<td></td>
+<td>GPU, large molecules</td>
+<td>V's term on the device</td>
+</tr>
+<tr>
+<td><code>grad_ecp</code></td>
+<td><code>gradient</code></td>
+<td>always</td>
+<td>the ECP terms</td>
+</tr>
+<tr>
+<td><code>grad_grid</code>, <code>grad_grid_partition</code>, <code>grad_grid_batches</code>, <code>grad_nlc_grid</code></td>
+<td><code>gradient</code></td>
+<td>a grid built for the gradient</td>
+<td>as <code>grid</code></td>
+</tr>
+<tr>
+<td><code>grad_xc</code></td>
+<td><code>gradient</code></td>
+<td>DFT</td>
+<td>the XC gradient (with grid response)</td>
+</tr>
+<tr>
+<td><code>grad_xc_vv10</code></td>
+<td></td>
+<td>VV10 functionals</td>
+<td>of <code>grad_xc</code>: VV10's</td>
+</tr>
+<tr>
+<td><code>grad_xc_setup</code>, <code>grad_xc_setup_{functional,blocks,layout}</code>, <code>grad_xc_setup_layout_{blocks,screen,lists,plans}</code></td>
+<td></td>
+<td>GPU, DFT</td>
+<td>the device XC gradient's setup</td>
+</tr>
+<tr>
+<td><code>grad_xc_{colloc,density,functional,gemm,contract,grid_response}</code></td>
+<td></td>
+<td>GPU, DFT</td>
+<td><em>device</em>: its phases</td>
+</tr>
+<tr>
+<td><code>grad_2e</code></td>
+<td><code>gradient</code></td>
+<td>always</td>
+<td>the two-electron gradient of the J/K kind</td>
+</tr>
+<tr>
+<td><code>grad_2e_j</code>, <code>grad_2e_k</code>, <code>grad_2e_shared</code></td>
+<td></td>
+<td>always</td>
+<td>of <code>grad_2e</code>: J alone, K alone, shared</td>
+</tr>
+<tr>
+<td><code>grad_2e_shared_mo</code>, <code>grad_2e_shared_mo_{metric,pairs,ints,half}</code></td>
+<td></td>
+<td><code>df</code> with exchange</td>
+<td>the MO 3-center integrals (pass 1): the metric's factor and the plan, the pair layout, the integrals, the half-transformation</td>
+</tr>
+<tr>
+<td><code>grad_2e_shared_fit</code>, <code>grad_2e_shared_fit_2c</code></td>
+<td></td>
+<td><code>df</code> with exchange</td>
+<td>the fit and the metric term; of it the 2-center derivatives</td>
+</tr>
+<tr>
+<td><code>grad_2e_shared_3c</code>, <code>grad_2e_shared_3c_{pairs,build_g,kernel,erf}</code></td>
+<td></td>
+<td><code>df</code> with exchange</td>
+<td>the 3-center derivative contraction (pass 2)</td>
+</tr>
+<tr>
+<td><code>grad_2e_j_{gamma,fit,3c,2c}</code></td>
+<td></td>
+<td>RI-J: <code>df</code> without exchange, <code>rij_snk</code>, <code>rij_cgk</code></td>
+<td>the RI-J gradient's phases</td>
+</tr>
+<tr>
+<td><code>grad_2e_k_grid</code>, <code>grad_2e_k_cosx</code>, <code>grad_2e_k_cosx_{setup,fit,fit_snum,fit_sgrad,main,pass2,dfit}</code></td>
+<td></td>
+<td><code>rij_snk</code></td>
+<td>the COSX gradient's grid and its phases</td>
+</tr>
+<tr>
+<td><code>grad_2e_k_setup</code></td>
+<td></td>
+<td><code>rij_cgk</code> with exchange</td>
+<td>the grid-K builder's setup</td>
+</tr>
+<tr>
+<td><code>grad_2e_{shared,j}_setup</code>, <code>grad_2e_{shared,j}_setup_{wait,plan,builders,pack_ints,pack_derivs,metric,metric_host,metric_aux_pairs,upload,kernels,hermite}</code></td>
+<td></td>
+<td>GPU, <code>df</code></td>
+<td>the device gradient's setup (shared, J's without exchange) and its phases</td>
+</tr>
+<tr>
+<td><code>grad_2e_{shared,j}_setup_{pack,device}</code></td>
+<td></td>
+<td>GPU, <code>exact</code></td>
+<td>the device exact gradient's setup: packing, device</td>
+</tr>
+<tr>
+<td><code>grad_solvent</code></td>
+<td><code>gradient</code></td>
+<td>solvent</td>
+<td>the solvent's gradient</td>
+</tr>
+<tr>
+<td><code>grad_solvent_{ints,potential,surface,setup}</code>, <code>grad_solvent_ri_{setup,metric,gamma,3c,2c_points}</code></td>
+<td></td>
+<td>solvent</td>
+<td>its phases</td>
+</tr>
+</tbody>
+</table>
+<h3 id="hessian">Hessian<a class="headerlink" href="#hessian" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>key</th>
+<th>part of</th>
+<th>when</th>
+<th>what</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hess_grid</code>, <code>hess_grid_partition</code>, <code>hess_grid_batches</code>, <code>hess_nlc_grid</code></td>
+<td><code>hessian</code></td>
+<td>DFT</td>
+<td>the grids the Hessian builds (the CPKS kernel's, <code>grid.kernel</code>)</td>
+</tr>
+<tr>
+<td><code>hess_pairs</code></td>
+<td><code>hessian</code></td>
+<td>always</td>
+<td>the second-derivative shell pairs</td>
+</tr>
+<tr>
+<td><code>hess_1e</code></td>
+<td><code>hessian</code></td>
+<td>always</td>
+<td>the one-electron second derivatives</td>
+</tr>
+<tr>
+<td><code>hess_fock_deriv</code></td>
+<td><code>hessian</code></td>
+<td>always</td>
+<td>the one-electron first-derivative matrices S^x, h^x</td>
+</tr>
+<tr>
+<td><code>hess_ecp</code></td>
+<td><code>hessian</code></td>
+<td>always</td>
+<td>the ECP terms</td>
+</tr>
+<tr>
+<td><code>hess_2e</code></td>
+<td><code>hessian</code></td>
+<td>always</td>
+<td>the explicit two-electron terms: second derivatives and F^x C of J and K</td>
+</tr>
+<tr>
+<td><code>hess_2e_j</code>, <code>hess_2e_k</code>, <code>hess_2e_shared</code></td>
+<td></td>
+<td>always</td>
+<td>of <code>hess_2e</code>: J alone, K alone, shared</td>
+</tr>
+<tr>
+<td><code>hess_2e_{j,k,shared}_{setup,mo,fit,metric,ints,rz,fock,cross,hbar_ints,hbar_solve,2nd_deriv,j1,k1}</code>, <code>hess_2e_{j,k,shared}_rz_{r,e,z,gram,t2}</code></td>
+<td></td>
+<td><code>df</code></td>
+<td>the density-fitted terms' phases, by the part of their call (the table above)</td>
+</tr>
+<tr>
+<td><code>hess_2e_{j,k,shared}_{deriv,pass1,solve,t2,2nd,2nd_2c,host}</code></td>
+<td></td>
+<td>GPU, <code>df</code></td>
+<td><em>device</em>: the device terms' phases (<code>2nd_2c</code>, <code>host</code>: the host's)</td>
+</tr>
+<tr>
+<td><code>hess_xc</code></td>
+<td><code>hessian</code></td>
+<td>DFT</td>
+<td>the semilocal XC terms</td>
+</tr>
+<tr>
+<td><code>hess_xc_grid_response</code></td>
+<td></td>
+<td>DFT with grid response</td>
+<td>of <code>hess_xc</code>: the grid's first-order terms</td>
+</tr>
+<tr>
+<td><code>hess_xc_setup</code>, <code>hess_xc_{densities,functional,main,vc}</code></td>
+<td></td>
+<td>GPU, DFT</td>
+<td>the device XC terms' setup and phases</td>
+</tr>
+<tr>
+<td><code>hess_vv10</code></td>
+<td><code>hessian</code></td>
+<td>VV10 functionals</td>
+<td>VV10's terms with their ground state</td>
+</tr>
+<tr>
+<td><code>hess_vv10_{setup,device_setup,potential_terms,pairs,grid}</code></td>
+<td></td>
+<td>VV10 functionals</td>
+<td>its phases</td>
+</tr>
+<tr>
+<td><code>hess_solvent</code></td>
+<td><code>hessian</code></td>
+<td>solvent</td>
+<td>the solvent's terms</td>
+</tr>
+<tr>
+<td><code>hess_cphf</code></td>
+<td><code>hessian</code></td>
+<td>always</td>
+<td>the CPHF/CPKS: setup, right-hand sides, iterations, final products</td>
+</tr>
+<tr>
+<td><code>hess_cphf_setup</code></td>
+<td></td>
+<td>always</td>
+<td>the response J/K's and the CPKS kernel's setup</td>
+</tr>
+<tr>
+<td><code>hess_cphf_setup_jk</code>, <code>hess_cphf_setup_iter_jk</code>, <code>hess_cphf_setup_restore_jk</code></td>
+<td></td>
+<td><code>df</code></td>
+<td>of it: the density-fitted response J/K's setup; a two-level response's iteration J/K, and the main J/K's restore after it</td>
+</tr>
+<tr>
+<td><code>hess_cphf_setup_xc</code></td>
+<td></td>
+<td>GPU, DFT</td>
+<td>the device CPKS kernel's setup</td>
+</tr>
+<tr>
+<td><code>hess_cphf_jk</code></td>
+<td></td>
+<td>always</td>
+<td>the response J/K's products</td>
+</tr>
+<tr>
+<td><code>hess_cphf_jk_j</code>, <code>hess_cphf_jk_k</code>, <code>hess_cphf_jk_shared</code></td>
+<td></td>
+<td>always</td>
+<td>of <code>hess_cphf_jk</code>: J alone, K alone, shared</td>
+</tr>
+<tr>
+<td><code>hess_cphf_jk_k_{ints,gemm,acc}</code>, <code>hess_cphf_jk_{shared,j}_{occ_check,term2}</code></td>
+<td></td>
+<td><code>df</code></td>
+<td>the density-fitted response J/K's phases</td>
+</tr>
+<tr>
+<td><code>hess_cphf_jk_j_device</code>, <code>hess_cphf_jk_k_{unpack,gemm1,contract,operator,build_operator}</code>, <code>hess_cphf_jk_shared_{upload,stream,download}</code></td>
+<td></td>
+<td>GPU, <code>df</code></td>
+<td><em>device</em>: the device response J/K's phases</td>
+</tr>
+<tr>
+<td><code>hess_cphf_xc</code></td>
+<td></td>
+<td>DFT</td>
+<td>the CPKS kernel's products</td>
+</tr>
+<tr>
+<td><code>hess_cphf_xc_vv10</code>, <code>hess_cphf_xc_vv10_{pairs,grid}</code></td>
+<td></td>
+<td>VV10 functionals</td>
+<td>of <code>hess_cphf_xc</code>: VV10's kernel</td>
+</tr>
+<tr>
+<td><code>hess_cphf_solvent</code></td>
+<td></td>
+<td>solvent</td>
+<td>the reaction field's response</td>
+</tr>
+<tr>
+<td><code>hess_cphf_vo</code></td>
+<td></td>
+<td>always</td>
+<td>the MO transformations of the directions and products</td>
+</tr>
+<tr>
+<td><code>hess_cphf_solver</code>, <code>hess_cphf_solver_orth</code></td>
+<td></td>
+<td>always</td>
+<td>the subspace algebra; of it the orthonormalization</td>
+</tr>
+<tr>
+<td><code>hess_assemble</code></td>
+<td><code>hessian</code></td>
+<td>always</td>
+<td>the second-order assembly</td>
+</tr>
+<tr>
+<td><code>hess_dipole</code></td>
+<td><code>hessian</code></td>
+<td><code>freq.ir</code></td>
+<td>the dipole derivatives' explicit terms</td>
+</tr>
+</tbody>
+</table>
+<h3 id="polarizability-freqir">Polarizability (<code>freq.ir</code>)<a class="headerlink" href="#polarizability-freqir" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>key</th>
+<th>part of</th>
+<th>when</th>
+<th>what</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pol_grid</code>, <code>pol_grid_partition</code>, <code>pol_grid_batches</code>, <code>pol_nlc_grid</code></td>
+<td><code>polarizability</code></td>
+<td>a grid built for it</td>
+<td>as <code>grid</code></td>
+</tr>
+<tr>
+<td><code>pol_vv10_setup</code>, <code>pol_vv10_device_setup</code></td>
+<td><code>polarizability</code></td>
+<td>VV10 functionals</td>
+<td>VV10's response ground state</td>
+</tr>
+<tr>
+<td><code>pol_cphf</code></td>
+<td><code>polarizability</code></td>
+<td><code>freq.ir</code></td>
+<td>the electric-field CPHF/CPKS</td>
+</tr>
+<tr>
+<td><code>pol_cphf_setup</code>, <code>pol_cphf_setup_xc</code>, <code>pol_cphf_setup_jk</code></td>
+<td></td>
+<td>as <code>hess_cphf_*</code></td>
+<td>as for the Hessian</td>
+</tr>
+<tr>
+<td><code>pol_cphf_jk</code>, <code>pol_cphf_jk_j</code>, <code>pol_cphf_jk_k</code>, <code>pol_cphf_jk_shared</code></td>
+<td></td>
+<td><code>freq.ir</code></td>
+<td>as for the Hessian</td>
+</tr>
+<tr>
+<td><code>pol_cphf_jk_k_{ints,gemm,acc}</code>, <code>pol_cphf_jk_{shared,j}_{occ_check,term2}</code></td>
+<td></td>
+<td><code>df</code></td>
+<td>as for the Hessian</td>
+</tr>
+<tr>
+<td><code>pol_cphf_jk_j_device</code>, <code>pol_cphf_jk_k_{unpack,gemm1,contract,operator,build_operator}</code>, <code>pol_cphf_jk_shared_{upload,stream,download}</code></td>
+<td></td>
+<td>GPU, <code>df</code></td>
+<td><em>device</em>: as for the Hessian</td>
+</tr>
+<tr>
+<td><code>pol_cphf_xc</code>, <code>pol_cphf_xc_vv10</code>, <code>pol_cphf_xc_vv10_{pairs,grid}</code></td>
+<td></td>
+<td>DFT</td>
+<td>as for the Hessian</td>
+</tr>
+<tr>
+<td><code>pol_cphf_xc_device</code>, <code>pol_cphf_xc_device_{upload,colloc,ground,pert_in,pointwise,pert_out,download}</code></td>
+<td></td>
+<td>GPU, DFT</td>
+<td><em>device</em>: the device kernel's calls and their phases (their count: the resource <code>pol_cphf_xc_dev_calls</code>)</td>
+</tr>
+<tr>
+<td><code>pol_cphf_solvent</code>, <code>pol_cphf_vo</code>, <code>pol_cphf_solver</code>, <code>pol_cphf_solver_orth</code></td>
+<td></td>
+<td>as <code>hess_cphf_*</code></td>
+<td>as for the Hessian</td>
+</tr>
+</tbody>
+</table>
+<p>Keys change only with a release; renamed keys are listed in <a href="https://github.com/atomsforhumanity/linus/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      
+<div class="md-progress" data-md-component="progress" role="progressbar" aria-label="Loading"></div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["content.tabs.link","content.code.annotate","content.code.copy","announce.dismiss","navigation.tabs","navigation.instant","navigation.instant.prefetch","navigation.instant.preview","navigation.instant.progress","navigation.path","navigation.sections","navigation.top","navigation.tracking","search.suggest","toc.follow"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"latest","provider":"mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.6e080b7b.min.js"></script>
+      
+      
+    
+  </body>
+</html>
