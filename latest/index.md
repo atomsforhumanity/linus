@@ -17,10 +17,22 @@ Install one of the two; both are imported as `linus`. [Python](<https://linus.do
 import linus
 from qcdata import ProgramInput, Structure
 
-water = Structure(symbols=["O", "H", "H"],
-                  geometry=[[0.0, 0.0, -0.1294], [0.0, -1.4941, 1.0274], [0.0, 1.4941, 1.0274]])  # bohr
-out = linus.compute(ProgramInput(program="linus", calctype="gradient", structure=water,
-                                 model={"method": "b3lyp-d3bj", "basis": "def2-svp"}))
+water = Structure(
+    symbols=["O", "H", "H"],
+    geometry=[  # bohr
+        [0.0, 0.0, -0.1294],
+        [0.0, -1.4941, 1.0274],
+        [0.0, 1.4941, 1.0274],
+    ],
+)
+inp = ProgramInput(
+    program="linus",
+    calctype="gradient",
+    structure=water,
+    model={"method": "b3lyp-d3bj", "basis": "def2-svp"},
+)
+out = linus.compute(inp)
+
 print(f"energy   {out.results.energy:.8f} Eh")
 print("gradient (Eh/bohr)")
 print(out.results.gradient)

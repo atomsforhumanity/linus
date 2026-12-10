@@ -1049,10 +1049,22 @@ platforms, the source build and the command-line program.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">linus</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">qcdata</span><span class="w"> </span><span class="kn">import</span> <span class="n">ProgramInput</span><span class="p">,</span> <span class="n">Structure</span>
 
-<span class="n">water</span> <span class="o">=</span> <span class="n">Structure</span><span class="p">(</span><span class="n">symbols</span><span class="o">=</span><span class="p">[</span><span class="s2">"O"</span><span class="p">,</span> <span class="s2">"H"</span><span class="p">,</span> <span class="s2">"H"</span><span class="p">],</span>
-                  <span class="n">geometry</span><span class="o">=</span><span class="p">[[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">0.1294</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.4941</span><span class="p">,</span> <span class="mf">1.0274</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.4941</span><span class="p">,</span> <span class="mf">1.0274</span><span class="p">]])</span>  <span class="c1"># bohr</span>
-<span class="n">out</span> <span class="o">=</span> <span class="n">linus</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">ProgramInput</span><span class="p">(</span><span class="n">program</span><span class="o">=</span><span class="s2">"linus"</span><span class="p">,</span> <span class="n">calctype</span><span class="o">=</span><span class="s2">"gradient"</span><span class="p">,</span> <span class="n">structure</span><span class="o">=</span><span class="n">water</span><span class="p">,</span>
-                                 <span class="n">model</span><span class="o">=</span><span class="p">{</span><span class="s2">"method"</span><span class="p">:</span> <span class="s2">"b3lyp-d3bj"</span><span class="p">,</span> <span class="s2">"basis"</span><span class="p">:</span> <span class="s2">"def2-svp"</span><span class="p">}))</span>
+<span class="n">water</span> <span class="o">=</span> <span class="n">Structure</span><span class="p">(</span>
+    <span class="n">symbols</span><span class="o">=</span><span class="p">[</span><span class="s2">"O"</span><span class="p">,</span> <span class="s2">"H"</span><span class="p">,</span> <span class="s2">"H"</span><span class="p">],</span>
+    <span class="n">geometry</span><span class="o">=</span><span class="p">[</span>  <span class="c1"># bohr</span>
+        <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">0.1294</span><span class="p">],</span>
+        <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.4941</span><span class="p">,</span> <span class="mf">1.0274</span><span class="p">],</span>
+        <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.4941</span><span class="p">,</span> <span class="mf">1.0274</span><span class="p">],</span>
+    <span class="p">],</span>
+<span class="p">)</span>
+<span class="n">inp</span> <span class="o">=</span> <span class="n">ProgramInput</span><span class="p">(</span>
+    <span class="n">program</span><span class="o">=</span><span class="s2">"linus"</span><span class="p">,</span>
+    <span class="n">calctype</span><span class="o">=</span><span class="s2">"gradient"</span><span class="p">,</span>
+    <span class="n">structure</span><span class="o">=</span><span class="n">water</span><span class="p">,</span>
+    <span class="n">model</span><span class="o">=</span><span class="p">{</span><span class="s2">"method"</span><span class="p">:</span> <span class="s2">"b3lyp-d3bj"</span><span class="p">,</span> <span class="s2">"basis"</span><span class="p">:</span> <span class="s2">"def2-svp"</span><span class="p">},</span>
+<span class="p">)</span>
+<span class="n">out</span> <span class="o">=</span> <span class="n">linus</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">inp</span><span class="p">)</span>
+
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"energy   </span><span class="si">{</span><span class="n">out</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">energy</span><span class="si">:</span><span class="s2">.8f</span><span class="si">}</span><span class="s2"> Eh"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"gradient (Eh/bohr)"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">out</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">gradient</span><span class="p">)</span>
