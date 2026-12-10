@@ -57,8 +57,8 @@ Making the SCF thresholds one set too (the Hessian's) was measured and rejected:
 `linus:2` has about half the points of `linus:3`, which halves the XC time; how much of a whole job that saves depends on how much of it is XC (most on small molecules and def2-SVP, least on large def2-TZVP RI-JK jobs, where exchange dominates). The price is a larger grid error, above all in gradients (113-atom TS: 1.1e-3 Eh/bohr against 1.0e-4 for `linus:3`). Use it when throughput matters more than the last few hundredths of a kcal/mol: screening many conformers, single points that only feed relative energies, or loose optimizations; prefer `linus:4` for tight geometry optimizations and references.
 
 ```
-linus mol.xyz --method b3lyp --basis def2-tzvp --grid linus:2          # CLI
-ProgramInput(..., model={"method": "b3lyp", "basis": "def2-tzvp"}, keywords={"grid": "linus:2"})   # Python
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --grid linus:2          # CLI
+ProgramInput(..., model={"method": "wb97x-d3bj", "basis": "def2-tzvp"}, keywords={"grid": "linus:2"})   # Python
 ```
 
 **Earlier measurements** (2026-11-07), L-lactide (18 atoms), error against PySCF level 7, B3LYP:

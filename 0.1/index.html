@@ -1061,7 +1061,7 @@ platforms, the source build and the command-line program.</p>
     <span class="n">program</span><span class="o">=</span><span class="s2">"linus"</span><span class="p">,</span>
     <span class="n">calctype</span><span class="o">=</span><span class="s2">"gradient"</span><span class="p">,</span>
     <span class="n">structure</span><span class="o">=</span><span class="n">water</span><span class="p">,</span>
-    <span class="n">model</span><span class="o">=</span><span class="p">{</span><span class="s2">"method"</span><span class="p">:</span> <span class="s2">"b3lyp-d3bj"</span><span class="p">,</span> <span class="s2">"basis"</span><span class="p">:</span> <span class="s2">"def2-svp"</span><span class="p">},</span>
+    <span class="n">model</span><span class="o">=</span><span class="p">{</span><span class="s2">"method"</span><span class="p">:</span> <span class="s2">"wb97x-d3bj"</span><span class="p">,</span> <span class="s2">"basis"</span><span class="p">:</span> <span class="s2">"def2-svp"</span><span class="p">},</span>
 <span class="p">)</span>
 <span class="n">out</span> <span class="o">=</span> <span class="n">linus</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">inp</span><span class="p">)</span>
 
@@ -1069,11 +1069,11 @@ platforms, the source build and the command-line program.</p>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"gradient (Eh/bohr)"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">out</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">gradient</span><span class="p">)</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>energy   -76.35684413 Eh
+<div class="highlight"><pre><span></span><code>energy   -76.36998502 Eh
 gradient (Eh/bohr)
-[[ 7.37751308e-15 -1.06714221e-14 -3.03918978e-02]
- [-1.79826339e-16 -2.61772628e-02  1.51959489e-02]
- [-4.12606197e-17  2.61772628e-02  1.51959489e-02]]
+[[ 2.41589570e-15 -1.95651300e-16 -3.39572601e-02]
+ [-5.13448970e-17 -2.83057454e-02  1.69786300e-02]
+ [-1.42297210e-16  2.83057454e-02  1.69786300e-02]]
 </code></pre></div>
 <p>The method and basis set go in <code>model</code>, every other setting in <code>keywords</code>
 (<a href="reference/settings/">Settings</a>). The result is a qcdata <code>ProgramOutput</code>: the results, the

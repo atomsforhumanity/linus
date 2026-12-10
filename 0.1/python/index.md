@@ -31,14 +31,14 @@ import qcdata, linus
 
 water = qcdata.Structure.open("water.xyz")        # Å in the file, bohr in memory
 inp = qcdata.ProgramInput(program="linus", calctype="gradient", structure=water,
-                          model={"method": "b3lyp-d3bj", "basis": "def2-svp"},
+                          model={"method": "wb97x-d3bj", "basis": "def2-svp"},
                           keywords={"jk": "df"})
 ```
 
 The command-line program, if you built it ([cli.md](<https://linus.docs.afh.org/0.1/cli/index.md#getting-the-command-line-program>); pip does not install it), runs the same calculation from a shell, with the result as JSON:
 
 ```
-linus water.xyz --method b3lyp-d3bj --basis def2-svp --jk df --grad --json
+linus water.xyz --method wb97x-d3bj --basis def2-svp --jk df --grad --json
 ```
 
 The model holds the method and the basis set; the keywords hold every other setting, with groups as dicts (`{"scf": {"convergence": "tight"}, "freq": {"thermo": "qrrho"}}`). A setting linus does not know is an error with a suggestion, and so is a setting that cannot take effect (a `grid` for Hartree-Fock, `freq` settings without a Hessian). `linus.default_options()` lists every setting at its default, `linus.settings_schema()` describes each one.

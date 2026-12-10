@@ -3,7 +3,7 @@
 `linus` runs one calculation: on an XYZ file (Å) with command-line options, or on a JSON request (a file, or stdin). It prints a summary for people, or with `--json` the whole result as one JSON object. The settings and their grammar are the library's (`linus::CalcOptions`), so the CLI and the Python package (qcdata's `ProgramInput.keywords`, [python.md](<https://linus.docs.afh.org/0.1/python/index.md>)) accept the same names and values.
 
 ```
-linus mol.xyz --method b3lyp-d3bj --basis def2-tzvp --jk df --grad --threads 8
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --jk df --grad --threads 8
 linus mol.xyz --method wb97x-d3bj --ir --thermo qrrho -T 298.15 --json > result.json
 linus request.json --threads 8 --json
 linus --json < request.json
@@ -260,7 +260,7 @@ At build time, `LINUS_DIST` set (any value) makes a distributed build: it carrie
 
 ```
 {"structure": {"symbols": ["O", "H", "H"], "geometry": [[0, 0, 0.22], [0, 1.43, -0.89], [0, -1.43, -0.89]]},
- "calctype": "gradient", "method": "b3lyp-d3bj", "basis": "def2-tzvp", "jk": "df",
+ "calctype": "gradient", "method": "wb97x-d3bj", "basis": "def2-tzvp", "jk": "df",
  "solvent": {"name": "water", "model": "cpcm"}, "threads": 8, "memory_gib": 16, "scf": {"soscf": true}}
 ```
 

@@ -1323,8 +1323,8 @@ above all in gradients (113-atom TS: 1.1e-3 Eh/bohr against 1.0e-4 for <code>lin
 when throughput matters more than the last few hundredths of a kcal/mol: screening many
 conformers, single points that only feed relative energies, or loose optimizations; prefer
 <code>linus:4</code> for tight geometry optimizations and references.</p>
-<div class="highlight"><pre><span></span><code>linus mol.xyz --method b3lyp --basis def2-tzvp --grid linus:2          # CLI
-ProgramInput(..., model={"method": "b3lyp", "basis": "def2-tzvp"}, keywords={"grid": "linus:2"})   # Python
+<div class="highlight"><pre><span></span><code>linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --grid linus:2          # CLI
+ProgramInput(..., model={"method": "wb97x-d3bj", "basis": "def2-tzvp"}, keywords={"grid": "linus:2"})   # Python
 </code></pre></div>
 <p><strong>Earlier measurements</strong> (2026-11-07), L-lactide (18 atoms), error against PySCF level 7, B3LYP:</p>
 <table>

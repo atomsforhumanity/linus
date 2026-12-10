@@ -29,7 +29,7 @@ inp = ProgramInput(
     program="linus",
     calctype="gradient",
     structure=water,
-    model={"method": "b3lyp-d3bj", "basis": "def2-svp"},
+    model={"method": "wb97x-d3bj", "basis": "def2-svp"},
 )
 out = linus.compute(inp)
 
@@ -39,11 +39,11 @@ print(out.results.gradient)
 ```
 
 ```
-energy   -76.35684413 Eh
+energy   -76.36998502 Eh
 gradient (Eh/bohr)
-[[ 7.37751308e-15 -1.06714221e-14 -3.03918978e-02]
- [-1.79826339e-16 -2.61772628e-02  1.51959489e-02]
- [-4.12606197e-17  2.61772628e-02  1.51959489e-02]]
+[[ 2.41589570e-15 -1.95651300e-16 -3.39572601e-02]
+ [-5.13448970e-17 -2.83057454e-02  1.69786300e-02]
+ [-1.42297210e-16  2.83057454e-02  1.69786300e-02]]
 ```
 
 The method and basis set go in `model`, every other setting in `keywords` ([Settings](<https://linus.docs.afh.org/0.1/reference/settings/index.md>)). The result is a qcdata `ProgramOutput`: the results, the settings the calculation resolved and why, and a run record with timings.

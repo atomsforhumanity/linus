@@ -1378,12 +1378,12 @@ pip<span class="w"> </span>install<span class="w"> </span>qccompute<span class="
 
 <span class="n">water</span> <span class="o">=</span> <span class="n">qcdata</span><span class="o">.</span><span class="n">Structure</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"water.xyz"</span><span class="p">)</span>        <span class="c1"># Å in the file, bohr in memory</span>
 <span class="n">inp</span> <span class="o">=</span> <span class="n">qcdata</span><span class="o">.</span><span class="n">ProgramInput</span><span class="p">(</span><span class="n">program</span><span class="o">=</span><span class="s2">"linus"</span><span class="p">,</span> <span class="n">calctype</span><span class="o">=</span><span class="s2">"gradient"</span><span class="p">,</span> <span class="n">structure</span><span class="o">=</span><span class="n">water</span><span class="p">,</span>
-                          <span class="n">model</span><span class="o">=</span><span class="p">{</span><span class="s2">"method"</span><span class="p">:</span> <span class="s2">"b3lyp-d3bj"</span><span class="p">,</span> <span class="s2">"basis"</span><span class="p">:</span> <span class="s2">"def2-svp"</span><span class="p">},</span>
+                          <span class="n">model</span><span class="o">=</span><span class="p">{</span><span class="s2">"method"</span><span class="p">:</span> <span class="s2">"wb97x-d3bj"</span><span class="p">,</span> <span class="s2">"basis"</span><span class="p">:</span> <span class="s2">"def2-svp"</span><span class="p">},</span>
                           <span class="n">keywords</span><span class="o">=</span><span class="p">{</span><span class="s2">"jk"</span><span class="p">:</span> <span class="s2">"df"</span><span class="p">})</span>
 </code></pre></div>
 <p>The command-line program, if you built it (<a href="../cli/#getting-the-command-line-program">cli.md</a>; pip
 does not install it), runs the same calculation from a shell, with the result as JSON:</p>
-<div class="highlight"><pre><span></span><code>linus<span class="w"> </span>water.xyz<span class="w"> </span>--method<span class="w"> </span>b3lyp-d3bj<span class="w"> </span>--basis<span class="w"> </span>def2-svp<span class="w"> </span>--jk<span class="w"> </span>df<span class="w"> </span>--grad<span class="w"> </span>--json
+<div class="highlight"><pre><span></span><code>linus<span class="w"> </span>water.xyz<span class="w"> </span>--method<span class="w"> </span>wb97x-d3bj<span class="w"> </span>--basis<span class="w"> </span>def2-svp<span class="w"> </span>--jk<span class="w"> </span>df<span class="w"> </span>--grad<span class="w"> </span>--json
 </code></pre></div>
 <p>The model holds the method and the basis set; the keywords hold every other setting, with
 groups as dicts (<code>{"scf": {"convergence": "tight"}, "freq": {"thermo": "qrrho"}}</code>). A setting

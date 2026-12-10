@@ -37,7 +37,7 @@ inp = ProgramInput(
     program="linus",
     calctype="gradient",
     structure=water,
-    model={"method": "b3lyp-d3bj", "basis": "def2-svp"},
+    model={"method": "wb97x-d3bj", "basis": "def2-svp"},
 )
 out = linus.compute(inp)
 
@@ -47,11 +47,11 @@ print(out.results.gradient)
 ```
 
 ```
-energy   -76.35684413 Eh
+energy   -76.36998502 Eh
 gradient (Eh/bohr)
-[[ 7.37751308e-15 -1.06714221e-14 -3.03918978e-02]
- [-1.79826339e-16 -2.61772628e-02  1.51959489e-02]
- [-4.12606197e-17  2.61772628e-02  1.51959489e-02]]
+[[ 2.41589570e-15 -1.95651300e-16 -3.39572601e-02]
+ [-5.13448970e-17 -2.83057454e-02  1.69786300e-02]
+ [-1.42297210e-16  2.83057454e-02  1.69786300e-02]]
 ```
 
 The method and basis set go in `model`, every other setting in `keywords` ([Settings](<https://linus.docs.afh.org/0.1/reference/settings/index.md>)). The result is a qcdata `ProgramOutput`: the results, the settings the calculation resolved and why, and a run record with timings.
@@ -158,13 +158,13 @@ out.results.energy, c["solvation_electrostatic"], c["dispersion"], out.record["s
 ## 2\. A gradient
 
 ```
-linus mol.xyz --method b3lyp --dispersion d3bj --basis def2-svp --jk df --grad --threads 8 --json
+linus mol.xyz --method wb97x-d3bj --basis def2-svp --jk df --grad --threads 8 --json
 # JSON: "calctype": "gradient"
 ```
 
 ```
 inp = ProgramInput(program="linus", calctype="gradient", structure=s,
-                   model={"method": "b3lyp-d3bj", "basis": "def2-svp"}, keywords={"jk": "df", "threads": 8})
+                   model={"method": "wb97x-d3bj", "basis": "def2-svp"}, keywords={"jk": "df", "threads": 8})
 out = linus.compute(inp)
 out.results.energy, out.results.gradient          # gradient: (natoms, 3), Eh/bohr
 ```
@@ -176,13 +176,13 @@ The gradient's parts (nuclear repulsion, one-electron, two-electron, XC, dispers
 An analytic Hessian carries the harmonic analysis and thermochemistry (the settings group `freq`; there is no separate frequencies calculation), here with Grimme's quasi-RRHO entropy and Head-Gordon's quasi-RRHO enthalpy (`freq.thermo = qrrho-hg`, cutoff 100 cm⁻¹) and IR intensities.
 
 ```
-linus mol.xyz --method b3lyp --basis def2-svp --jk df --thermo qrrho-hg --ir --temperature 298.15 --threads 8 --json
+linus mol.xyz --method wb97x-d3bj --basis def2-svp --jk df --thermo qrrho-hg --ir --temperature 298.15 --threads 8 --json
 # JSON: "calctype": "hessian", "freq": {"thermo": "qrrho-hg", "ir": true, "temperature": 298.15}
 ```
 
 ```
 inp = ProgramInput(program="linus", calctype="hessian", structure=s,
-                   model={"method": "b3lyp", "basis": "def2-svp"},
+                   model={"method": "wb97x-d3bj", "basis": "def2-svp"},
                    keywords={"jk": "df", "threads": 8, "freq": {"thermo": "qrrho-hg", "ir": True, "temperature": 298.15}})
 res = linus.compute(inp).results
 va, th = res.vibrational_analysis, res.thermochemistry[0]           # one thermochemistry per temperature
@@ -201,7 +201,7 @@ The CLI computes single points only; optimizations, transition states and IRCs a
 ```
 import qcopt
 
-lin = {"program": "linus", "model": {"method": "b3lyp-d3bj", "basis": "def2-svp"}, "keywords": {"jk": "df", "threads": 8}}
+lin = {"program": "linus", "model": {"method": "wb97x-d3bj", "basis": "def2-svp"}, "keywords": {"jk": "df", "threads": 8}}
 sub = [{**lin, "calctype": "gradient"}, {**lin, "calctype": "hessian"}]   # linus's analytic Hessians
 ts = qcopt.compute(ProgramInput(program="qcopt", calctype="transition_state", structure=guess,
                                 keywords={"freq": {"check": True}}, subprograms=sub))
@@ -219,12 +219,12 @@ For your own loops, a `linus.Session` does the same: each `compute(x)` starts fr
 def2 basis sets put ECPs on Rb-Rn (ECP28MWB, ECP46MWB, ECP60MWB, ...). linus applies them automatically, for energies, gradients and Hessians, closed and open shells, with every `jk`. Nothing to set:
 
 ```
-linus pdcl2.xyz --method b3lyp --basis def2-svp --jk df --grad --threads 8 --json
+linus pdcl2.xyz --method wb97x-d3bj --basis def2-svp --jk df --grad --threads 8 --json
 ```
 
 ```
 out = linus.compute(ProgramInput(program="linus", calctype="gradient", structure=s,
-                                 model={"method": "b3lyp", "basis": "def2-svp"}, keywords={"jk": "df", "threads": 8}))
+                                 model={"method": "wb97x-d3bj", "basis": "def2-svp"}, keywords={"jk": "df", "threads": 8}))
 out.results.wavefunction.orbitals.core_electrons   # core electrons an ECP replaces, per atom
 ```
 
@@ -295,7 +295,7 @@ What the memory buys: at the 113-atom TS (ωB97X-D3BJ/def2-TZVP RI-JK, 2155 basi
 The SCF uses DIIS with a level shift of 0.25 Eh until max |F\_ai| \< 1e-2 and incremental Fock builds. For an SCF that oscillates or converges to the wrong state, raise the shift and keep it longer, damp the first iterations, switch to second-order steps near convergence, and allow more iterations; for UHF/UKS, check stability:
 
 ```
-linus mol.xyz --method b3lyp --basis def2-svp --charge 1 --mult 2 --max-iter 300 --guess core \
+linus mol.xyz --method wb97x-d3bj --basis def2-svp --charge 1 --mult 2 --max-iter 300 --guess core \
     --set scf.level_shift=0.5 --set scf.level_shift_until=1e-4 --set scf.damping=0.5 --set scf.damping_until=1e-2 \
     --set scf.soscf=true --set scf.stability=always --json
 # or --options scf.json with {"scf": {"level_shift": 0.5, ...}}, or the same keys in a JSON request
@@ -313,12 +313,12 @@ The `scf` settings ([cli.md](<https://linus.docs.afh.org/0.1/cli/index.md>)) hol
 A build with the `gpu` feature ([gpu.md](<https://linus.docs.afh.org/0.1/gpu/index.md>)) runs the SCF's J/K (density-fitted, an implicit solvent's surface terms included, or integral-direct `jk: "exact"`), the gradient's two-electron, XC and PCM terms and the response equations of Hessians on an NVIDIA GPU; the rest stays on the CPU, each part with its reason in `resolved.record.backend`:
 
 ```
-linus mol.xyz --method b3lyp --basis def2-tzvp --jk df --backend gpu --threads 8 --hess --json
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --jk df --backend gpu --threads 8 --hess --json
 ```
 
 ```
 out = linus.compute(ProgramInput(program="linus", calctype="gradient", structure=s,
-                                 model={"method": "b3lyp", "basis": "def2-tzvp"},
+                                 model={"method": "wb97x-d3bj", "basis": "def2-tzvp"},
                                  keywords={"jk": "df", "backend": "gpu", "threads": 8}))
 out.results.gradient, out.record["backend"]["fallbacks"]     # where each part ran, and why on the CPU
 ```
@@ -353,10 +353,10 @@ GPU results are reproducible bit for bit on one device and agree with the CPU to
 `accuracy` (qc\*'s shared keyword, an object: `{"energy": 1e-8, "gradient": 1e-6}`) states the error from convergence a caller can tolerate: in the energy (Eh), the largest gradient component (Eh/bohr) and the largest Hessian element (Eh/bohr²). linus turns it into its SCF and response thresholds and records what it did; the basis set, grids and density fitting are approximations it does not cover. A session request's own `accuracy` (an object, or a number for its calctype's highest derivative) replaces the input's for that request; qcopt sends them.
 
 ```
-out = linus.compute(ProgramInput(..., calctype="gradient", keywords={"accuracy": {"gradient": 1e-5}}))
+out = linus.compute(ProgramInput(..., calctype="gradient", keywords={"accuracy": {"gradient": 1e-4}}))
 out.record["accuracy"]
-# {"target": {"gradient": 1e-05}, "thresholds": {"scf.e_tol": 1.5e-11, "scf.g_tol": 2.8e-07},
-#  "estimate": {"gradient": 7.8e-07}, "met": true}         (water B3LYP/def2-SVP: 9 iterations, 10 by default)
+# {"target": {"gradient": 0.0001}, "thresholds": {"scf.e_tol": 1.5e-09, "scf.g_tol": 2.8e-06},
+#  "estimate": {"gradient": 1.8e-06}, "met": true}         (water ωB97X-D3(BJ)/def2-SVP: 9 iterations, 10 by default)
 with linus.Session(inp) as s:
     f = s.compute(x, accuracy=1e-3)          # a loose gradient for an early optimization step
 ```
@@ -379,7 +379,7 @@ The factors in g grow with the molecule (3-5 atoms: 15 g², 0.6 g; caffeine the 
 | Hessian H | 200 g\_tol² | H/36 | √(H/360); below H = 1e-7 under 1e-6, which keeps the response exchange in double precision |
 
 - A request takes the tightest thresholds of its targets that apply to it: an energy target to every request, a gradient target to gradients and Hessians, a Hessian target to Hessians. A target of a calctype the input cannot run is an error (`not_applicable`), like any setting.
-- Given `scf.e_tol`, `scf.g_tol`, `scf.convergence` and `response.tol` are floors: a target tightens them, never loosens them. A target replaces linus's defaults, so a loose one runs a cheaper SCF (water B3LYP/def2-SVP: 9 iterations for a gradient target of 1e-5, 10 by default).
+- Given `scf.e_tol`, `scf.g_tol`, `scf.convergence` and `response.tol` are floors: a target tightens them, never loosens them. A target replaces linus's defaults, so a loose one runs a cheaper SCF (water ωB97X-D3(BJ)/def2-SVP: 9 iterations for a gradient target of 1e-4, 10 by default).
 - `record.accuracy` holds the `target`, the `thresholds` used, the `estimate` of each targeted error from the final orbital gradient (the bounds in gn, which do not grow with the molecule) and response residual, and `met`: every estimate within its target. `resolved.settings` has the thresholds, with the targets as their reason.
 - Without `accuracy` nothing changes: the defaults and every number are as before.
 
@@ -420,14 +420,14 @@ import qcdata, linus
 
 water = qcdata.Structure.open("water.xyz")        # Å in the file, bohr in memory
 inp = qcdata.ProgramInput(program="linus", calctype="gradient", structure=water,
-                          model={"method": "b3lyp-d3bj", "basis": "def2-svp"},
+                          model={"method": "wb97x-d3bj", "basis": "def2-svp"},
                           keywords={"jk": "df"})
 ```
 
 The command-line program, if you built it ([cli.md](<https://linus.docs.afh.org/0.1/cli/index.md#getting-the-command-line-program>); pip does not install it), runs the same calculation from a shell, with the result as JSON:
 
 ```
-linus water.xyz --method b3lyp-d3bj --basis def2-svp --jk df --grad --json
+linus water.xyz --method wb97x-d3bj --basis def2-svp --jk df --grad --json
 ```
 
 The model holds the method and the basis set; the keywords hold every other setting, with groups as dicts (`{"scf": {"convergence": "tight"}, "freq": {"thermo": "qrrho"}}`). A setting linus does not know is an error with a suggestion, and so is a setting that cannot take effect (a `grid` for Hartree-Fock, `freq` settings without a Hessian). `linus.default_options()` lists every setting at its default, `linus.settings_schema()` describes each one.
@@ -697,7 +697,7 @@ A bug inside linus (a Rust panic) raises an internal error (code `internal_error
 `linus` runs one calculation: on an XYZ file (Å) with command-line options, or on a JSON request (a file, or stdin). It prints a summary for people, or with `--json` the whole result as one JSON object. The settings and their grammar are the library's (`linus::CalcOptions`), so the CLI and the Python package (qcdata's `ProgramInput.keywords`, [python.md](<https://linus.docs.afh.org/0.1/python/index.md>)) accept the same names and values.
 
 ```
-linus mol.xyz --method b3lyp-d3bj --basis def2-tzvp --jk df --grad --threads 8
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --jk df --grad --threads 8
 linus mol.xyz --method wb97x-d3bj --ir --thermo qrrho -T 298.15 --json > result.json
 linus request.json --threads 8 --json
 linus --json < request.json
@@ -954,7 +954,7 @@ At build time, `LINUS_DIST` set (any value) makes a distributed build: it carrie
 
 ```
 {"structure": {"symbols": ["O", "H", "H"], "geometry": [[0, 0, 0.22], [0, 1.43, -0.89], [0, -1.43, -0.89]]},
- "calctype": "gradient", "method": "b3lyp-d3bj", "basis": "def2-tzvp", "jk": "df",
+ "calctype": "gradient", "method": "wb97x-d3bj", "basis": "def2-tzvp", "jk": "df",
  "solvent": {"name": "water", "model": "cpcm"}, "threads": 8, "memory_gib": 16, "scf": {"soscf": true}}
 ```
 
@@ -1080,8 +1080,8 @@ Making the SCF thresholds one set too (the Hessian's) was measured and rejected:
 `linus:2` has about half the points of `linus:3`, which halves the XC time; how much of a whole job that saves depends on how much of it is XC (most on small molecules and def2-SVP, least on large def2-TZVP RI-JK jobs, where exchange dominates). The price is a larger grid error, above all in gradients (113-atom TS: 1.1e-3 Eh/bohr against 1.0e-4 for `linus:3`). Use it when throughput matters more than the last few hundredths of a kcal/mol: screening many conformers, single points that only feed relative energies, or loose optimizations; prefer `linus:4` for tight geometry optimizations and references.
 
 ```
-linus mol.xyz --method b3lyp --basis def2-tzvp --grid linus:2          # CLI
-ProgramInput(..., model={"method": "b3lyp", "basis": "def2-tzvp"}, keywords={"grid": "linus:2"})   # Python
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --grid linus:2          # CLI
+ProgramInput(..., model={"method": "wb97x-d3bj", "basis": "def2-tzvp"}, keywords={"grid": "linus:2"})   # Python
 ```
 
 **Earlier measurements** (2026-11-07), L-lactide (18 atoms), error against PySCF level 7, B3LYP:
