@@ -44,13 +44,13 @@ out.results.energy, c["solvation_electrostatic"], c["dispersion"], out.record["s
 ## 2\. A gradient
 
 ```
-linus mol.xyz --method wb97x-d3bj --basis def2-svp --jk df --grad --threads 8 --json
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --jk df --grad --threads 8 --json
 # JSON: "calctype": "gradient"
 ```
 
 ```
 inp = ProgramInput(program="linus", calctype="gradient", structure=s,
-                   model={"method": "wb97x-d3bj", "basis": "def2-svp"}, keywords={"jk": "df", "threads": 8})
+                   model={"method": "wb97x-d3bj", "basis": "def2-tzvp"}, keywords={"jk": "df", "threads": 8})
 out = linus.compute(inp)
 out.results.energy, out.results.gradient          # gradient: (natoms, 3), Eh/bohr
 ```
@@ -62,13 +62,13 @@ The gradient's parts (nuclear repulsion, one-electron, two-electron, XC, dispers
 An analytic Hessian carries the harmonic analysis and thermochemistry (the settings group `freq`; there is no separate frequencies calculation), here with Grimme's quasi-RRHO entropy and Head-Gordon's quasi-RRHO enthalpy (`freq.thermo = qrrho-hg`, cutoff 100 cm⁻¹) and IR intensities.
 
 ```
-linus mol.xyz --method wb97x-d3bj --basis def2-svp --jk df --thermo qrrho-hg --ir --temperature 298.15 --threads 8 --json
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --jk df --thermo qrrho-hg --ir --temperature 298.15 --threads 8 --json
 # JSON: "calctype": "hessian", "freq": {"thermo": "qrrho-hg", "ir": true, "temperature": 298.15}
 ```
 
 ```
 inp = ProgramInput(program="linus", calctype="hessian", structure=s,
-                   model={"method": "wb97x-d3bj", "basis": "def2-svp"},
+                   model={"method": "wb97x-d3bj", "basis": "def2-tzvp"},
                    keywords={"jk": "df", "threads": 8, "freq": {"thermo": "qrrho-hg", "ir": True, "temperature": 298.15}})
 res = linus.compute(inp).results
 va, th = res.vibrational_analysis, res.thermochemistry[0]           # one thermochemistry per temperature
@@ -87,7 +87,7 @@ The CLI computes single points only; optimizations, transition states and IRCs a
 ```
 import qcopt
 
-lin = {"program": "linus", "model": {"method": "wb97x-d3bj", "basis": "def2-svp"}, "keywords": {"jk": "df", "threads": 8}}
+lin = {"program": "linus", "model": {"method": "wb97x-d3bj", "basis": "def2-tzvp"}, "keywords": {"jk": "df", "threads": 8}}
 sub = [{**lin, "calctype": "gradient"}, {**lin, "calctype": "hessian"}]   # linus's analytic Hessians
 ts = qcopt.compute(ProgramInput(program="qcopt", calctype="transition_state", structure=guess,
                                 keywords={"freq": {"check": True}}, subprograms=sub))
@@ -105,12 +105,12 @@ For your own loops, a `linus.Session` does the same: each `compute(x)` starts fr
 def2 basis sets put ECPs on Rb-Rn (ECP28MWB, ECP46MWB, ECP60MWB, ...). linus applies them automatically, for energies, gradients and Hessians, closed and open shells, with every `jk`. Nothing to set:
 
 ```
-linus pdcl2.xyz --method wb97x-d3bj --basis def2-svp --jk df --grad --threads 8 --json
+linus pdcl2.xyz --method wb97x-d3bj --basis def2-tzvp --jk df --grad --threads 8 --json
 ```
 
 ```
 out = linus.compute(ProgramInput(program="linus", calctype="gradient", structure=s,
-                                 model={"method": "wb97x-d3bj", "basis": "def2-svp"}, keywords={"jk": "df", "threads": 8}))
+                                 model={"method": "wb97x-d3bj", "basis": "def2-tzvp"}, keywords={"jk": "df", "threads": 8}))
 out.results.wavefunction.orbitals.core_electrons   # core electrons an ECP replaces, per atom
 ```
 
@@ -181,7 +181,7 @@ What the memory buys: at the 113-atom TS (ωB97X-D3BJ/def2-TZVP RI-JK, 2155 basi
 The SCF uses DIIS with a level shift of 0.25 Eh until max |F\_ai| \< 1e-2 and incremental Fock builds. For an SCF that oscillates or converges to the wrong state, raise the shift and keep it longer, damp the first iterations, switch to second-order steps near convergence, and allow more iterations; for UHF/UKS, check stability:
 
 ```
-linus mol.xyz --method wb97x-d3bj --basis def2-svp --charge 1 --mult 2 --max-iter 300 --guess core \
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --charge 1 --mult 2 --max-iter 300 --guess core \
     --set scf.level_shift=0.5 --set scf.level_shift_until=1e-4 --set scf.damping=0.5 --set scf.damping_until=1e-2 \
     --set scf.soscf=true --set scf.stability=always --json
 # or --options scf.json with {"scf": {"level_shift": 0.5, ...}}, or the same keys in a JSON request
@@ -242,7 +242,7 @@ GPU results are reproducible bit for bit on one device and agree with the CPU to
 out = linus.compute(ProgramInput(..., calctype="gradient", keywords={"accuracy": {"gradient": 1e-4}}))
 out.record["accuracy"]
 # {"target": {"gradient": 0.0001}, "thresholds": {"scf.e_tol": 1.5e-09, "scf.g_tol": 2.8e-06},
-#  "estimate": {"gradient": 1.8e-06}, "met": true}         (water ωB97X-D3(BJ)/def2-SVP: 9 iterations, 10 by default)
+#  "estimate": {"gradient": 1.3e-06}, "met": true}         (water ωB97X-D3(BJ)/def2-TZVP: 10 iterations, 11 by default)
 with linus.Session(inp) as s:
     f = s.compute(x, accuracy=1e-3)          # a loose gradient for an early optimization step
 ```
@@ -265,7 +265,7 @@ The factors in g grow with the molecule (3-5 atoms: 15 g², 0.6 g; caffeine the 
 | Hessian H | 200 g\_tol² | H/36 | √(H/360); below H = 1e-7 under 1e-6, which keeps the response exchange in double precision |
 
 - A request takes the tightest thresholds of its targets that apply to it: an energy target to every request, a gradient target to gradients and Hessians, a Hessian target to Hessians. A target of a calctype the input cannot run is an error (`not_applicable`), like any setting.
-- Given `scf.e_tol`, `scf.g_tol`, `scf.convergence` and `response.tol` are floors: a target tightens them, never loosens them. A target replaces linus's defaults, so a loose one runs a cheaper SCF (water ωB97X-D3(BJ)/def2-SVP: 9 iterations for a gradient target of 1e-4, 10 by default).
+- Given `scf.e_tol`, `scf.g_tol`, `scf.convergence` and `response.tol` are floors: a target tightens them, never loosens them. A target replaces linus's defaults, so a loose one runs a cheaper SCF (water ωB97X-D3(BJ)/def2-TZVP: 10 iterations for a gradient target of 1e-4, 11 by default).
 - `record.accuracy` holds the `target`, the `thresholds` used, the `estimate` of each targeted error from the final orbital gradient (the bounds in gn, which do not grow with the molecule) and response residual, and `met`: every estimate within its target. `resolved.settings` has the thresholds, with the targets as their reason.
 - Without `accuracy` nothing changes: the defaults and every number are as before.
 
