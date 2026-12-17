@@ -610,6 +610,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#when-to-switch-to-linus4-or-linus5-for-accuracy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        When to switch to <code>linus:4</code> or <code>linus:5</code> for accuracy
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#vv10-nonlocal-correlation-grids" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -972,6 +983,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#when-to-switch-to-linus4-or-linus5-for-accuracy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        When to switch to <code>linus:4</code> or <code>linus:5</code> for accuracy
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#vv10-nonlocal-correlation-grids" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1321,8 +1343,8 @@ job that saves depends on how much of it is XC (most on small molecules and def2
 large def2-TZVP RI-JK jobs, where exchange dominates). The price is a larger grid error,
 above all in gradients (113-atom TS: 1.1e-3 Eh/bohr against 1.0e-4 for <code>linus:3</code>). Use it
 when throughput matters more than the last few hundredths of a kcal/mol: screening many
-conformers, single points that only feed relative energies, or loose optimizations; prefer
-<code>linus:4</code> for tight geometry optimizations and references.</p>
+conformers, single points that only feed relative energies, or loose optimizations; for tight
+geometry optimizations use <code>linus:4</code> or <code>linus:5</code> (<a href="#when-to-switch-to-linus4-or-linus5-for-accuracy">below</a>).</p>
 <div class="highlight"><pre><span></span><code>linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --grid linus:2          # CLI
 ProgramInput(..., model={"method": "wb97x-d3bj", "basis": "def2-tzvp"}, keywords={"grid": "linus:2"})   # Python
 </code></pre></div>
@@ -1372,6 +1394,145 @@ ProgramInput(..., model={"method": "wb97x-d3bj", "basis": "def2-tzvp"}, keywords
 <td>86k</td>
 <td>+3.9 / +10.9</td>
 <td>—</td>
+</tr>
+</tbody>
+</table>
+<h2 id="when-to-switch-to-linus4-or-linus5-for-accuracy">When to switch to <code>linus:4</code> or <code>linus:5</code> for accuracy<a class="headerlink" href="#when-to-switch-to-linus4-or-linus5-for-accuracy" title="Permanent link">&para;</a></h2>
+<p>A geometry optimization stops when the largest gradient component falls below its threshold,
+so the grid's gradient error has to stay well below that threshold. The errors of the default
+<code>linus:3</code>, about 1e-4 Eh/bohr (table below), suit the usual default thresholds (4.5e-4 Eh/bohr in
+Gaussian and geomeTRIC, 3e-4 in ORCA). Tighter work needs more points:</p>
+<ul>
+<li><strong><code>linus:5</code> for tight geometry optimizations whose gradient threshold is below about 2e-5
+  Eh/bohr</strong> (for example 1.5e-5, the tight criteria of Gaussian and geomeTRIC). Its worst error in
+  the table is 4.7e-6 Eh/bohr with B3LYP and 2.0e-5 with r2SCAN, where <code>linus:4</code> reaches 2.5e-5
+  and 4.0e-5. It costs about 2.8 times <code>linus:3</code>'s time with B3LYP and 3.4 times with r2SCAN.</li>
+<li><strong><code>linus:4</code> or finer for meta-GGAs on transition-metal complexes.</strong> r2SCAN's errors are larger
+  than B3LYP's on every grid of the table, and most on the Fe complex: 2.7e-4 Eh/bohr on <code>linus:3</code>
+  against B3LYP's 3.7e-5. <code>linus:4</code> brings it to 1.8e-5; it costs about 1.7 times <code>linus:3</code>'s
+  time with r2SCAN.</li>
+<li><strong>The default stays <code>linus:3</code>.</strong> Hessians and frequencies were tuned on it (above), it serves
+  the usual optimization thresholds, and <code>linus:5</code> costs about three times as much.</li>
+</ul>
+<div class="highlight"><pre><span></span><code>linus mol.xyz --method r2scan-d4 --basis def2-svp --grid linus:5 --grad    # CLI
+ProgramInput(..., calctype="gradient", model={"method": "r2scan-d4", "basis": "def2-svp"}, keywords={"grid": "linus:5"})   # Python
+</code></pre></div>
+<p><strong>Accuracy.</strong> The largest per-atom gradient error of each molecule (the norm of g − g_ref on
+its worst atom), median and worst over 8 molecules of 11 to 27 atoms: four transition states of
+organic reactions, an Fe complex, a Pd complex (an anion), an organoiodine thioether and a
+drug-like molecule; def2-SVP, <code>scf.convergence: "extreme"</code>. Time is the gradient job's wall time
+relative to <code>linus:3</code> (8 threads on one 8-core CCD of a Zen 5 workstation, median over the
+molecules; the <code>linus:3</code> jobs took 1.1 to 26 s).
+The references are gradients on unpruned 250 × 2702 Becke grids (250 radial shells and 2702
+Lebedev points on every atom, Becke partitioning), checked against unpruned 200 × 2030 grids, with
+which they agree within 4e-7 Eh/bohr with B3LYP and 6.3e-6 with r2SCAN.</p>
+<table>
+<thead>
+<tr>
+<th>Grid</th>
+<th>B3LYP-D3BJ median / worst (Eh/bohr)</th>
+<th>time</th>
+<th>r2SCAN-D4 median / worst (Eh/bohr)</th>
+<th>time</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>linus:3</code> (default)</td>
+<td>8.1e-05 / 1.1e-04</td>
+<td>1.0×</td>
+<td>1.1e-04 / 2.7e-04</td>
+<td>1.0×</td>
+</tr>
+<tr>
+<td><code>linus:4</code></td>
+<td>1.3e-05 / 2.5e-05</td>
+<td>1.5×</td>
+<td>2.7e-05 / 4.0e-05</td>
+<td>1.7×</td>
+</tr>
+<tr>
+<td><code>linus:5</code></td>
+<td>2.9e-06 / 4.7e-06</td>
+<td>2.8×</td>
+<td>8.3e-06 / 2.0e-05</td>
+<td>3.4×</td>
+</tr>
+<tr>
+<td><code>pyscf:6</code></td>
+<td>3.2e-06 / 1.7e-05</td>
+<td>2.5×</td>
+<td>1.1e-05 / 1.3e-04</td>
+<td>3.3×</td>
+</tr>
+<tr>
+<td><code>pyscf:7</code></td>
+<td>1.5e-06 / 1.9e-05</td>
+<td>3.2×</td>
+<td>6.1e-06 / 1.3e-04</td>
+<td>4.4×</td>
+</tr>
+</tbody>
+</table>
+<p>PySCF's levels 6 and 7 match <code>linus:5</code> on most molecules, and level 6 costs a little less (2.5
+against 2.8 times <code>linus:3</code> with B3LYP), but not on the Fe complex: there their errors (1.7e-5 to
+1.9e-5 with B3LYP, 1.3e-4 with r2SCAN) are those of level 5 (1.7e-5 and 1.5e-4), an error of
+their NWChem pruning that higher levels do not remove. <code>linus:5</code> is therefore <code>linus:4</code>'s scheme
+with more points, whose worst case shrinks with its median. With r2SCAN its worst error is still
+2.0e-5 (on the drug-like molecule), so for meta-GGAs a threshold much below that is within the
+grid's noise even on <code>linus:5</code>.</p>
+<p><strong>The linus presets.</strong> All five share one scheme: Treutler–Ahlrichs radial grids, five pruning
+regions bounded at NWChem's fractions of the Bragg radius, SSF partitioning with Treutler's size
+adjustment (at <code>linus:3</code> only for the pairs of H with an atom beyond neon), and weights below
+1e-15 dropped. They differ in their sizes: the radial shells per row of the periodic table, the
+Lebedev set of the valence region (H–He / the other elements), the Lebedev sets of the five
+regions from the nucleus outward (capped at the element's valence set), and so the points on
+L-lactide (18 atoms):</p>
+<table>
+<thead>
+<tr>
+<th>Preset</th>
+<th>radial shells H–He / Li–Ne / Na–Ar / K–Kr / Rb–Xe / Cs–</th>
+<th>valence Lebedev set</th>
+<th>regions</th>
+<th>L-lactide points</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>linus:1</code></td>
+<td>35 / 40 / 45 / 55 / 60 / 65</td>
+<td>110 / 194</td>
+<td>14, 50, 110, 194, 110</td>
+<td>49,650</td>
+</tr>
+<tr>
+<td><code>linus:2</code></td>
+<td>40 / 50 / 55 / 65 / 70 / 75</td>
+<td>194 / 302</td>
+<td>26, 86, 194, 302, 194</td>
+<td>101,234</td>
+</tr>
+<tr>
+<td><code>linus:3</code></td>
+<td>50 / 65 / 70 / 80 / 85 / 90</td>
+<td>302 / 434</td>
+<td>26, 110, 302, 434, 302</td>
+<td>186,367</td>
+</tr>
+<tr>
+<td><code>linus:4</code></td>
+<td>60 / 80 / 90 / 100 / 105 / 110</td>
+<td>434 / 590</td>
+<td>86, 302, 434, 590, 434</td>
+<td>361,643</td>
+</tr>
+<tr>
+<td><code>linus:5</code></td>
+<td>80 / 110 / 120 / 130 / 135 / 140</td>
+<td>770 / 974</td>
+<td>146, 590, 770, 974, 770</td>
+<td>858,345</td>
 </tr>
 </tbody>
 </table>
@@ -1494,7 +1655,8 @@ points.</p>
 <ul>
 <li><code>pyscf:N</code> (N = 0–9): PySCF 2.15's <code>dft.Grids</code> levels, reproduced point for point.</li>
 <li><code>psi4</code>: Psi4's default grid.</li>
-<li><code>linus:N</code> (N = 1–4): linus's own grids (SSF partitioning, Treutler–Ahlrichs radial grids).</li>
+<li><code>linus:N</code> (N = 1–5): linus's own grids (SSF partitioning, Treutler–Ahlrichs radial grids; sizes
+  in <a href="#when-to-switch-to-linus4-or-linus5-for-accuracy">the linus presets</a>).</li>
 <li><code>orca:N</code>: ORCA 6.0.0's DefGrid1–3, reproduced from ORCA's printed output (same points; B3LYP
   energies within 2e-7 Eh of ORCA 6.0.0's B3LYP/G single points with def2-SVP and def2-TZVP,
   VeryTightSCF, on the same bohr geometries), apart from ORCA's

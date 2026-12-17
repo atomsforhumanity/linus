@@ -1172,11 +1172,12 @@ keys split into J (Coulomb) and K (exchange).</p>
 <li><strong>Unit</strong>: wall-clock seconds, summed over every time a phase ran in the call (an SCF's <code>jk</code> is
   the sum over its iterations). Only seconds are here: sizes, counts and memory marks are in
   <code>resources</code> (Python: <code>out.record["sizes"]</code>; <a href="../cli/#result">cli.md</a> gives their units).</li>
-<li><strong>Stages</strong>: <code>total</code> is the whole call. Its stages are <code>energy</code> (the SCF: setup, iterations and
-  final energy), <code>gradient</code>, <code>hessian</code> (the Hessian's own terms, after its gradient),
-  <code>polarizability</code> (with <code>freq.ir</code>: the electric-field response) and <code>dipole</code>; the rest of
-  <code>total</code> is the result's assembly, the harmonic analysis and the thermochemistry. A gradient
-  run has <code>energy</code> and <code>gradient</code>; a Hessian run <code>energy</code>, <code>gradient</code> and <code>hessian</code>.</li>
+<li><strong>Stages</strong>: <code>total</code> is the whole call. Its stages are <code>checks</code> (what the request needs,
+  checked before any work), <code>energy</code> (the SCF: setup, iterations and final energy), <code>gradient</code>,
+  <code>hessian</code> (the Hessian's own terms, after its gradient), <code>polarizability</code> (with <code>freq.ir</code>: the
+  electric-field response) and <code>dipole</code>; the rest of <code>total</code> is the result's assembly, the
+  harmonic analysis and the thermochemistry. A gradient run has <code>checks</code>, <code>energy</code> and
+  <code>gradient</code>; a Hessian run <code>checks</code>, <code>energy</code>, <code>gradient</code> and <code>hessian</code>.</li>
 <li><strong>Keys present</strong> depend on what ran: a key is absent when its phase did not run (no <code>xc</code> for
   Hartree-Fock, no <code>pcm_*</code> in the gas phase, no <code>grad_*</code> in an energy run). Tools reading the
   timings should treat a missing key as zero.</li>
@@ -1299,6 +1300,12 @@ the final COSX grid. The SCF's K time of such a run is <code>jk_k</code> plus <c
 <td></td>
 <td>always</td>
 <td>the whole call</td>
+</tr>
+<tr>
+<td><code>checks</code></td>
+<td><code>total</code></td>
+<td>always</td>
+<td>the request's checks before any work: what the method can do, and the memory the calculation needs (the memory plan of its phases) against its limit; with a device, the kernel compiles that fit beside those needs. The memory plan builds the geometry's shell pairs and their Schwarz factors, which the SCF then takes (its <code>pairs</code> is then near zero)</td>
 </tr>
 <tr>
 <td><code>energy</code></td>
@@ -1763,7 +1770,7 @@ the final COSX grid. The SCF's K time of such a run is <code>jk_k</code> plus <c
 <td><code>hess_2e_{j,k,shared}_{deriv,pass1,solve,t2,2nd,2nd_2c,host}</code></td>
 <td></td>
 <td>GPU, <code>df</code></td>
-<td><em>device</em>: the device terms' phases (<code>2nd_2c</code>, <code>host</code>: the host's)</td>
+<td><em>device</em>: the device terms' phases (<code>2nd_2c</code>, <code>host</code>: the host's; where their stored intermediates do not all fit the device, <code>mo</code> and <code>fit</code> also form two of them again, and <code>pass1</code>, <code>rz</code> and <code>solve</code> move the rows of H kept in host memory)</td>
 </tr>
 <tr>
 <td><code>hess_xc</code></td>

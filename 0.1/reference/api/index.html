@@ -2097,7 +2097,7 @@ explains how they fit together; <a href="../settings/">Settings</a> lists what g
 
 
 <a href="#linus.compute" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">compute</span><span class="p">(</span><span class="n">inp</span><span class="p">:</span> <span class="n">ProgramInput</span><span class="p">,</span> <span class="n">ctx</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ProgramOutput</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">compute</span><span class="p">(</span><span class="n">inp</span><span class="p">:</span> <span class="n">ProgramInput</span><span class="p">,</span> <span class="n">ctx</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ProgramOutput</span><span class="p">[</span><span class="n">ProgramInput</span><span class="p">,</span> <span class="n">SinglePointData</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -2165,7 +2165,7 @@ another calctype is an error (D41), as in the CLI.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="qcdata.ProgramOutput">ProgramOutput</span></code>
+                  <code><span title="qcdata.ProgramOutput">ProgramOutput</span>[<span title="qcdata.ProgramInput">ProgramInput</span>, <span title="qcdata.SinglePointData">SinglePointData</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2469,7 +2469,7 @@ geometry and calctype of a request that gives none).</p>
 
 
 <a href="#linus.Session.compute" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">compute</span><span class="p">(</span><span class="n">positions</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">calctype</span><span class="p">:</span> <span class="n">CalcType</span> <span class="o">|</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">accuracy</span><span class="p">:</span> <span class="n">Accuracy</span> <span class="o">|</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">lineage</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">outputs</span><span class="p">:</span> <span class="n">Iterable</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span> <span class="n">seed</span><span class="p">:</span> <span class="n">Iterable</span><span class="p">[</span><span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span> <span class="n">commit</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Frame</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">compute</span><span class="p">(</span><span class="n">positions</span><span class="p">:</span> <span class="n">ArrayLike</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">calctype</span><span class="p">:</span> <span class="n">CalcType</span> <span class="o">|</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">accuracy</span><span class="p">:</span> <span class="n">Accuracy</span> <span class="o">|</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">lineage</span><span class="p">:</span> <span class="n">Lineage</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">outputs</span><span class="p">:</span> <span class="n">Iterable</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span> <span class="n">seed</span><span class="p">:</span> <span class="n">Iterable</span><span class="p">[</span><span class="n">Lineage</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span> <span class="n">commit</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Frame</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -2493,7 +2493,7 @@ geometry and calctype of a request that gives none).</p>
                 <code>positions</code>
             </td>
             <td>
-                  <code><span title="typing.Any">Any</span></code>
+                  <code><span title="numpy.typing.ArrayLike">ArrayLike</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2543,7 +2543,7 @@ turns them into its thresholds and records <code>record["accuracy"]</code>.</p>
                 <code>lineage</code>
             </td>
             <td>
-                  <code><span title="typing.Any">Any</span></code>
+                  <code><span title="qcdata.Lineage">Lineage</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2575,7 +2575,7 @@ turns them into its thresholds and records <code>record["accuracy"]</code>.</p>
                 <code>seed</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="typing.Any">Any</span>]</code>
+                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="qcdata.Lineage">Lineage</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2765,7 +2765,7 @@ successful ones too).</p>
 
 
 <a href="#linus.Session.reset" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">reset</span><span class="p">(</span><span class="n">lineage</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="o">...</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">reset</span><span class="p">(</span><span class="n">lineage</span><span class="p">:</span> <span class="n">Lineage</span> <span class="o">=</span> <span class="o">...</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -2785,7 +2785,7 @@ successful ones too).</p>
 
 
 <a href="#linus.Session.lineages" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">lineages</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">Any</span><span class="p">]</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">lineages</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">Lineage</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -3481,7 +3481,7 @@ calculation (code <code>device_lost</code> when it poisoned the CUDA context).</
   </span>
 
 <a href="#linus.GPU_BUILD" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><span class="n">GPU_BUILD</span> <span class="o">=</span> <span class="kc">False</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">GPU_BUILD</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -3507,7 +3507,7 @@ The class bool is a subclass of the class int, and cannot be subclassed.</p>
   </span>
 
 <a href="#linus.NUMERICS_EPOCH" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><span class="n">NUMERICS_EPOCH</span> <span class="o">=</span> <span class="mi">18</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="n">NUMERICS_EPOCH</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">19</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -3549,16 +3549,11 @@ iteral.</p>
 <p>A <code>hessian</code> request carries its analysis (the settings group <code>freq</code>; there is no separate
 frequencies calculation): <code>frame.results.vibrational_analysis</code> and
 <code>frame.results.thermochemistry</code>. These functions analyse a Hessian from anywhere:</p>
-<blockquote>
-<blockquote>
-<blockquote>
-<p>va = linus.vib.harmonic_analysis(numbers, positions, hessian)               # any program's Hessian
-va.frequencies, va.n_imaginary(), va.normal_modes_cartesian.shape          # cm^-1, (nmodes, natoms, 3)
-th = linus.vib.thermochemistry(va, energy, multiplicity=1, temperature=[298.15, 310.15])
-th[0].zero_point_energy, th[0].total.gibbs, th[0].gibbs_correction          # Eh</p>
-</blockquote>
-</blockquote>
-</blockquote>
+<div class="highlight"><pre><span></span><code><span class="gp">&gt;&gt;&gt; </span><span class="n">va</span> <span class="o">=</span> <span class="n">linus</span><span class="o">.</span><span class="n">vib</span><span class="o">.</span><span class="n">harmonic_analysis</span><span class="p">(</span><span class="n">numbers</span><span class="p">,</span> <span class="n">positions</span><span class="p">,</span> <span class="n">hessian</span><span class="p">)</span>               <span class="c1"># any program's Hessian</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">va</span><span class="o">.</span><span class="n">frequencies</span><span class="p">,</span> <span class="n">va</span><span class="o">.</span><span class="n">n_imaginary</span><span class="p">(),</span> <span class="n">va</span><span class="o">.</span><span class="n">normal_modes_cartesian</span><span class="o">.</span><span class="n">shape</span>          <span class="c1"># cm^-1, (nmodes, natoms, 3)</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">th</span> <span class="o">=</span> <span class="n">linus</span><span class="o">.</span><span class="n">vib</span><span class="o">.</span><span class="n">thermochemistry</span><span class="p">(</span><span class="n">va</span><span class="p">,</span> <span class="n">energy</span><span class="p">,</span> <span class="n">multiplicity</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">temperature</span><span class="o">=</span><span class="p">[</span><span class="mf">298.15</span><span class="p">,</span> <span class="mf">310.15</span><span class="p">])</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">th</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">zero_point_energy</span><span class="p">,</span> <span class="n">th</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">total</span><span class="o">.</span><span class="n">gibbs</span><span class="p">,</span> <span class="n">th</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">gibbs_correction</span>          <span class="c1"># Eh</span>
+</code></pre></div>
 <p>Units: Eh, bohr, u, cm^-1 (frequencies, rotational constants), mdyn/Å (force constants),
 km/mol (IR intensities), K, Pa, Eh/K (entropies, heat capacities). Conventions: the Rust module
 <code>linus::vib</code> (crates/linus-vib/src/lib.rs and thermo.rs).</p>
@@ -3608,7 +3603,7 @@ thermochemistry): a frame keeps them in <code>record["vibrational_analysis"]</co
 
 
 <a href="#linus.vib.analysis_model" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">analysis_model</span><span class="p">(</span><span class="n">d</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span> <span class="n">dipole_derivatives</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">VibrationalAnalysis</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">analysis_model</span><span class="p">(</span><span class="n">d</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span> <span class="n">dipole_derivatives</span><span class="p">:</span> <span class="n">ArrayLike</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">VibrationalAnalysis</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -3694,7 +3689,7 @@ frame's <code>record["thermochemistry"]</code>.</p>
 
 
 <a href="#linus.vib.harmonic_analysis" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">harmonic_analysis</span><span class="p">(</span><span class="n">numbers</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">int</span> <span class="o">|</span> <span class="nb">str</span><span class="p">],</span> <span class="n">positions_bohr</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">hessian</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">dipole_derivatives</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">freq</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">VibrationalAnalysis</span>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">harmonic_analysis</span><span class="p">(</span><span class="n">numbers</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">int</span> <span class="o">|</span> <span class="nb">str</span><span class="p">],</span> <span class="n">positions_bohr</span><span class="p">:</span> <span class="n">ArrayLike</span><span class="p">,</span> <span class="n">hessian</span><span class="p">:</span> <span class="n">ArrayLike</span><span class="p">,</span> <span class="n">dipole_derivatives</span><span class="p">:</span> <span class="n">ArrayLike</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">freq</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">VibrationalAnalysis</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">

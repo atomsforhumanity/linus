@@ -83,7 +83,7 @@ In place of the group, a shorthand: `grid: <grid>`.
 | `grid.kernel` | `"auto"` | expert | hessian | The grid of the XC kernel in the CPKS equations of Hessians. `auto`: by the XC grid's family: linus:1 (meta-GGAs linus:2) with the default and linus grids, the XC grid with PySCF, ORCA and Psi4 grids. |
 | `grid.nlc` | `"auto"` | expert | energy, gradient, hessian | The grid of VV10 nonlocal correlation (-V functionals). `auto`: by the XC grid's family: linus:1 with the default and linus grids, pyscf:3 with PySCF grids, ORCA's NL grid with `orca:N`, Psi4's VV10 grid with `psi4`. |
 | `grid.response` | `true` | expert | gradient, hessian | The grids move with the atoms in gradients, Hessians and dipole derivatives (the XC, VV10 and seminumerical-exchange grids' weight derivatives and point motion, as ORCA); false: fixed grids, PySCF's and Psi4's convention, for comparisons with them. |
-| `grid.xc` | `"auto"` | common | energy, gradient, hessian | The XC quadrature of the SCF, gradients and Hessians: `linus:N` (1-4), a PySCF level `N`/`pyscf:N` (0-9), `orca:N` (ORCA 6.0.0's DefGrid 1-3), `psi4`, or a grid's full specification `{"kind": "spec", ...}`. `auto`: linus:3, for every calctype. |
+| `grid.xc` | `"auto"` | common | energy, gradient, hessian | The XC quadrature of the SCF, gradients and Hessians: `linus:N` (1-5), a PySCF level `N`/`pyscf:N` (0-9), `orca:N` (ORCA 6.0.0's DefGrid 1-3), `psi4`, or a grid's full specification `{"kind": "spec", ...}`. `auto`: linus:3, for every calctype. |
 
 ## `jk`
 
@@ -94,7 +94,7 @@ In place of the group, a shorthand: `jk: <exact | incore | df | rij_snk | rij_cg
 | Setting | Default | Tier | Applies to | Meaning |
 | --- | --- | --- | --- | --- |
 | `jk.aux` | `"auto"` | common | energy, gradient, hessian | The auxiliary basis of `df` and of the J of `rij_snk` and `rij_cgk`. `auto`: def2-universal-jkfit for every calctype (df, rij\_cgk); def2-universal-jfit (rij\_snk). `"a\\|b"` is a composite: each element from the first set that has it (`cc-pvtz-jkfit\\|def2-universal-jkfit`: cc-pVTZ-jkfit's smaller RI error in frequencies, def2-universal-jkfit for the elements cc-pVTZ-jkfit lacks). |
-| `jk.df_long_range` | `"auto"` | expert | energy, gradient, hessian | Long-range exchange of range-separated hybrids with `df`: `stored` (B and B^omega in memory) or `one_sided` (raw integrals of one side per build). `auto`: stored when both fit the budget. |
+| `jk.df_long_range` | `"auto"` | expert | energy, gradient, hessian | Long-range exchange of range-separated hybrids with `df`: `stored` (B and the long-range tensor in memory) or `one_sided` (the exchange operator's fitted coefficients, raw Coulomb integrals of the other side per build, J integral-direct). `auto`: stored when both fit the budget. |
 | `jk.df_storage` | `"auto"` | expert | energy, gradient, hessian | Storage format of `df`'s three-index exchange tensor: `f64`, or the compressed `f48` (relative error at most 9e-13), `f40` (2e-10), `f32` (6e-8). `auto`: f64; a memory budget too small for it is a `host_memory` error that names the `memory_gib` needed (the compressed formats only when set, so memory never changes the arithmetic). |
 | `jk.exact_storage` | `"auto"` | expert | energy, gradient, hessian | Where `exact` keeps its integrals: `direct` (recomputed in every Fock build) or `incore` (all held in memory: tiny systems and tests; on the CPU, also with a GPU). `auto`: direct. |
 | `jk.grid_switch` | `0.001` | expert | energy, gradient, hessian | The seminumerical exchange moves to its next (finer) grid once max\|F\_ai\| is below this. |
@@ -116,7 +116,7 @@ Optional outputs.
 | `output.molden` | `"off"` | common | energy, gradient, hessian | A Molden file of the orbitals in the result (`files["orbitals.molden"]`; the CLI's `--molden FILE` writes it): `spherical` or `cartesian` functions, or `off`. |
 | `output.orbitals` | `false` | common | energy, gradient, hessian | The MO coefficients in the result (`mo_coefficients_alpha`/`_beta`, nbf x nmo). |
 | `output.overlap` | `false` | expert | energy, gradient, hessian | The overlap matrix S of the basis functions in the result (`overlap`, nbf x nbf). |
-| `output.verbose` | `false` | common | energy, gradient, hessian | The SCF's progress lines: on stderr from the command line, in the output's `logs` in process (Python), which never prints. |
+| `output.verbose` | `false` | common | energy, gradient, hessian | The progress lines of the SCF and of a Hessian's steps: on stderr from the command line, in the output's `logs` in process (Python), which never prints. |
 
 ## `precision`
 
@@ -127,7 +127,7 @@ In place of the group, a shorthand: `precision: <auto | fp64 | native | double |
 | Setting | Default | Tier | Applies to | Meaning |
 | --- | --- | --- | --- | --- |
 | `precision.fp32` | `"auto"` | expert | energy, gradient, hessian | Where FP32 arithmetic may run outside the SCF loop: `off` (nowhere: FP64 throughout, VV10's pair sums too) or `on` (also the GPU's XC gradient, CPKS kernel, Hessian XC and VV10 gradient products; an input error where no family on the device has an FP32 path, such as a Hartree-Fock gradient). `auto`: linus's validated uses (the single-precision exchange of large RI responses, the GPU's CPKS and VV10 kernels with it, VV10's pair sums in double-float). `off` is valid wherever a device runs. |
-| `precision.fp64` | `"auto"` | expert | energy, gradient, hessian | How the GPU reaches FP64 accuracy in the density-fitted exchange GEMMs and fit: `native` (the FP64 units) or `emulated` (FP64 emulation on INT8 tensor cores; an input error where no family on the device can emulate, as with `jk: "exact"`, whose J/K is native FP64). `auto`: native on FP64-rich cards (A100, H100/H200) and the CPU, emulated on the others (D27) where an emulation runs on the device, else native (`resolved.settings` says which ran). `native` is valid wherever a device runs. |
+| `precision.fp64` | `"auto"` | expert | energy, gradient, hessian | How the GPU reaches FP64 accuracy in the density-fitted exchange GEMMs and fit: `native` (the FP64 units) or `emulated` (FP64 emulation on INT8 tensor cores; an input error where no family on the device can emulate, as with `jk: "exact"`, whose J/K is native FP64). `auto`: native on FP64-rich cards (A100, H100/H200) and the CPU, emulated on the others where an emulation runs on the device, else native (`resolved.settings` says which ran). `native` is valid wherever a device runs. |
 | `precision.response` | `"auto"` | expert | hessian | The arithmetic of the RI response exchange (CPHF/CPKS): `fp32` or `fp64` (synonyms `single`, `double`). `auto`: as `fp32` says (with `off`, fp64; else single precision in large RI Hessians unless `response.tol` is below 1e-6; on the GPU, the card's rule, docs/gpu.md). |
 
 ## `response`

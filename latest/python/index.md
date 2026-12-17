@@ -20,6 +20,7 @@ pip install qccompute             # runners: lists, a result store, workers
 - With [uv](<https://docs.astral.sh/uv/>), whose environments have no `pip`: `uv venv` and `uv pip install afh-linus` (or `uv add afh-linus` in a uv project).
 - `linus.GPU_BUILD` says which one is installed: True in `afh-linus-cuda13`, False in `afh-linus` (`linus.__version__` is the same in both).
 - Both are wheels for Linux x86-64 with glibc 2.28 or newer (manylinux\_2\_28) and CPython 3.11 or newer (abi3), with the basis sets inside. They need numpy, pydantic and qcdata 0.24; qccompute 0.23 runs linus as the program `linus`.
+- The package is typed (`py.typed`, and a stub of its compiled module, `linus/_linus.pyi`): type checkers such as mypy and Pyright, and editors, check a script's calls to linus before it runs.
 
 ## The input, and the command line
 
@@ -193,6 +194,8 @@ With a progress listener (`progress=` on `qccompute.compute`, `submit`, `session
 | `scf_iteration` | `iteration`, `energy` (Eh), `delta_energy` (Eh), `gradient` (max \|F\_ai\|) | after each SCF iteration's Fock build, on the CPU and on the device; the numbers are those of the record's `scf.history` |
 | `scf_escalation` | `iteration`, `trigger` (`stagnation`, `blowup`, `two_thirds`), `from_iteration` | the SCF restarts within its budget from its lowest-energy orbitals with quasi-Newton steps, and trust-region Newton steps if those stall (the record's `scf.escalation`) |
 | `response_iteration` | `solve` (`hessian`, `polarizability`), `iteration`, `residual`, `unconverged`, `total` | after each iteration of a CPHF/CPKS solve: the largest residual left and the right-hand sides not yet converged of `total` |
+| `stage_step` | `stage` (`hessian`), `step`, `seconds` | a step of the Hessian ends: `one_electron`, `two_electron` (its explicit two-electron terms), `response_jk` (the response J/K's setup), `solvent`, `xc`, `response_kernel` (the CPKS kernel's setup), `response` (the CPHF/CPKS solve), `assembly`; on a GPU the device's `two_electron`, `solvent` and `xc` run beside `one_electron` (each step's seconds are its own work). A long Hessian that is stopped or killed shows where its time went (`output.verbose` prints them as lines) |
+| `stage_part` | `stage` (`hessian`), `step` (`two_electron`), `call` (`j`: the call with the Coulomb terms, a global hybrid's exchange with them; `k`, `km`: the exchange alone, with a positive or negative fraction), `part`, `index`, `count`, `seconds` | a part of the CPU's density-fitted two-electron terms of a Hessian ends (they take hours for large molecules): `mo` (the three-center MO pass), `fit`, `setup` (the metric's derivatives and the derivative blocks), `hbar_pass` (one pass of the derivative integrals over a block of atoms, `index` of `count`), `fock` (F^x C), `cross`, `second_derivatives`; `output.verbose` prints each as a line ("hessian: two\_electron j hbar\_pass 3 of 5 done in 412.31 s") |
 
 ```
 def show(e):

@@ -1594,7 +1594,7 @@ setting affects.</p>
 <td><code>"auto"</code></td>
 <td>common</td>
 <td>energy, gradient, hessian</td>
-<td>The XC quadrature of the SCF, gradients and Hessians: <code>linus:N</code> (1-4), a PySCF level <code>N</code>/<code>pyscf:N</code> (0-9), <code>orca:N</code> (ORCA 6.0.0's DefGrid 1-3), <code>psi4</code>, or a grid's full specification <code>{"kind": "spec", ...}</code>. <code>auto</code>: linus:3, for every calctype.</td>
+<td>The XC quadrature of the SCF, gradients and Hessians: <code>linus:N</code> (1-5), a PySCF level <code>N</code>/<code>pyscf:N</code> (0-9), <code>orca:N</code> (ORCA 6.0.0's DefGrid 1-3), <code>psi4</code>, or a grid's full specification <code>{"kind": "spec", ...}</code>. <code>auto</code>: linus:3, for every calctype.</td>
 </tr>
 </tbody>
 </table>
@@ -1624,7 +1624,7 @@ setting affects.</p>
 <td><code>"auto"</code></td>
 <td>expert</td>
 <td>energy, gradient, hessian</td>
-<td>Long-range exchange of range-separated hybrids with <code>df</code>: <code>stored</code> (B and B^omega in memory) or <code>one_sided</code> (raw integrals of one side per build). <code>auto</code>: stored when both fit the budget.</td>
+<td>Long-range exchange of range-separated hybrids with <code>df</code>: <code>stored</code> (B and the long-range tensor in memory) or <code>one_sided</code> (the exchange operator's fitted coefficients, raw Coulomb integrals of the other side per build, J integral-direct). <code>auto</code>: stored when both fit the budget.</td>
 </tr>
 <tr>
 <td><code>jk.df_storage</code></td>
@@ -1744,7 +1744,7 @@ setting affects.</p>
 <td><code>false</code></td>
 <td>common</td>
 <td>energy, gradient, hessian</td>
-<td>The SCF's progress lines: on stderr from the command line, in the output's <code>logs</code> in process (Python), which never prints.</td>
+<td>The progress lines of the SCF and of a Hessian's steps: on stderr from the command line, in the output's <code>logs</code> in process (Python), which never prints.</td>
 </tr>
 </tbody>
 </table>
@@ -1774,7 +1774,7 @@ setting affects.</p>
 <td><code>"auto"</code></td>
 <td>expert</td>
 <td>energy, gradient, hessian</td>
-<td>How the GPU reaches FP64 accuracy in the density-fitted exchange GEMMs and fit: <code>native</code> (the FP64 units) or <code>emulated</code> (FP64 emulation on INT8 tensor cores; an input error where no family on the device can emulate, as with <code>jk: "exact"</code>, whose J/K is native FP64). <code>auto</code>: native on FP64-rich cards (A100, H100/H200) and the CPU, emulated on the others (D27) where an emulation runs on the device, else native (<code>resolved.settings</code> says which ran). <code>native</code> is valid wherever a device runs.</td>
+<td>How the GPU reaches FP64 accuracy in the density-fitted exchange GEMMs and fit: <code>native</code> (the FP64 units) or <code>emulated</code> (FP64 emulation on INT8 tensor cores; an input error where no family on the device can emulate, as with <code>jk: "exact"</code>, whose J/K is native FP64). <code>auto</code>: native on FP64-rich cards (A100, H100/H200) and the CPU, emulated on the others where an emulation runs on the device, else native (<code>resolved.settings</code> says which ran). <code>native</code> is valid wherever a device runs.</td>
 </tr>
 <tr>
 <td><code>precision.response</code></td>

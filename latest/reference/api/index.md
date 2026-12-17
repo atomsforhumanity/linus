@@ -7,7 +7,7 @@ The functions and classes of the `linus` package, from their docstrings. [Python
 ### compute
 
 ```
-compute(inp: ProgramInput, ctx: Any = None) -> ProgramOutput
+compute(inp: ProgramInput, ctx: Any = None) -> ProgramOutput[ProgramInput, SinglePointData]
 ```
 
 One calculation: a `qcdata.ProgramInput` (program `linus`) in this process, as a `qcdata.ProgramOutput`. The input's calctype is the only one declared, so a setting of another calctype is an error (D41), as in the CLI.
@@ -23,7 +23,7 @@ Returns:
 
 | Type | Description |
 | --- | --- |
-| `ProgramOutput` | The successful output. |
+| `ProgramOutput[ProgramInput, SinglePointData]` | The successful output. |
 
 Raises:
 
@@ -86,7 +86,7 @@ Whether the session is closed (by `close`, or after an internal error).
 #### compute
 
 ```
-compute(positions: Any = None, calctype: CalcType | str | None = None, *, accuracy: Accuracy | float | None = None, lineage: Any = None, outputs: Iterable[str] = (), seed: Iterable[Any] = (), commit: bool = True) -> Frame
+compute(positions: ArrayLike | None = None, calctype: CalcType | str | None = None, *, accuracy: Accuracy | float | None = None, lineage: Lineage = None, outputs: Iterable[str] = (), seed: Iterable[Lineage] = (), commit: bool = True) -> Frame
 ```
 
 Evaluate one geometry.
@@ -95,12 +95,12 @@ Parameters:
 
 | Name | Type | Description | Default |
 | --- | --- | --- | --- |
-| `positions` | `Any` | Atomic positions (bohr), n\_atoms x 3; None: the input's. | `None` |
+| `positions` | `ArrayLike \| None` | Atomic positions (bohr), n\_atoms x 3; None: the input's. | `None` |
 | `calctype` | `CalcType \| str \| None` | `energy`, `gradient` or `hessian`; None: the input's. | `None` |
 | `accuracy` | `Accuracy \| float \| None` | This request's accuracy targets (`qcdata.Accuracy`; a bare number targets the calctype's highest derivative), replacing the input's `accuracy`; linus turns them into its thresholds and records `record["accuracy"]`. | `None` |
-| `lineage` | `Any` | The chain this request continues (any JSON value; None: the default). | `None` |
+| `lineage` | `Lineage` | The chain this request continues (any JSON value; None: the default). | `None` |
 | `outputs` | `Iterable[str]` | Optional outputs (`OUTPUTS`). | `()` |
-| `seed` | `Iterable[Any]` | Lineages to start from, in order, when `lineage` has no state yet. | `()` |
+| `seed` | `Iterable[Lineage]` | Lineages to start from, in order, when `lineage` has no state yet. | `()` |
 | `commit` | `bool` | Whether a success becomes `lineage`'s state. | `True` |
 
 Returns:
@@ -144,7 +144,7 @@ Raises:
 #### reset
 
 ```
-reset(lineage: Any = ...) -> None
+reset(lineage: Lineage = ...) -> None
 ```
 
 Forget a lineage's state (None: the default lineage); omitted: every lineage.
@@ -152,7 +152,7 @@ Forget a lineage's state (None: the default lineage); omitted: every lineage.
 #### lineages
 
 ```
-lineages() -> list[Any]
+lineages() -> list[Lineage]
 ```
 
 The lineages with a state (their JSON values).
@@ -325,7 +325,7 @@ The GPU backend failed: no usable device for backend gpu, or a device error in a
 ### GPU\_BUILD
 
 ```
-GPU_BUILD = False
+GPU_BUILD: bool = False
 ```
 
 Returns True when the argument is true, False otherwise. The builtins True and False are the only two instances of the class bool. The class bool is a subclass of the class int, and cannot be subclassed.
@@ -333,7 +333,7 @@ Returns True when the argument is true, False otherwise. The builtins True and F
 ### NUMERICS\_EPOCH
 
 ```
-NUMERICS_EPOCH = 18
+NUMERICS_EPOCH: int = 19
 ```
 
 int(\[x\]) -\> integer int(x, base=10) -\> integer
@@ -350,7 +350,12 @@ Harmonic vibrational analysis and thermochemistry of any Cartesian Hessian, as q
 
 A `hessian` request carries its analysis (the settings group `freq`; there is no separate frequencies calculation): `frame.results.vibrational_analysis` and `frame.results.thermochemistry`. These functions analyse a Hessian from anywhere:
 
-> > > va = linus.vib.harmonic\_analysis(numbers, positions, hessian) \# any program's Hessian va.frequencies, va.n\_imaginary(), va.normal\_modes\_cartesian.shape \# cm^-1, (nmodes, natoms, 3) th = linus.vib.thermochemistry(va, energy, multiplicity=1, temperature=\[298.15, 310.15\]) th\[0\].zero\_point\_energy, th\[0\].total.gibbs, th\[0\].gibbs\_correction \# Eh
+```
+>>> va = linus.vib.harmonic_analysis(numbers, positions, hessian)               # any program's Hessian
+>>> va.frequencies, va.n_imaginary(), va.normal_modes_cartesian.shape          # cm^-1, (nmodes, natoms, 3)
+>>> th = linus.vib.thermochemistry(va, energy, multiplicity=1, temperature=[298.15, 310.15])
+>>> th[0].zero_point_energy, th[0].total.gibbs, th[0].gibbs_correction          # Eh
+```
 
 Units: Eh, bohr, u, cm^-1 (frequencies, rotational constants), mdyn/Å (force constants), km/mol (IR intensities), K, Pa, Eh/K (entropies, heat capacities). Conventions: the Rust module `linus::vib` (crates/linus-vib/src/lib.rs and thermo.rs).
 
@@ -361,7 +366,7 @@ linus's analysis has more than qcdata's model holds (the eigenvalues, the detect
 ### analysis\_model
 
 ```
-analysis_model(d: Mapping[str, Any], dipole_derivatives: Any = None) -> VibrationalAnalysis
+analysis_model(d: Mapping[str, Any], dipole_derivatives: ArrayLike | None = None) -> VibrationalAnalysis
 ```
 
 linus's harmonic analysis (the library's dict; its field names are qcdata's where qcdata has the field) as qcdata's model, with the dipole derivatives (3N x 3) of an IR run.
@@ -393,7 +398,7 @@ What one of linus's thermochemistry entries has beyond qcdata's model (`modes`, 
 ### harmonic\_analysis
 
 ```
-harmonic_analysis(numbers: Sequence[int | str], positions_bohr: Any, hessian: Any, dipole_derivatives: Any = None, **freq: Any) -> VibrationalAnalysis
+harmonic_analysis(numbers: Sequence[int | str], positions_bohr: ArrayLike, hessian: ArrayLike, dipole_derivatives: ArrayLike | None = None, **freq: Any) -> VibrationalAnalysis
 ```
 
 Harmonic analysis of a Cartesian Hessian ((3N, 3N) or (N, N, 3, 3) as PySCF's, Eh/bohr²) of atoms `numbers` (atomic numbers or symbols) at `positions_bohr` (N x 3), as qcdata's `VibrationalAnalysis`. `dipole_derivatives` (3N x 3) add IR intensities. Keyword arguments: the analysis's `freq` settings (see the module docs).

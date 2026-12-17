@@ -39,11 +39,11 @@ print(out.results.gradient)
 ```
 
 ```
-energy   -76.47159465 Eh
+energy   -76.47158018 Eh
 gradient (Eh/bohr)
-[[-4.23590997e-15 -2.51825508e-15 -4.02171135e-02]
- [ 1.40195149e-16 -2.80423715e-02  2.01085567e-02]
- [ 8.94506145e-17  2.80423715e-02  2.01085567e-02]]
+[[ 1.07648938e-16 -1.62642547e-14 -4.02233288e-02]
+ [-2.62822257e-16 -2.80469288e-02  2.01116644e-02]
+ [ 2.23221265e-16  2.80469288e-02  2.01116644e-02]]
 ```
 
 The method and basis set go in `model`, every other setting in `keywords` ([Settings](<https://linus.docs.afh.org/0.1/reference/settings/index.md>)). The result is a qcdata `ProgramOutput`: the results, the settings the calculation resolved and why, and a run record with timings.

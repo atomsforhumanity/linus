@@ -3,7 +3,7 @@
 Every result carries the wall-clock seconds of the phases of the calculation: `timings` in the command line's JSON, `out.execution.timings` in Python (a dict), `Report::timings` in Rust. This page lists every key, the stage that emits it, which key contains it, and how the two-electron keys split into J (Coulomb) and K (exchange).
 
 - **Unit**: wall-clock seconds, summed over every time a phase ran in the call (an SCF's `jk` is the sum over its iterations). Only seconds are here: sizes, counts and memory marks are in `resources` (Python: `out.record["sizes"]`; [cli.md](<https://linus.docs.afh.org/0.1/cli/index.md#result>) gives their units).
-- **Stages**: `total` is the whole call. Its stages are `energy` (the SCF: setup, iterations and final energy), `gradient`, `hessian` (the Hessian's own terms, after its gradient), `polarizability` (with `freq.ir`: the electric-field response) and `dipole`; the rest of `total` is the result's assembly, the harmonic analysis and the thermochemistry. A gradient run has `energy` and `gradient`; a Hessian run `energy`, `gradient` and `hessian`.
+- **Stages**: `total` is the whole call. Its stages are `checks` (what the request needs, checked before any work), `energy` (the SCF: setup, iterations and final energy), `gradient`, `hessian` (the Hessian's own terms, after its gradient), `polarizability` (with `freq.ir`: the electric-field response) and `dipole`; the rest of `total` is the result's assembly, the harmonic analysis and the thermochemistry. A gradient run has `checks`, `energy` and `gradient`; a Hessian run `checks`, `energy`, `gradient` and `hessian`.
 - **Keys present** depend on what ran: a key is absent when its phase did not run (no `xc` for Hartree-Fock, no `pcm_*` in the gas phase, no `grad_*` in an energy run). Tools reading the timings should treat a missing key as zero.
 
 ## How the keys nest
@@ -40,6 +40,7 @@ An `rij_snk` energy's exchange has one more part outside `jk`: `k_final`, the ex
 | key | part of | when | what |
 | --- | --- | --- | --- |
 | `total` |  | always | the whole call |
+| `checks` | `total` | always | the request's checks before any work: what the method can do, and the memory the calculation needs (the memory plan of its phases) against its limit; with a device, the kernel compiles that fit beside those needs. The memory plan builds the geometry's shell pairs and their Schwarz factors, which the SCF then takes (its `pairs` is then near zero) |
 | `energy` | `total` | always | the SCF stage: setup, iterations, final energy |
 | `gradient` | `total` | gradients, Hessians | the gradient stage |
 | `hessian` | `total` | Hessians | the Hessian's own terms after its gradient: explicit second derivatives, CPHF/CPKS, assembly |
@@ -125,7 +126,7 @@ An `rij_snk` energy's exchange has one more part outside `jk`: `k_final`, the ex
 | `hess_2e` | `hessian` | always | the explicit two-electron terms: second derivatives and F^x C of J and K |
 | `hess_2e_j`, `hess_2e_k`, `hess_2e_shared` |  | always | of `hess_2e`: J alone, K alone, shared |
 | `hess_2e_{j,k,shared}_{setup,mo,fit,metric,ints,rz,fock,cross,hbar_ints,hbar_solve,2nd_deriv,j1,k1}`, `hess_2e_{j,k,shared}_rz_{r,e,z,gram,t2}` |  | `df` | the density-fitted terms' phases, by the part of their call (the table above) |
-| `hess_2e_{j,k,shared}_{deriv,pass1,solve,t2,2nd,2nd_2c,host}` |  | GPU, `df` | *device*: the device terms' phases (`2nd_2c`, `host`: the host's) |
+| `hess_2e_{j,k,shared}_{deriv,pass1,solve,t2,2nd,2nd_2c,host}` |  | GPU, `df` | *device*: the device terms' phases (`2nd_2c`, `host`: the host's; where their stored intermediates do not all fit the device, `mo` and `fit` also form two of them again, and `pass1`, `rz` and `solve` move the rows of H kept in host memory) |
 | `hess_xc` | `hessian` | DFT | the semilocal XC terms |
 | `hess_xc_grid_response` |  | DFT with grid response | of `hess_xc`: the grid's first-order terms |
 | `hess_xc_setup`, `hess_xc_{densities,functional,main,vc}` |  | GPU, DFT | the device XC terms' setup and phases |

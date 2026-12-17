@@ -1316,7 +1316,7 @@ qcdata <code>keywords</code>). Three apply to every recipe:</p>
   qccompute runner, the runner's grant decides (<a href="../python/#many-calculations-qccompute">python.md</a>).</li>
 <li><strong><code>memory_gib</code></strong> (CLI <code>--memory GIB</code>): the memory of the whole process: its peak resident
   memory stays within it. Every budget derives from it: the SCF's DF tensors up to 0.75 of it
-  (less the PCM's matrices), the H-bar blocks of RI Hessians a quarter, the XC-kernel and response
+  (less the PCM's matrices), the H-bar blocks of RI Hessians on the CPU a quarter, the XC-kernel and response
   buffers an eighth (at most 1 GiB each). A calculation whose phases do not fit fails before any
   work with a <code>host_memory</code> error giving the <code>memory_gib</code> that holds it; the plan states it first
   (<code>memory.required_gib</code>, <a href="#memory-and-storage-modes">Memory and storage modes</a>).
@@ -1519,6 +1519,22 @@ Hessians. The <code>auto</code> auxiliary basis, def2-universal-jkfit, serves ev
 in energies and gradients is a third to a sixth of cc-pVTZ-jkfit's
 (<a href="../grids/#why-one-default">grids.md</a>); in the lactide frequencies it is 0.61-0.78 cm⁻¹ against
 cc-pVTZ-jkfit's 0.18-0.26, which <code>jk.aux: "cc-pvtz-jkfit|def2-universal-jkfit"</code> gives.</p>
+<p>Range-separated hybrids with <code>df</code> fit the long-range exchange, erf(ωr)/r, in the robust form
+(fit|erf|exact) + (exact|erf|fit) − (fit|erf|fit), with the fit coefficients of the Coulomb
+metric. Its error is second order in the fitting residual, as is the error of the Coulomb and
+full-range exchange fits, so it stays small and largely cancels in energy differences. Before
+0.1.7 linus used the mixed form of Psi4's wK scheme, ½[(fit|erf|exact) + (exact|erf|fit)], whose
+error is first order: about ten times larger for third- and fourth-row atoms and smaller where
+neighboring atoms add auxiliary functions, so weak complexes of heavier atoms came out too
+strongly bound. With ωB97M-V/def2-QZVP (def2-universal-jkfit, PySCF's level-3 grid for XC and
+VV10, rare-gas geometries of GMTKN55's RG18) linus's energies of Ne, Ne2, Ar, Ar2, Ar3, Kr and
+Kr2 are 0.01-1.4 µEh from PySCF's density fitting (which fits in the erf metric), against 8-382
+µEh with the mixed form, and the binding energies of Ne2, Ar2, Ar3 and Kr2 agree with PySCF's to
+0.0008 kcal/mol (mixed form: Ar2 +0.150, Ar3 +0.314, Kr2 +0.093). PySCF changed to the robust
+form gives linus's energies to 4e-12 Eh. The cost is at the SCF's setup: one product of the
+3-index tensor with an naux × naux matrix, about as much work again as fitting B and B^ω (39-atom
+anion, ωB97X-D3BJ/def2-TZVP, 8 threads: <code>setup_jk</code> 6.7 s → 12.6 s of a 56 s energy); each
+Fock build costs what it did.</p>
 <p>The 3-index storage follows the memory budget
 (<a href="#memory-and-storage-modes">Memory and storage modes</a>) and the <code>jk</code> settings: <code>jk.df_storage</code>
 (<code>auto</code>: <code>f64</code>; the compressed <code>f48</code>, <code>f40</code>, <code>f32</code> only when set) and <code>jk.df_long_range</code> for range-separated hybrids (<code>auto</code>, <code>stored</code>, <code>one_sided</code>).
@@ -1543,7 +1559,11 @@ three-center integrals were computed, <code>integrals</code>). For example
 </tr>
 <tr>
 <td><code>linus:4</code></td>
-<td>tight geometry optimizations and references (smallest grid errors)</td>
+<td>tighter geometry optimizations; meta-GGAs on transition-metal complexes</td>
+</tr>
+<tr>
+<td><code>linus:5</code></td>
+<td>tight geometry optimizations (gradient thresholds below about 2e-5 Eh/bohr) and references: the linus grid with the smallest errors, at about 3 times <code>linus:3</code>'s time (<a href="../grids/#when-to-switch-to-linus4-or-linus5-for-accuracy">grids.md</a>)</td>
 </tr>
 <tr>
 <td><code>pyscf:N</code>, <code>psi4</code>, <code>orca:N</code></td>
@@ -1558,13 +1578,18 @@ three-center integrals were computed, <code>integrals</code>). For example
 Hessian, the polarizability of IR intensities) holds the process itself (0.03 GiB for the
 command line, 0.09 GiB for a Python process, 0.6 GiB more with a GPU), the large arrays and
 workspaces its engines size from the problem alone (the DF tensors and the exchange's blocks,
-the DF gradient's blocks, a response's arrays), its shares of the limit (the H-bar blocks, the
+the DF gradient's blocks, a response's arrays, the host memory of a GPU Hessian's two-electron
+terms where they run on the device, their workspace where they run on the CPU), its shares of
+the limit (the H-bar blocks, the
 response and XC-kernel buffers) and a measured allowance for the matrices, the XC buffers, each
 thread's buffers and the allocator. The block sizes never follow the limit, so neither do the
 results (only the DF storage below does, at round-off, and <code>resolved.record.df</code> says which). The
 plan (<code>linus --plan</code>, Python's <code>Session.plan</code>, qccompute's plan) gives <code>memory.required_gib</code>, the
 smallest <code>memory_gib</code> that runs the calculation (with f64 DF storage), and <code>memory.phases</code>, what
-each phase holds at the limit (<code>parts</code>: <code>what</code>, <code>gib</code>) and needs (<code>required_gib</code>); below it the
+each phase holds at the limit (<code>parts</code>: <code>what</code>, <code>gib</code>) and needs (<code>required_gib</code>: a Hessian's
+explicit terms, <code>hessian</code>, and its CPHF/CPKS, <code>hessian_response</code>, are phases of their own, the
+second with the subspace the host keeps and a GPU response J/K's tensor streamed from host memory
+where it does not stay on the device); below it the
 run fails before any work with a <code>host_memory</code> error whose <code>required_gib</code> is that number. Measured
 on the command line at one thread under a cgroup limit equal to <code>memory_gib</code>, ωB97X-D3BJ/def2-TZVP
 (def2-universal-jkfit, grid <code>linus:2</code>): water 0.2 GiB, caffeine 1.8 GiB for the energy and
@@ -1586,10 +1611,10 @@ limit's 75% binds; the guard binds only on a node too full for it, where a range
 hybrid takes its one-sided storage instead of risking an out-of-memory kill, and says so on
 stderr. The tensors live only during the SCF; the budgets of gradients and Hessians start after
 them.</p>
-<p>The storage (<code>jk.df_storage</code> <code>auto</code>) is always f64: B (and B^ω) when they fit; for
-range-separated hybrids beyond that, the fitted coefficients with the long-range side's integrals
-computed per build (<code>coef</code>, one-sided, f64); without exchange (pure functionals) the raw RI-J
-integrals, else integral-direct J. With <code>memory_gib</code> a storage is taken only if, with its
+<p>The storage (<code>jk.df_storage</code> <code>auto</code>) is always f64: B (and the long-range tensor B̃^ω) when they
+fit; for range-separated hybrids beyond that, the exchange operator's fitted coefficients with the
+other side's Coulomb integrals computed per build and J integral-direct (<code>coef</code>, one-sided, f64);
+without exchange (pure functionals) the raw RI-J integrals, else integral-direct J. With <code>memory_gib</code> a storage is taken only if, with its
 exchange workspace, it also fits what the rest of the process leaves it. A budget, a runner's
 memory grant included, never selects a compressed tensor: when no f64 storage of the exchange
 tensor fits, the calculation fails with a resource error of code <code>host_memory</code> whose message gives
@@ -1639,7 +1664,9 @@ with the same SCF iterations in every mode:</p>
 <p>The Hessians' differences come through the single-precision response exchange of RI Hessians,
 which carries any round-off of the SCF to its own level. For scale, linus and PySCF agree to
 1e-12-3e-12 Eh and 4e-11-4e-10 Eh/bohr on the global-hybrid DF validation cases: the one-sided f64
-storage differs from B by less, F48 by about as much.</p>
+storage differs from B by less, F48 by about as much. The <code>coef</code> row is 0.1.6's one-sided storage;
+0.1.7's (the exchange operator's coefficients) agrees with B to 3e-12 Eh at the 39-atom anion
+(ωB97X-D3BJ/def2-TZVP) and to 1e-13 Eh/bohr in an H2S gradient (ωB97X-D3BJ/def2-SVP).</p>
 <p>The compressed rows apply only where <code>jk.df_storage</code> sets them. Under <code>auto</code> the memory can choose
 only between B (and B^ω) and the one-sided coefficients of a range-separated hybrid, which agree
 to f64 round-off: with <code>memory_gib</code> unset, one binary can store such a molecule's tensors
@@ -1648,10 +1675,14 @@ results then differ at that level. For the same storage, and the same bits, on e
 <code>memory_gib</code> (or <code>jk.df_long_range</code>).</p>
 <p>What the memory buys: at the 113-atom TS (ωB97X-D3BJ/def2-TZVP RI-JK, 2155 basis functions) B
 and B^ω take 102 GiB, the one-sided coefficients 51 GiB, and the energies agree to 1.3e-11 Eh. In
-a 160 GiB pod the default now keeps B and B^ω: with 32 threads (Xeon 8470) a J/K build takes 30 s
-against 52-58 s one-sided, the energy 577 s against 857-950 s. With 8 threads (Zen 5) the gain is
+a 160 GiB pod the default keeps B and B^ω: with 32 threads (Xeon 8470) a J/K build took 30 s
+against 52-58 s one-sided, the energy 577 s against 857-950 s. With 8 threads (Zen 5) the gain was
 small (41-43 s against 48-49 s per build): the one-sided exchange's integrals per build are what
-stop scaling with threads.</p>
+stop scaling with threads.
+These are 0.1.6's times; since 0.1.7 the one-sided storage holds the exchange operator's
+coefficients, so J is integral-direct there: at the 39-atom anion (ωB97X-D3BJ/def2-TZVP, 8
+threads) a build takes 3.3 s one-sided against 2.3 s stored (J 0.43 s against 0.19 s), the setup
+15.8 s against 12.6 s.</p>
 <h2 id="8-a-hard-scf">8. A hard SCF<a class="headerlink" href="#8-a-hard-scf" title="Permanent link">&para;</a></h2>
 <p>The SCF uses DIIS with a level shift of 0.25 Eh until max |F_ai| &lt; 1e-2 and incremental Fock
 builds. For an SCF that oscillates or converges to the wrong state, raise the shift and keep it
@@ -1684,8 +1715,13 @@ irreducible representations: atoms, linear molecules, symmetric tops and complex
 starts from all of the irrep's pairs between the two degenerate sets, and so does a search that
 starts from the lowest few pairs (the full analysis, the Hessian's zero-mode check) for each such
 set among them, so that no choice of basis within a degenerate set decides what it finds; each
-vector of such a start beyond the first costs one more product (a Fock build); each record says
-which group, irrep and how many irreps (<code>symmetry</code>, <code>irrep</code>, <code>irrep_index</code>, <code>irreps_searched</code>);
+vector of such a start beyond the first costs one more product (a Fock build); at a restricted
+solution of an unrestricted calculation (alpha and beta orbitals the same, as for a closed shell
+with <code>reference: "unrestricted"</code>), each irrep is searched twice: its external rotations (alpha and
+beta turning in opposite senses, towards a broken-symmetry solution: a stretched bond's
+instability) first, then its internal ones (the same sense, towards another restricted solution);
+each record says which group, irrep, spin block and how many searches (<code>symmetry</code>, <code>irrep</code>,
+<code>irrep_index</code>, <code>spin_block</code>, <code>irreps_searched</code>);
 <code>resolved.record.scf.stability_probe</code>; the GPU's device SCF loop, <code>backend.scf_loop: "device"</code>, runs
 it on the device), <code>stability_closed_probe</code> and <code>stability_closed_gap</code> (a closed-shell RKS solution can
 lie above a broken-symmetry UKS one: stretched bonds, singlet diradicals, some transition-metal

@@ -590,7 +590,7 @@
             },
             "xc": {
               "default": "auto",
-              "description": "The XC quadrature of the SCF, gradients and Hessians: `linus:N` (1-4), a PySCF level `N`/`pyscf:N` (0-9), `orca:N` (ORCA 6.0.0's DefGrid 1-3), `psi4`, or a grid's full specification `{\"kind\": \"spec\", ...}`. `auto`: linus:3, for every calctype.",
+              "description": "The XC quadrature of the SCF, gradients and Hessians: `linus:N` (1-5), a PySCF level `N`/`pyscf:N` (0-9), `orca:N` (ORCA 6.0.0's DefGrid 1-3), `psi4`, or a grid's full specification `{\"kind\": \"spec\", ...}`. `auto`: linus:3, for every calctype.",
               "type": [
                 "string",
                 "integer",
@@ -640,7 +640,7 @@
             },
             "df_long_range": {
               "default": "auto",
-              "description": "Long-range exchange of range-separated hybrids with `df`: `stored` (B and B^omega in memory) or `one_sided` (raw integrals of one side per build). `auto`: stored when both fit the budget.",
+              "description": "Long-range exchange of range-separated hybrids with `df`: `stored` (B and the long-range tensor in memory) or `one_sided` (the exchange operator's fitted coefficients, raw Coulomb integrals of the other side per build, J integral-direct). `auto`: stored when both fit the budget.",
               "enum": [
                 "auto",
                 "stored",
@@ -901,7 +901,7 @@
         },
         "verbose": {
           "default": false,
-          "description": "The SCF's progress lines: on stderr from the command line, in the output's `logs` in process (Python), which never prints.",
+          "description": "The progress lines of the SCF and of a Hessian's steps: on stderr from the command line, in the output's `logs` in process (Python), which never prints.",
           "type": "boolean",
           "x-applies-to": [
             "energy",
@@ -939,7 +939,7 @@
             },
             "fp64": {
               "default": "auto",
-              "description": "How the GPU reaches FP64 accuracy in the density-fitted exchange GEMMs and fit: `native` (the FP64 units) or `emulated` (FP64 emulation on INT8 tensor cores; an input error where no family on the device can emulate, as with `jk: \"exact\"`, whose J/K is native FP64). `auto`: native on FP64-rich cards (A100, H100/H200) and the CPU, emulated on the others (D27) where an emulation runs on the device, else native (`resolved.settings` says which ran). `native` is valid wherever a device runs.",
+              "description": "How the GPU reaches FP64 accuracy in the density-fitted exchange GEMMs and fit: `native` (the FP64 units) or `emulated` (FP64 emulation on INT8 tensor cores; an input error where no family on the device can emulate, as with `jk: \"exact\"`, whose J/K is native FP64). `auto`: native on FP64-rich cards (A100, H100/H200) and the CPU, emulated on the others where an emulation runs on the device, else native (`resolved.settings` says which ran). `native` is valid wherever a device runs.",
               "enum": [
                 "auto",
                 "native",

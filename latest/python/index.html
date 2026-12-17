@@ -1370,6 +1370,8 @@ pip<span class="w"> </span>install<span class="w"> </span>qccompute<span class="
 <li>Both are wheels for Linux x86-64 with glibc 2.28 or newer (manylinux_2_28) and CPython 3.11 or
   newer (abi3), with the basis sets inside. They need numpy, pydantic and qcdata 0.24; qccompute
   0.23 runs linus as the program <code>linus</code>.</li>
+<li>The package is typed (<code>py.typed</code>, and a stub of its compiled module, <code>linus/_linus.pyi</code>): type
+  checkers such as mypy and Pyright, and editors, check a script's calls to linus before it runs.</li>
 </ul>
 <h2 id="the-input-and-the-command-line">The input, and the command line<a class="headerlink" href="#the-input-and-the-command-line" title="Permanent link">&para;</a></h2>
 <p>A calculation is a <code>qcdata.ProgramInput</code>:</p>
@@ -1642,6 +1644,16 @@ while it runs, as small JSON objects with an <code>event</code> name (the runner
 <td><code>response_iteration</code></td>
 <td><code>solve</code> (<code>hessian</code>, <code>polarizability</code>), <code>iteration</code>, <code>residual</code>, <code>unconverged</code>, <code>total</code></td>
 <td>after each iteration of a CPHF/CPKS solve: the largest residual left and the right-hand sides not yet converged of <code>total</code></td>
+</tr>
+<tr>
+<td><code>stage_step</code></td>
+<td><code>stage</code> (<code>hessian</code>), <code>step</code>, <code>seconds</code></td>
+<td>a step of the Hessian ends: <code>one_electron</code>, <code>two_electron</code> (its explicit two-electron terms), <code>response_jk</code> (the response J/K's setup), <code>solvent</code>, <code>xc</code>, <code>response_kernel</code> (the CPKS kernel's setup), <code>response</code> (the CPHF/CPKS solve), <code>assembly</code>; on a GPU the device's <code>two_electron</code>, <code>solvent</code> and <code>xc</code> run beside <code>one_electron</code> (each step's seconds are its own work). A long Hessian that is stopped or killed shows where its time went (<code>output.verbose</code> prints them as lines)</td>
+</tr>
+<tr>
+<td><code>stage_part</code></td>
+<td><code>stage</code> (<code>hessian</code>), <code>step</code> (<code>two_electron</code>), <code>call</code> (<code>j</code>: the call with the Coulomb terms, a global hybrid's exchange with them; <code>k</code>, <code>km</code>: the exchange alone, with a positive or negative fraction), <code>part</code>, <code>index</code>, <code>count</code>, <code>seconds</code></td>
+<td>a part of the CPU's density-fitted two-electron terms of a Hessian ends (they take hours for large molecules): <code>mo</code> (the three-center MO pass), <code>fit</code>, <code>setup</code> (the metric's derivatives and the derivative blocks), <code>hbar_pass</code> (one pass of the derivative integrals over a block of atoms, <code>index</code> of <code>count</code>), <code>fock</code> (F^x C), <code>cross</code>, <code>second_derivatives</code>; <code>output.verbose</code> prints each as a line ("hessian: two_electron j hbar_pass 3 of 5 done in 412.31 s")</td>
 </tr>
 </tbody>
 </table>

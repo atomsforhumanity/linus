@@ -1507,7 +1507,7 @@ the threads could not start); and otherwise the kind's general code: <code>inval
 </tr>
 <tr>
 <td>the symmetry the stability searches run in</td>
-<td>the converged state's abelian point group (D2h and its subgroups; <code>symmetry</code> in the records) and its irreps (<code>irrep</code>: the Mulliken symbol, <code>irrep_index</code>): linus-base's <code>symmetry::abelian::AbelianGroup</code> and <code>symmetry::ao::AoGroup</code> (the group on a basis set's functions), linus-scf's <code>stability::PairSymmetry</code> (the group on a converged state's orbital rotations) and <code>stability::Starts</code> (one start per irrep)</td>
+<td>the converged state's abelian point group (D2h and its subgroups; <code>symmetry</code> in the records) and its irreps (<code>irrep</code>: the Mulliken symbol, <code>irrep_index</code>), and at a restricted solution of an unrestricted calculation the exchange of alpha and beta (<code>spin_block</code>: <code>internal</code> or <code>external</code> within an irrep): linus-base's <code>symmetry::abelian::AbelianGroup</code> and <code>symmetry::ao::AoGroup</code> (the group on a basis set's functions), linus-scf's <code>stability::PairSymmetry</code> (the group on a converged state's orbital rotations) and <code>stability::Starts</code> (one start per irrep)</td>
 <td>"symmetry block", "point group" for the abelian subgroup</td>
 </tr>
 <tr>
