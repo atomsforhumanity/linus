@@ -17,9 +17,9 @@ fixed grid (it hard-codes grid response there, but not in the rest of its VV10 H
 Range-separated hybrids (PySCF's RKS/UKS Hessians support them; meta-GGAs too): wb97x,
 cam-b3lyp, HYB_GGA_XC_LC_WPBE, ...; wb97x-d3bj -> PySCF wb97x-v and wb97m-d3bj -> wb97m-v, both
 with nlc off, and linus with --disp none (as compare_rsh_pyscf.py). With df, PySCF's Hessian fits
-the long-range exchange with the erf metric (P|erf|Q) while linus (and its SCF) use Psi4's wK
-scheme (Coulomb metric): the DF line then compares two different RI approximations and is
-informational (its dE line says so); linus's wK Hessian is checked against finite differences
+the long-range exchange with the erf metric (P|erf|Q) while linus (and its SCF) use the robust fit
+with the Coulomb metric: the DF line then compares two different RI approximations and is
+informational (its dE line says so); linus's RI Hessian is checked against finite differences
 (hess_df tests, --fd-grad). DFT runs set small_rho_cutoff = 0 (linus's PySCF grids are not
 pruned by density). PySCF results are cached with LINUS_PYSCF_CACHE=<dir> (common.cached,
 pyscf_ref_cache.py). Without df, exact J/K in both programs (linus's hess example with --jk exact). --tol-e/--tol-h:
@@ -128,7 +128,7 @@ if no_nlc:
 omega = 0.0
 if method != "hf":
     omega = dft.libxc.rsh_coeff(pxc)[0]
-df_note = " (PySCF DF: erf-metric LR fit, linus: wK; informational)" if use_df and omega != 0 else ""
+df_note = " (PySCF DF: erf-metric LR fit, linus: robust Coulomb-metric fit; informational)" if use_df and omega != 0 else ""
 out = json.loads(subprocess.check_output(cmd))
 Hl = np.array(out["hessian"]).reshape(H.shape)
 if save:

@@ -106,6 +106,90 @@ Without `memory_gib` nothing changes: caffeine gradient and lidocaine energy at 
 main's with the same DF storage (B and B^ω). The up-front check then runs against the machine's
 limit within 90% of the free memory (a check only).
 
+## GPU Hessians: the two-electron terms where they run (0.1.7)
+
+A Hessian's density-fitted two-electron terms (`hessian_jk`) on a GPU hold little host memory (the
+downloads of F^x C and the two-center term), beside the one-electron terms; where their whole store does
+not fit the device they keep the rows of H the device does not hold in host memory (`resources.hess_df_host_gib`);
+on the CPU they hold Z, X, E, the metric's derivatives and their accumulators beside S^x, after the
+one-electron terms, and their H-bar blocks. 0.1.6 counted the CPU's H-bar blocks and Z whatever ran, and a
+device that declined the terms ran the CPU's beside the one-electron terms: ts113 B3LYP/def2-TZVP's plan said
+66.5 GiB, the run peaked at 97-101 GB. The cases (`cases_gpu_hessian.json`, `spread.py --cg`, the
+RTX PRO 6000, 8 threads):
+
+| case | memory_gib | peak (GiB) | margin | the two-electron terms |
+|---|---|---|---|---|
+| no device cap (95 GB) | 10.7 | 10.35 | 0.35 | device, all of H there |
+| `device_memory_gib` 18 | 15.6 | 10.40 | 5.20 | device, 0.34 GiB of H in host memory (the plan's device fit keeps the other engines' reserve free and counts 4.8) |
+| `device_memory_gib` 13 | 13.5 | 12.83 | 0.68 | CPU, by the plan |
+| `device_memory_gib` 12 | 13.5 | 13.68 | killed | CPU, by the plan; killed in the CPHF/CPKS solve (below) |
+
+The 39-atom anion u1an39, B3LYP/def2-TZVP, its Hessian at the plan's `required_gib` rounded up to
+0.1. 0.1.6 on the same cases: 12.3 GiB without a cap (peak 9.92), and at the 12 GiB cap killed after
+16 s at 12.47 GiB, its CPU terms beside the one-electron terms. The Hessians without a cap are 0.1.6's
+bit for bit.
+
+The 12 GiB cap still overshot, after the two-electron terms (an RSS trace: 11.6 GiB at most
+during them): the response's J/K, set up after them, streamed its FP32 tensor from page-locked host
+memory within its own budget (75 % of `memory_gib`): RSS 7.5 to 13.0 GiB at its setup; its solver
+then ran on the host (its subspace did not fit the device beside the response's engines): 12.2 to
+13.7 GiB over the iterations. The plan counted neither.
+
+## The response as a phase of its own (0.1.7)
+
+A Hessian's need is now two phases: its explicit terms (`hessian`: the arrays above, the split
+store's rows of H or the CPU's workspace and H-bar blocks, the XC kernel's accumulators, and on the
+device's schedule the one-electron terms' pool of threads) and its response (`hessian_response`):
+the response arrays, the CPU's response J/K's B or a device response J/K's tensor streamed from host
+memory (`response J/K's tensor streamed (host)`, 8 nx naux bytes, where the device's plan of the
+response's engine finds no rung without streaming), the CPHF/CPKS subspace the host holds
+(`linus_scf::response::solver::host_bytes` at the subspace's cap, `subspace_cap`: 8 full
+iterations of every right-hand side and at least 128 columns, which a solve never passes: the
+extras of every direction, an iteration's directions and products on their way through the host,
+and with the host's algebra V, A V and the blocks of the right-hand sides; the host's algebra where
+the device's plan finds no room for the subspace beside the engines), the CPU's exchange slots and
+the XC kernel's accumulators. S^x is projected and freed, and the heap trimmed (`malloc_trim`),
+before the response's setup. A device response J/K streams at most what the limit leaves the
+response beside the rest of its need (it took 75 % of `memory_gib` for the tensor, 60 % for the
+stored operator's chunks), and one that declines, like a subspace the device declines where the
+plan had it there, is checked against the limit before the CPU's takes over. The same cases, and a
+range-separated hybrid's:
+
+| case | memory_gib | peak (GiB) | margin | the two-electron terms, the response |
+|---|---|---|---|---|
+| no device cap | 10.0 | 9.85 | 0.15 | device; tensor and subspace on the device |
+| `device_memory_gib` 18 | 14.8 | 9.87 | 4.93 | device, part of H in host memory; subspace on the host |
+| `device_memory_gib` 13 | 14.5 | 11.58 | 2.93 | CPU; tensor streamed |
+| `device_memory_gib` 12 | 14.5 | 11.57 | 2.93 | CPU; tensor streamed, subspace on the host |
+| ωB97X-D3BJ/def2-SVP, no device cap | 12.3 | 9.26 | 3.04 | device (the robust fit's term on the CPU) |
+
+The capped cases' peaks are now the explicit terms' (11.3 GiB at their checkpoints; the response's
+stage stays below them once the heap is trimmed), and their Hessians are those of the run before this
+change bit for bit. ts61 B3LYP/def2-TZVP (RSS traces, 8 threads): under a 30 GiB device cap (part of H
+in host memory, the tensor streamed, the subspace on the host) the explicit terms peaked at 20.3 GiB
+of their 26.7 and the response at 27.5 of its 31.4 (before the heap trim and the iteration's
+transients were counted); without a cap the response peaked at 13.9 GiB, which the plan's 13.1 did
+not hold until the iteration's directions and products were counted (14.1 now). ts113 B3LYP/def2-TZVP at its defaults
+(no `memory_gib`, a 120 GiB scope, the cgroup's `memory.peak`): plan 92.4 GiB (explicit terms 85.8,
+the split store's rows 28.3 of it; response 92.4: the tensor streamed 50.9, the subspace's extras
+15.0), peak 84.2 GiB (19.2 GiB of H in host memory during the two-electron terms; 33.9 GiB before the
+response's setup, once the heap was trimmed), 1,881 s. The CPU's Hessians
+(`cases_cpu_hessian.json`, `--backend cpu`):
+
+| case | memory_gib (0.1.7 before) | peak (GiB) | margin |
+|---|---|---|---|
+| p-benzyne triplet ωB97X-D3BJ/def2-TZVP, 1 thread | 1.5 (1.65) | 0.71 | 0.79 |
+| caffeine B3LYP/def2-SVP, 1 thread | 1.5 (1.74) | 1.24 | 0.26 |
+| caffeine B3LYP/def2-SVP, 8 threads | 1.9 (2.11) | 1.41 | 0.49 |
+| u1an39 B3LYP/def2-SVP, 8 threads | 6.4 (7.37) | 5.03 | 1.37 |
+
+The subspace's cap holds for every solve: one that would pass it collapses its subspace to its
+current solutions first (V W with W an orthonormal basis of the coefficients' columns, A V W and
+the extras' combinations exact, no product). Caffeine HF/def2-SVP at `response.tol` 1e-9 (8 threads),
+whose solve grew to 669 columns of its 576 before: 567 at most with one restart, in the same 10
+iterations, its Hessian within 1.8e-15 of the run before; `memory_gib` 1.6, peak 1.29 GiB
+(`cpu.caf.hf.svp.h.tol9.t8`).
+
 ## What would lower the minimums (EPOCH-list candidates, not done: each changes the rounding)
 
 The workspaces are sized from the problem, never from the limit (D43); sizing them from the limit

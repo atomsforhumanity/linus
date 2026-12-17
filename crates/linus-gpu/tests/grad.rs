@@ -421,9 +421,10 @@ fn eri_3c_op(basis: &BasisSet, pairs: &PairSet, aux: &BasisSet, op: &Operator) -
     out
 }
 
-/// The dense DF gradient of J and the exchange of `xop` = a/r + b erf(omega r)/r in the wK
-/// scheme (the module docs of `grad::df`), straight from the formulas: G, G^w, the metric
-/// term with the mixed X~/Y~ products; and its J part alone.
+/// The dense DF gradient of J and the exchange of `xop` = a/r + b erf(omega r)/r with the
+/// robust long-range fit (the module docs of `grad::df`), straight from the formulas: G, G^w,
+/// the metric term with the mixed X~/D~ products and the erf metric's (D~ = V^-1 (Y - W X~),
+/// W = (P|erf|Q)); and its J part alone.
 fn df_reference_op(
     basis: &BasisSet,
     aux: &BasisSet,
@@ -553,20 +554,36 @@ fn df_reference_op(
             .map(|k| x[p * o * o + k] * y[q * o * o + k])
             .sum()
     };
+    let wmet = linus_gpu::cpu::metric(&linus_gpu::cpu::Aux3c::new(aux), 0.0, &erf);
+    let mut gamw = vec![0.0; naux * naux];
     let mut gk = vec![0.0; naux * n2];
     let mut gkw = vec![0.0; naux * n2];
     for (c, o) in occ {
         let o = *o;
         let x = mo(&bt, c, o);
-        let y = mo(&btw, c, o);
+        let mut y = mo(&btw, c, o);
+        // D~ = Y~ - V^-1 W X~, per orbital pair
+        let mut col = vec![0.0; naux];
+        for ij in 0..o * o {
+            for p in 0..naux {
+                col[p] = (0..naux)
+                    .map(|q| wmet[p * naux + q] * x[q * o * o + ij])
+                    .sum();
+            }
+            chol.solve(&mut col);
+            for p in 0..naux {
+                y[p * o * o + ij] -= col[p];
+            }
+        }
         add_g(&mut gk, c, o, &x, -a * w);
-        add_g(&mut gk, c, o, &y, -0.5 * b * w);
-        add_g(&mut gkw, c, o, &x, -0.5 * b * w);
+        add_g(&mut gk, c, o, &y, -b * w);
+        add_g(&mut gkw, c, o, &x, -b * w);
         for p in 0..naux {
             for q in 0..naux {
                 gam[p * naux + q] += w
                     * (0.5 * a * dot(&x, &x, o, p, q)
-                        + 0.25 * b * (dot(&x, &y, o, p, q) + dot(&y, &x, o, p, q)));
+                        + 0.5 * b * (dot(&x, &y, o, p, q) + dot(&y, &x, o, p, q)));
+                gamw[p * naux + q] += w * 0.5 * b * dot(&x, &x, o, p, q);
             }
         }
     }
@@ -603,10 +620,15 @@ fn df_reference_op(
             &linus_ints::operator::Operator::Coulomb,
         ),
     );
+    add_atoms(
+        &mut g,
+        &linus_ints::reference::oneshot::grad_2c(aux, &ap, &gamw, 0.0, &erf),
+    );
     (g, j_only)
 }
 
-/// The range-separated exchange's gradient (wK) against the dense formulas: J apart, the
+/// The range-separated exchange's gradient (the robust long-range fit) against the dense
+/// formulas: J apart, the
 /// total, fused and stored derivative planes, and run to run.
 fn check_df_op(mol: &Structure, basis_name: &str, restricted: bool, xop: Operator, small: bool) {
     let Some(gpu) = common::gpu() else { return };

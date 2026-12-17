@@ -42,6 +42,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Rust",
     "Topic :: Scientific/Engineering :: Chemistry",
     "Topic :: Scientific/Engineering :: Physics",
@@ -73,3 +74,17 @@ module-name = "linus._linus"
 # distribution and a bare `maturin build` or `maturin develop` (no debug info, stripped, as the
 # release wheels). `--release` still selects the release profile.
 profile = "dist"
+
+# The type check of the package (CI's pytest job): `mypy` here, in crates/linus-py, checks
+# python/linus with the stub of the compiled module (python/linus/_linus.pyi), which
+# `python -m mypy.stubtest linus._linus` checks against the installed build.
+[tool.mypy]
+files = ["python/linus"]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+
+# PySCF (linus.convert's optional dependency) has no type information
+[[tool.mypy.overrides]]
+module = ["pyscf", "pyscf.*"]
+ignore_missing_imports = true

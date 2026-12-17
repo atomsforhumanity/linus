@@ -55,7 +55,10 @@ def main():
     def run(p, calc):
         req = {"structure": {"symbols": syms, "geometry": p.tolist(), "charge": a.charge, "multiplicity": a.mult},
                "calctype": calc, "method": a.method, "basis": a.basis, "threads": a.threads,
-               "jk": {"kind": a.jk, "incremental": False}, "scf": {"convergence": "extreme"}}
+               "jk": {"kind": a.jk}, "scf": {"convergence": "extreme"}}
+        if a.jk == "exact":
+            # full Fock builds (density fitting has no incremental builds: the setting is an input error)
+            req["jk"]["incremental"] = False
         if a.jk == "df":
             req["jk"]["aux"] = a.aux
         # one key, grid.response: the Hessian's grid response for a Hessian, a gradient's (the opposite of the

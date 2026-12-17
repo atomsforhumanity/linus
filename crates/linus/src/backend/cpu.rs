@@ -118,10 +118,14 @@ impl Backend for CpuBackend {
         cx: &'a CalcContext,
         _inputs: &TermInputs<'_>,
         xop: Option<Operator>,
-        pairs: &'a PairSet,
+        pairs: &Arc<PairSet>,
         _timers: &mut Timers,
-    ) -> Result<Setup<Box<dyn HessianTerm + 'a>>, LinusError> {
-        Ok(Setup::Ready(Box::new(HessianJk { cx, xop, pairs })))
+    ) -> Result<Setup<Box<dyn HessianTerm + Send + 'a>>, LinusError> {
+        Ok(Setup::Ready(Box::new(HessianJk {
+            cx,
+            xop,
+            pairs: pairs.clone(),
+        })))
     }
 
     fn hessian_xc<'a>(
@@ -271,7 +275,7 @@ impl GradientTerm for JkGradient<'_> {
 struct HessianJk<'a> {
     cx: &'a CalcContext,
     xop: Option<Operator>,
-    pairs: &'a PairSet,
+    pairs: Arc<PairSet>,
 }
 
 impl HessianTerm for HessianJk<'_> {
@@ -286,7 +290,7 @@ impl HessianTerm for HessianJk<'_> {
             &inputs.dsf,
             inputs.dtf,
             self.xop,
-            self.pairs,
+            &self.pairs,
             &mut out.h,
             &mut out.fxo,
             inputs.par,

@@ -131,7 +131,74 @@ fn planes(basis: &BasisSet, aux: &BasisSet, op: Operator) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// G_{s,d} = (c_j J[sum_s dD_s] - c_k K[dD_s]) C_s densely (wK with the operator planes `w`).
+/// The operator planes of the SCF's robust long-range fit for op = a/r + b erf(omega r)/r:
+/// W_P = a B_P + b (2 B^omega_P - sum_Q Omega_PQ B_Q) = L^-1 (P|a/r + 2b erf|mn) - b (Omega B)_P,
+/// Omega = L^-1 (P|erf|Q) L^-T, from the Coulomb planes `b`.
+fn robust_planes(basis: &BasisSet, aux: &BasisSet, b: &[Vec<f64>], op: Operator) -> Vec<Vec<f64>> {
+    let (ca, cb, omega) = (op.coulomb(), op.long_range(), op.omega());
+    let mut w = planes(
+        basis,
+        aux,
+        Operator::Attenuated {
+            coulomb: ca,
+            long_range: 2.0 * cb,
+            omega,
+        },
+    );
+    if cb == 0.0 {
+        return w;
+    }
+    let aux3 = Aux3c::new(aux);
+    let naux = aux3.naux;
+    let v = metric(&aux3, 0.0, &Operator::Coulomb);
+    let we = metric(&aux3, 0.0, &Operator::LongRange { omega });
+    let mut l = vec![0.0; naux * naux];
+    for i in 0..naux {
+        for j in 0..=i {
+            let mut s = v[i * naux + j];
+            for k in 0..j {
+                s -= l[i * naux + k] * l[j * naux + k];
+            }
+            l[i * naux + j] = if i == j {
+                s.sqrt()
+            } else {
+                s / l[j * naux + j]
+            };
+        }
+    }
+    let lsolve = |r: &mut [f64]| {
+        for i in 0..naux {
+            let mut s = r[i];
+            for k in 0..i {
+                s -= l[i * naux + k] * r[k];
+            }
+            r[i] = s / l[i * naux + i];
+        }
+    };
+    // X = L^-1 W by columns (xt[q]: column q), then Omega = L^-1 X^T
+    let mut xt = vec![0.0; naux * naux];
+    for q in 0..naux {
+        let mut col: Vec<f64> = (0..naux).map(|p| we[p * naux + q]).collect();
+        lsolve(&mut col);
+        xt[q * naux..(q + 1) * naux].copy_from_slice(&col);
+    }
+    let mut om = vec![0.0; naux * naux];
+    for p in 0..naux {
+        let mut col: Vec<f64> = (0..naux).map(|q| xt[q * naux + p]).collect();
+        lsolve(&mut col);
+        om[p * naux..(p + 1) * naux].copy_from_slice(&col);
+    }
+    for (p, wp) in w.iter_mut().enumerate() {
+        for (q, bq) in b.iter().enumerate() {
+            let f = cb * 0.5 * (om[p * naux + q] + om[q * naux + p]);
+            wp.iter_mut().zip(bq).for_each(|(x, y)| *x -= f * y);
+        }
+    }
+    w
+}
+
+/// G_{s,d} = (c_j J[sum_s dD_s] - c_k K[dD_s]) C_s densely (the robust long-range fit with
+/// the operator planes `w`, [`robust_planes`]).
 #[allow(clippy::too_many_arguments)]
 fn reference_jk(
     b: &[Vec<f64>],
@@ -210,7 +277,7 @@ fn check_jk(mol: &Structure, basis_name: &str, occ: &[usize], nd: usize, xop: Op
         .map(|(s, &o)| random(n, nd * o, 0.4, 17 + s as u64))
         .collect();
     let b = planes(&basis, &aux, Operator::Coulomb);
-    let w = xop.map(|op| planes(&basis, &aux, op));
+    let w = xop.map(|op| robust_planes(&basis, &aux, &b, op));
     let (c_j, c_k) = (
         if occ.len() == 1 { 2.0 } else { 1.0 },
         if xop.is_some() { 1.0 } else { 0.25 },

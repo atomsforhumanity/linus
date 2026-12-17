@@ -140,6 +140,7 @@ fn main() {
                 Some(linus::linus_ints::operator::Operator::Coulomb),
                 linus_base::memory::MemoryLimit::from_gib(None),
                 par,
+                &linus_base::progress::Progress::off(),
                 &mut tm,
             );
             out.push(("df_hessian_2e hess", p.hess));

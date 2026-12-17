@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from qcdata import ErrorInfo, ErrorKind, ProgramError
+from qcdata import ErrorInfo, ErrorKind, Frame, ProgramError, ProgramOutput
 
 __all__ = [
     "LinusError",
@@ -53,7 +53,8 @@ class LinusError(ProgramError, RuntimeError):
     default_code: str | None = "internal_error"
 
     def __init__(self, message: str, *, kind: str | None = None, code: str | None = None,
-                 details: dict[str, Any] | None = None, frame: Any = None, output: Any = None) -> None:
+                 details: dict[str, Any] | None = None, frame: Frame | None = None,
+                 output: ProgramOutput[Any, Any] | None = None) -> None:
         kind = kind or type(self).default_kind
         qk, qcode = _QC_KIND.get(kind, (ErrorKind(kind), None))
         code = code or qcode or type(self).default_code

@@ -54,7 +54,7 @@ B3LYP/def2-SVP, C-PCM(THF)):
 
 `orca` reproduces ORCA 6.0.0 and uses 18-28% fewer points (the PCM cost is linear in them). Its
 constants, ORCA's solvent table and the ORCA comparisons here are included with permission of
-FAccTs GmbH ([THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md#orca-faccts-gmbh)).
+FAccTs GmbH ([THIRD_PARTY_NOTICES.md](https://github.com/atomsforhumanity/linus/blob/main/THIRD_PARTY_NOTICES.md#orca-faccts-gmbh)).
 
 For exact comparisons with another program, give that program's permittivity (`eps`): programs'
 own tables differ from the CRC values (ORCA 6.0.0's THF 7.565 vs 7.4257, water 80.151 vs 78.355).

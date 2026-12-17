@@ -70,7 +70,7 @@ Always with the env's Python (it needs PySCF, qccompute, qcref):
 | `--pyscf-max-memory-mb` | PySCF `max_memory` (default `--memory-gb`) |
 | `--pcm`, `--solvent`, `--eps`, `--pcm-lebedev` | implicit solvent, PySCF only (Psi4 and ORCA refuse): `cpcm`, `iefpcm`, `cosmo`, `ssvpe` with `--eps`, or `smd` with `--solvent` (PySCF's descriptors and eps); set up as linus's `pyscf` PCM preset (SWIG, 302 points per sphere, SMD 590) |
 | `--nlc-level` | PySCF `nlcgrids` level of the VV10 functionals `wb97m-v`, `wb97x-v`, `b97m-v` (default 3, PySCF's own; linus `grid.nlc: pyscf:3`) |
-| `--wk` | with `--approx df`, PySCF only, energies: range-separated exchange fitted by Psi4's wK scheme (linus's) instead of PySCF's erf metric (`wk_get_jk` in `tests/python/common.py`) |
+| `--robust` | with `--approx df`, PySCF only, energies: range-separated exchange fitted by linus's robust long-range fit ((fit\|erf\|exact) + (exact\|erf\|fit) - (fit\|erf\|fit), Coulomb metric) instead of PySCF's erf metric (`robust_get_jk` in `tests/python/common.py`) |
 | `--tag`, `--outdir`, `--rundir` | output directory label / location; `--rundir` writes straight into that directory |
 
 Output: `reference/out/<molecule>/<method>_<basis>_<calc>_<approx>[-<aux>][_grid-<grid>][_<tag>]/`
@@ -330,10 +330,12 @@ grids): water HF/def2-SVP spreads over 9e-6 Eh.
 - ORCA's `wB97X-D3BJ` is PySCF `xc = "wb97x-v"` with `mf.nlc = False` (VV10 off) plus D3(BJ);
   linus's `wb97x-d3bj` alias is the same (`dispersion: "none"` drops the D3 part).
 - **PySCF's DF fits K_LR with the erf metric** (`with_range_coulomb` on mol and auxmol:
-  (mn|erf|P) (P|erf|Q)^-1 (Q|erf|ls)); Psi4 and linus use the wK form (Coulomb metric,
-  sym[(mn|P) V^-1 (P|erf|ls)]). The two differ by 1e-7 to 3e-5 Eh (water to CH3SH,
-  def2-SVP, def2-universal-jkfit). `compare_rsh_pyscf.py --df` rebuilds wK from PySCF
-  integrals for a like-for-like reference (agreement <= 2e-12 Eh).
+  (mn|erf|P) (P|erf|Q)^-1 (Q|erf|ls)); linus uses the robust fit with Coulomb-metric
+  coefficients, (fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit), and Psi4 the mixed wK form
+  sym[(mn|P) V^-1 (P|erf|ls)]. linus and PySCF differ by 4e-7 Eh (CH3SH ωB97X/def2-SVP,
+  def2-universal-jkfit; the mixed form: 8e-6), linus and Psi4 by 8e-6 Eh.
+  `compare_rsh_pyscf.py --df` rebuilds the robust fit from PySCF integrals for a like-for-like
+  reference (agreement <= 4e-12 Eh).
 - **libxc `HYB_GGA_XC_LC_WPBE` (HJS hole) is not self-consistent at ~1e-5**: linus and PySCF
   analytic gradients agree (2e-10 Eh/bohr), but both differ from finite differences of the
   energy by up to 2e-5 Eh/bohr (NH3/def2-SVP), so its potential is not the exact derivative

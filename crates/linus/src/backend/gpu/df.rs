@@ -56,6 +56,8 @@ use linus_ints::BasisSet;
 use linus_jk::df::{factor_symmetric, DfLongRangeSource, DfPlan, ResolvedDf};
 use std::sync::Arc;
 
+const GIB: f64 = 1073741824.0;
+
 /// The DF-J/K engine's exchange arithmetic of an [`Arith`].
 fn kmath(a: Arith) -> KMath {
     match a {
@@ -1527,10 +1529,13 @@ pub(crate) fn response_setup(
     };
     let op = linus_base::terms::exchange_parts(xop).1;
     // host memory for a streamed tensor, and for the stored operator's chunks that do not fit
-    // the device; the device's reserves
+    // the device: what the limit leaves the response beside the rest of its need (the plan's
+    // count of the stream, more under a larger memory_gib; the SCF's tensor budget without a
+    // known limit); the device's reserves
+    let stream = stream_allowance(calc, purpose)?.unwrap_or_else(|| gs.setup.memory.df_bytes());
     let memory = ResponseMemory {
-        tensor_host: gs.setup.memory.df_bytes(),
-        operator_host: calc.plan.memory().response_operator_host_bytes(),
+        tensor_host: stream,
+        operator_host: stream,
         device: device_memory(calc)?,
     };
     let t_setup = std::time::Instant::now();
@@ -1557,6 +1562,8 @@ pub(crate) fn response_setup(
         Setup::Ready(x) => x,
         Setup::Declined(why) => {
             calc.note_emulation(Family::ResponseJk, None);
+            // the CPU's response J/K in its place, within the limit
+            calc.check_response_jk_cpu(purpose, &why)?;
             return Ok(Setup::Declined(why));
         }
     };
@@ -1605,16 +1612,20 @@ pub(crate) struct GpuHessianJk<'a> {
     f: Vec<f64>,
     /// The calls: (a_x, Coulomb terms, operator of the exchange integrals), as `df_hessian_2e`.
     calls: Vec<(f64, bool, Operator)>,
+    /// A range-separated operator: the robust long-range fit's own term
+    /// (`linus_jk::df::hessian::robust_lr_hessian_2e`), from the CPU beside the device's calls.
+    robust: Option<Operator>,
     ncols: Vec<usize>,
 }
 
 impl<'a> GpuHessianJk<'a> {
     /// The engine for the occupied orbitals `occ` per channel, the auxiliary basis `aux` and the
     /// method's exact exchange `xop` as [`linus_jk::df::hessian::df_hessian_2e`] takes
-    /// it (a global fraction, or a range-separated operator in Psi4's wK scheme: the Coulomb call
-    /// and the two polarization calls), its workspace granted and its exchange in the policy's
-    /// emulation; declined (the CPU's `df_hessian_2e` then runs) when the setup and its workspace
-    /// do not fit.
+    /// it (a global fraction, or a range-separated operator with the SCF's robust long-range
+    /// fit: the Coulomb call and the two polarization calls of the wK bilinear form with b
+    /// doubled on the device, the fit's erf-metric term on the CPU), its workspace granted and its
+    /// exchange in the policy's emulation; declined (the CPU's `df_hessian_2e` then runs) when the
+    /// setup and its workspace do not fit.
     pub(crate) fn new(
         calc: &'a CalcContext,
         gpu: Arc<Gpu>,
@@ -1627,45 +1638,21 @@ impl<'a> GpuHessianJk<'a> {
         let ncols: Vec<usize> = occ.iter().map(|c| c.ncols()).collect();
         let nch = ncols.len();
         let f: Vec<f64> = if nch == 1 { vec![2.0] } else { vec![1.0; nch] };
-        let calls: Vec<(f64, bool, Operator)> = match xop.map(|op| (op, op.global_fraction())) {
-            Some((x, None)) => {
-                let mut v = vec![(0.0, true, Operator::Coulomb)];
-                for (ax, op) in [
-                    (
-                        0.25,
-                        Operator::Attenuated {
-                            coulomb: 1.0 + x.coulomb(),
-                            long_range: x.long_range(),
-                            omega: x.omega(),
-                        },
-                    ),
-                    (
-                        -0.25,
-                        Operator::Attenuated {
-                            coulomb: 1.0 - x.coulomb(),
-                            long_range: -x.long_range(),
-                            omega: x.omega(),
-                        },
-                    ),
-                ] {
-                    if op.coulomb() == 0.0 && !op.has_erf() {
-                        continue;
-                    }
-                    v.push((ax, false, op));
-                }
-                v
-            }
-            global => vec![(
-                global.and_then(|g| g.1).unwrap_or(0.0),
-                true,
-                Operator::Coulomb,
-            )],
-        };
+        let calls = hessian_calls(xop);
+        let robust = xop.filter(|x| x.global_fraction().is_none() && x.has_erf());
         let t0 = std::time::Instant::now();
         let ot: usize = ncols.iter().sum();
         // the SCF's layout, integrals, metric and derivative records (crate::backend::gpu::session)
         let shared = calc.device_session().and_then(|s| s.df());
         df_host_resource(timers, shared.as_deref());
+        // a split store keeps at most the host memory the limit leaves the Hessian
+        // ([`store_allowance`]; at the plan's `memory.required_gib`, what the plan counted for it)
+        let host_allowed = store_allowance(calc)?.unwrap_or(usize::MAX);
+        // the policy's emulation of the exchange's product (set below): its workspace stays free
+        let emu_slices = ozaki_slices(device_policy(calc)?.hess_k);
+        // what the other engines hold now, then what the setup takes (the plan's assumptions:
+        // the others within their reserve, the setup its records and metric)
+        let others = gpu.budget().in_use;
         let built = GpuDfHess::with_shared(
             &gpu,
             &calc.basis,
@@ -1674,12 +1661,37 @@ impl<'a> GpuHessianJk<'a> {
             shared.as_deref(),
         )
         .and_then(|mut h| {
-            let mut need = 0;
-            for (ax, _, op) in &calls {
+            for (_, _, op) in &calls {
                 h.prepare_operator(&gpu, op)?;
-                need = need.max(h.workspace_bytes(&ncols, *ax != 0.0 && ot > 0, op.has_erf()));
             }
-            h.grant_workspace(&gpu, need)?;
+            let kinds: Vec<(bool, bool)> = calls
+                .iter()
+                .map(|(ax, _, op)| (*ax != 0.0 && ot > 0, op.has_erf()))
+                .collect();
+            let setup_bytes = gpu.budget().in_use.saturating_sub(others);
+            timers.resource("hess_df_others_gib", others as f64 / GIB);
+            timers.resource("hess_df_setup_gib", setup_bytes as f64 / GIB);
+            let store = h.grant_calls(&gpu, &ncols, &kinds, emu_slices)?;
+            calc.progress.line(format_args!(
+                "hessian: two-electron terms on the device: {:.2} GiB of device memory beside \
+                 {:.2} GiB of setup and {:.2} GiB of the other engines, {:.2} GiB of H in host \
+                 memory",
+                store.device_bytes as f64 / GIB,
+                setup_bytes as f64 / GIB,
+                others as f64 / GIB,
+                store.host_bytes as f64 / GIB
+            ));
+            if store.host_bytes > host_allowed {
+                return Err(GpuError::NotCovered(format!(
+                    "device memory: its split store would keep {:.2} GiB of H in host memory (the \
+                     rows the device does not hold now), more than the {:.2} GiB the memory limit \
+                     leaves the Hessian",
+                    store.host_bytes as f64 / GIB,
+                    host_allowed as f64 / GIB
+                )));
+            }
+            timers.resource("hess_df_device_gib", store.device_bytes as f64 / GIB);
+            timers.resource("hess_df_host_gib", store.host_bytes as f64 / GIB);
             Ok(h)
         });
         let t_setup = t0.elapsed().as_secs_f64();
@@ -1722,6 +1734,7 @@ impl<'a> GpuHessianJk<'a> {
             aux,
             f,
             calls,
+            robust,
             ncols,
         }))
     }
@@ -1777,6 +1790,36 @@ impl<'a> GpuHessianJk<'a> {
                 for (xi, fx) in out.fxo.iter_mut().enumerate() {
                     let m = from_cm(n, k, &fs[xi * n * k..(xi + 1) * n * k]);
                     fx[s] += &m;
+                }
+            }
+        }
+        if let Some(x) = self.robust {
+            // the robust long-range fit's erf-metric term on the CPU (timed under hess_2e's K)
+            let calc = self.calc;
+            let crate::driver::JkMethod::Df { aux } = calc.plan.jk() else {
+                unreachable!("the device's density-fitted Hessian terms")
+            };
+            let metric = calc.df_metric(aux)?;
+            let pairs = calc.integrals.pairs(basis, linus_ints::DerivOrder::Two);
+            let p = linus_jk::df::hessian::robust_lr_hessian_2e(
+                basis,
+                &pairs,
+                &self.aux,
+                &metric,
+                occ,
+                &self.f,
+                x,
+                calc.plan.memory(),
+                calc.par(),
+                &calc.progress,
+                timers,
+            );
+            if let Some(p) = p {
+                out.hess.iter_mut().zip(&p.hess).for_each(|(u, v)| *u += v);
+                for (fo, fp) in out.fxo.iter_mut().zip(&p.fxo) {
+                    for (u, v) in fo.iter_mut().zip(fp) {
+                        *u += v;
+                    }
                 }
             }
         }
@@ -1974,6 +2017,252 @@ pub(crate) fn jk_part(with_k: bool) -> &'static str {
         "shared"
     } else {
         "j"
+    }
+}
+
+/// The calls of a Hessian's density-fitted two-electron terms for the method's exact exchange
+/// `xop`, as [`linus_jk::df::hessian::df_hessian_2e`] makes them: (a_x, Coulomb terms, operator of
+/// the exchange integrals): one call of a global fraction (none: the Coulomb terms alone), or for
+/// a range-separated operator with the SCF's robust long-range fit the Coulomb call and the two
+/// polarization calls of the wK bilinear form with b doubled (the fit's erf-metric term is the
+/// CPU's, [`GpuHessianJk`]'s `robust`).
+fn hessian_calls(xop: Option<Operator>) -> Vec<(f64, bool, Operator)> {
+    match xop.map(|op| (op, op.global_fraction())) {
+        Some((x, None)) => {
+            let mut v = vec![(0.0, true, Operator::Coulomb)];
+            // the robust fit's bilinear part: wK's with b doubled
+            for (ax, op) in [
+                (
+                    0.25,
+                    Operator::Attenuated {
+                        coulomb: 1.0 + x.coulomb(),
+                        long_range: 2.0 * x.long_range(),
+                        omega: x.omega(),
+                    },
+                ),
+                (
+                    -0.25,
+                    Operator::Attenuated {
+                        coulomb: 1.0 - x.coulomb(),
+                        long_range: -2.0 * x.long_range(),
+                        omega: x.omega(),
+                    },
+                ),
+            ] {
+                if op.coulomb() == 0.0 && !op.has_erf() {
+                    continue;
+                }
+                v.push((ax, false, op));
+            }
+            v
+        }
+        global => vec![(
+            global.and_then(|g| g.1).unwrap_or(0.0),
+            true,
+            Operator::Coulomb,
+        )],
+    }
+}
+
+/// The device's plan for the Hessian's density-fitted two-electron terms
+/// ([`crate::backend::Backend::hessian_jk_fit`]): [`linus_gpu::hess::df::HessSizes`] bounded from
+/// the kept pairs' rows and the basis sets ([`linus_gpu::hess::df::HessSizes::bounds`]), the
+/// session's occupied orbitals and the method's calls, within the device's limit less the other
+/// engines' reserve and the setup's data (the metric's factor, its inverse, its derivative rows
+/// and their solves, and the device copies of the three-center records of the integrals, their
+/// derivatives and second derivatives).
+pub(crate) fn hessian_jk_fit(
+    cx: &CalcContext,
+    name: &str,
+    aux: &BasisSet,
+    memory: DeviceMemoryPlan,
+) -> Result<crate::driver::memory::HessJkFit, String> {
+    use linus_gpu::eri3c::Eri3cKind;
+    use linus_gpu::hess::df::{GpuDfHessOptions, HessSizes};
+    let (na, nb) = cx.mol.nalpha_nbeta().map_err(|e| e.to_string())?;
+    let ncols: Vec<usize> = if cx.plan.restricted_for(na, nb) {
+        vec![na]
+    } else {
+        vec![na, nb]
+    };
+    let ot: usize = ncols.iter().sum();
+    let kinds: Vec<(bool, bool)> = hessian_calls(cx.method.exchange)
+        .iter()
+        .map(|(ax, _, op)| (*ax != 0.0 && ot > 0, op.has_erf()))
+        .collect();
+    let rec = crate::backend::gpu::session::df_records(
+        cx,
+        name,
+        aux,
+        &[
+            Eri3cKind::Integrals,
+            Eri3cKind::Derivatives,
+            Eri3cKind::Hessian,
+        ],
+    );
+    let sizes = HessSizes {
+        emu_slices: ozaki_slices(device_policy(cx).map_err(|e| e.to_string())?.hess_k),
+        ..HessSizes::bounds(&cx.basis, aux, rec.rows.nx, &GpuDfHessOptions::default())
+    };
+    let setup = 8 * 8 * aux.nbf * aux.nbf + rec.records.iter().sum::<usize>();
+    let free = memory
+        .limit
+        .saturating_sub(memory.others_reserve)
+        .saturating_sub(setup);
+    match sizes.store(&ncols, &kinds, free, None) {
+        Some(s) => Ok(crate::driver::memory::HessJkFit {
+            device_bytes: s.device_bytes,
+            host_bytes: s.host_bytes,
+        }),
+        None => {
+            let kd = vec![0; ncols.len()];
+            let least = kinds
+                .iter()
+                .map(|&(k, two)| {
+                    if k {
+                        sizes.split_bytes(&ncols, two, &kd)
+                    } else {
+                        sizes.workspace_bytes(&ncols, false, two)
+                    }
+                })
+                .max()
+                .unwrap_or(0)
+                + sizes.emu_bytes(&ncols);
+            Err(format!(
+                "device memory: the Hessian's two-electron terms need {:.1} GiB of device memory \
+                 with their stored intermediates in host memory, and {:.1} GiB for their setup, \
+                 more than the {:.1} GiB the device's limit leaves beside the other engines' \
+                 reserve of {:.1} GiB",
+                least as f64 / GIB,
+                setup as f64 / GIB,
+                memory.limit.saturating_sub(memory.others_reserve) as f64 / GIB,
+                memory.others_reserve as f64 / GIB
+            ))
+        }
+    }
+}
+
+/// The device's plan for a response J/K's host memory
+/// ([`crate::backend::Backend::response_jk_fit`]), before any setup, in the device memory plan
+/// `memory` with nothing else held on the device (the explicit terms' engines are gone when the
+/// response is set up): the response's engine as [`GpuResponseJk::new`] sets it up, within the
+/// limit less the projected Y (twice with a range-separated exchange) and the exchange's
+/// workspace, keeps its tensor on the device where a rung of the density-fitting plan without
+/// streaming fits (the kept pairs' rows, the context's `df_kept`; the setup's metric, a batch of
+/// rows and the device integrals' records beside it), else streams it from page-locked host
+/// memory (8 nx naux bytes); a range-separated exchange's tensor must be on the device (else the
+/// CPU's response J/K runs). A Hessian's CPHF/CPKS solver keeps its subspace on the device
+/// ([`crate::backend::gpu::krylov::setup`]'s need for its iterations) where it, the products'
+/// reserve, the engines' tensor and Y and the other engines' reserve fit the limit.
+pub(crate) fn response_jk_fit(
+    cx: &CalcContext,
+    name: &str,
+    aux: &BasisSet,
+    purpose: ResponseUse,
+    memory: DeviceMemoryPlan,
+) -> Result<crate::driver::memory::ResponseJkFit, String> {
+    use linus_gpu::df::plan::{setup_bytes, DfSizes};
+    use linus_gpu::eri3c::Eri3cKind;
+    let (na, nb) = cx.mol.nalpha_nbeta().map_err(|e| e.to_string())?;
+    let occ: Vec<usize> = if cx.plan.restricted_for(na, nb) {
+        vec![na]
+    } else {
+        vec![na, nb]
+    };
+    let (n, naux) = (cx.basis.nbf, aux.nbf);
+    let rs = linus_base::terms::exchange_parts(cx.method.exchange)
+        .1
+        .is_some();
+    let ybytes = occ.iter().map(|&o| 8 * n * o * naux).sum::<usize>() * if rs { 2 } else { 1 };
+    let kept = cx.integrals.df_kept(name, &cx.basis, aux);
+    let sizes = DfSizes {
+        nbf: n,
+        naux,
+        rows: kept.rows,
+    };
+    let rec = crate::backend::gpu::session::df_records(cx, name, aux, &[Eri3cKind::Integrals]);
+    let setup_extra = setup_bytes(&sizes) + rec.records.iter().sum::<usize>() + (16 << 20);
+    let budget = memory
+        .limit
+        .saturating_sub(ybytes + memory.response_workspace);
+    let opts = GpuDfJkOptions {
+        device_budget: Some(budget),
+        others_reserve: memory.others_reserve,
+        ..GpuDfJkOptions::default()
+    };
+    let resident = linus_gpu::df::tensors_fit_device(&opts, sizes, budget, setup_extra);
+    let tensor = sizes.tensor_bytes();
+    let stream = match (resident, rs) {
+        (true, _) => Some(0),
+        (false, false) => Some(tensor),
+        (false, true) => None,
+    };
+    let solver_on_device = purpose == ResponseUse::Hessian && stream.is_some() && {
+        let n3 = 3 * cx.mol.natom();
+        let len: usize = occ.iter().map(|&o| n.saturating_sub(o) * o).sum();
+        let elen = n * occ.iter().sum::<usize>();
+        let cap = linus_scf::response::solver::subspace_cap(n3);
+        let need = linus_gpu::response::krylov::device_bytes(
+            len,
+            n3,
+            cap,
+            elen,
+            linus_scf::response::solver::EXTRAS_BLOCK,
+        );
+        let held = ybytes + if resident { tensor } else { 0 };
+        need + memory.k_operator_reserve + memory.response_workspace + held + memory.others_reserve
+            <= memory.limit
+    };
+    Ok(crate::driver::memory::ResponseJkFit {
+        stream,
+        solver_on_device,
+    })
+}
+
+/// The host memory a device response J/K may stream at run time (its tensor, or the chunks of
+/// its stored exchange operator beyond the device): the process's limit (`memory_gib`, else the
+/// machine's: the cgroup limit or the total RAM) less the response's need without it
+/// ([`crate::driver::needs::RESPONSE_STREAM`]): what the plan counted for it, and what a larger
+/// `memory_gib` leaves beyond the plan; None without a limit.
+fn stream_allowance(calc: &CalcContext, purpose: ResponseUse) -> Result<Option<usize>, LinusError> {
+    use crate::driver::needs::RESPONSE_STREAM;
+    let Some(limit) = calc.plan.memory().bytes() else {
+        return Ok(None);
+    };
+    let need = calc.response_need_with(purpose, None)?;
+    let held: usize = need
+        .parts
+        .iter()
+        .filter(|p| p.what != RESPONSE_STREAM)
+        .map(|p| p.bytes)
+        .sum();
+    Ok(Some(limit.saturating_sub(held)))
+}
+
+/// The host memory a device Hessian's split store may take at run time: the process's limit
+/// (`memory_gib`, else the machine's: the cgroup limit or the total RAM,
+/// [`linus_base::memory::MemoryLimit::bytes`]) less the Hessian's need without it; None without a
+/// limit. (Not the memory free now, which the running calculation's own memory already lowered.)
+fn store_allowance(calc: &CalcContext) -> Result<Option<usize>, LinusError> {
+    use crate::driver::needs::SPLIT_STORE;
+    let Some(limit) = calc.plan.memory().bytes() else {
+        return Ok(None);
+    };
+    let need = calc.hessian_explicit_need(Some(true))?;
+    let held: usize = need
+        .parts
+        .iter()
+        .filter(|p| p.what != SPLIT_STORE)
+        .map(|p| p.bytes)
+        .sum();
+    Ok(Some(limit.saturating_sub(held)))
+}
+
+/// The slices of the Ozaki scheme a fallback chain tries first (None: it runs natively first).
+fn ozaki_slices(chain: &[Arith]) -> Option<usize> {
+    match chain.first() {
+        Some(Arith::Ozaki { slices }) => Some(*slices as usize),
+        _ => None,
     }
 }
 
@@ -2189,6 +2478,7 @@ mod tests {
                     xop,
                     MemoryLimit::from_gib(None),
                     par,
+                    &linus_base::progress::Progress::off(),
                     &mut t,
                 );
                 let gpu = c.cx.device_for(Family::HessianJk).unwrap().clone();

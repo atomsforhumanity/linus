@@ -32,6 +32,10 @@ pub struct ResponseStats {
     /// the orthonormalization of the new directions.
     pub solver_seconds: f64,
     pub orth_seconds: f64,
+    /// The subspace's largest number of columns (at most [`subspace_cap`]), and how many times
+    /// it was collapsed to the current solutions to stay within it.
+    pub columns: usize,
+    pub restarts: usize,
 }
 
 /// When a [`subspace_solve`] stops, and where it reports its iterations.
@@ -44,6 +48,9 @@ pub struct SolveControl {
     /// caller's stop request between iterations (an error `Stopped` in `solve`).
     pub progress: Progress,
     pub solve: &'static str,
+    /// The subspace's columns (None: [`subspace_cap`] of the right-hand sides; at least twice
+    /// their number).
+    pub cap: Option<usize>,
 }
 
 impl SolveControl {
@@ -54,6 +61,7 @@ impl SolveControl {
             max_iter,
             progress: Progress::off(),
             solve: "",
+            cap: None,
         }
     }
 }
@@ -67,6 +75,44 @@ pub const DROP_RATIO: f64 = 1e-10;
 
 /// Directions per block of the extras' final combination ([`SubspaceAlgebra::combine_extras`]).
 pub const EXTRAS_BLOCK: usize = 64;
+
+/// The full iterations of every right-hand side a solve's subspace holds ([`subspace_cap`]; a
+/// Hessian's CPKS converges in 5-8 at the default tolerance, fewer columns per iteration as they
+/// converge, so most solves never reach it).
+pub const SUBSPACE_ITERATIONS: usize = 8;
+
+/// The fewest columns a solve's subspace may hold ([`subspace_cap`]): a polarizability's three
+/// right-hand sides and a small molecule's few would otherwise restart within a few iterations,
+/// where the subspace costs next to nothing, and a singular response would no longer end
+/// `exhausted` once its subspace spans the problem.
+pub const SUBSPACE_MIN_COLUMNS: usize = 128;
+
+/// The most columns a solve's subspace holds for `nr` right-hand sides: [`SUBSPACE_ITERATIONS`]
+/// full iterations of them, at least [`SUBSPACE_MIN_COLUMNS`]. Fixed by the problem's size
+/// (never by the memory, D43): the device algebra's grant and the memory plan's count
+/// ([`host_bytes`]) are of it, and a solve that would pass it collapses its subspace to its
+/// current solutions first ([`subspace_solve_with`]).
+pub fn subspace_cap(nr: usize) -> usize {
+    (nr.max(1) * SUBSPACE_ITERATIONS).max(SUBSPACE_MIN_COLUMNS)
+}
+
+/// Host bytes of a solve of `nr` right-hand sides with `len` unknowns and extras of `elen`
+/// elements over its subspace of at most [`subspace_cap`] columns ([`subspace_solve_with`],
+/// a restart's combinations included): the extras of every
+/// direction, which the driver keeps for the final combination whatever the algebra, and the
+/// projected systems; an iteration's new directions and products and the operator's factors
+/// and extras of them on their way through the host (at the end the solution and the combined
+/// extras); and with the host's algebra (`host_algebra`, [`HostAlgebra`]) V and A V, the
+/// residuals, the new directions and their orthonormalized copies (len x nr each).
+pub fn host_bytes(len: usize, nr: usize, elen: usize, host_algebra: bool) -> usize {
+    let cap = subspace_cap(nr);
+    let mut b = elen * cap + cap * cap + 2 * cap * nr;
+    b += 2 * len * nr + 2 * elen * nr;
+    if host_algebra {
+        b += 2 * len * cap + 3 * len * nr;
+    }
+    8 * b
+}
 
 /// Shared-subspace solver of A X = B (A symmetric positive definite, B len x nr) for all
 /// right-hand sides at once: a block Krylov / Davidson-type linear solver, like PySCF's
@@ -157,6 +203,9 @@ pub trait SubspaceAlgebra {
     ) -> Result<(Mat<f64>, Mat<f64>, Mat<f64>), Self::Error>;
     /// R = B - A V c for the coefficients `c` (m x nr).
     fn residuals(&mut self, c: &Mat<f64>) -> Result<(), Self::Error>;
+    /// The subspace collapsed to V W and A V W (`w`: m x k, orthonormal columns, so V W stays
+    /// orthonormal): its first k columns.
+    fn restart(&mut self, w: &Mat<f64>) -> Result<(), Self::Error>;
     /// X = V c (len x nr; zeros for an empty subspace).
     fn solution(&mut self, c: &Mat<f64>) -> Result<Mat<f64>, Self::Error>;
     /// The extras `ex` (one of `elen` per subspace column) combined, sum_j c_jk e_j (elen x nr),
@@ -187,7 +236,9 @@ pub fn subspace_solve_with<A: SubspaceAlgebra>(
         max_iter,
         progress,
         solve,
+        cap,
     } = control;
+    let cap = cap.unwrap_or_else(|| subspace_cap(nr)).max(2 * nr.max(1));
     let t_all = std::time::Instant::now();
     let (mut t_apply, mut t_orth) = (0.0, 0.0);
     // the extras, V^T A V and V^T b (m x m, m x nr), the coefficients (m x nr)
@@ -196,6 +247,7 @@ pub fn subspace_solve_with<A: SubspaceAlgebra>(
     let mut vb = Mat::<f64>::zeros(0, nr);
     let mut c = Mat::<f64>::zeros(0, nr);
     let mut m = 0;
+    let (mut columns, mut restarts) = (0, 0);
     let mut it = 0;
     let mut rmax = alg.residual_max().map_err(Algebra)?;
     let mut active = unconverged(&rmax, tol);
@@ -204,6 +256,33 @@ pub fn subspace_solve_with<A: SubspaceAlgebra>(
     while !active.is_empty() && it < max_iter {
         if it > 0 && progress.stop_due() {
             return Err(Solve(LinusError::stopped(solve, Some(it))));
+        }
+        if m + active.len() > cap {
+            // the next directions would pass the cap: the subspace collapses to the span of
+            // the current solutions X = V c (V W, W an orthonormal basis of c's columns), with
+            // A V W, the extras' combinations, W^T (V^T A V) W, W^T V^T b and c = W W^T c: exact
+            // combinations, no product; X and the residuals are the same up to round-off
+            let t0 = std::time::Instant::now();
+            let z0: Vec<f64> = (0..nr)
+                .map(|k| det::dot(c.col_as_slice(k), c.col_as_slice(k)).sqrt())
+                .collect();
+            let w = orthonormalize_new(&c, &z0, par);
+            alg.restart(&w).map_err(Algebra)?;
+            let ew = combine_host(&ex, elen, &w, par);
+            ex = (0..w.ncols())
+                .map(|j| ew.col_as_slice(j).to_vec())
+                .collect();
+            drop(ew);
+            g = mm(w.transpose(), mm(g.as_ref(), w.as_ref(), par).as_ref(), par);
+            vb = mm(w.transpose(), vb.as_ref(), par);
+            c = mm(w.transpose(), c.as_ref(), par);
+            m = w.ncols();
+            restarts += 1;
+            alg.residuals(&c).map_err(Algebra)?;
+            rmax = alg.residual_max().map_err(Algebra)?;
+            active = unconverged(&rmax, tol);
+            t_orth += t0.elapsed().as_secs_f64();
+            continue;
         }
         // new directions: preconditioned residuals of the active right-hand sides,
         // orthonormalized (twice) against the subspace and each other
@@ -225,6 +304,7 @@ pub fn subspace_solve_with<A: SubspaceAlgebra>(
         drop(zs);
         // V and A V grow by the new columns
         m = m0 + nn;
+        columns = columns.max(m);
         let mut az = Vec::with_capacity(nn);
         for (a, e) in products {
             az.push(a);
@@ -287,8 +367,32 @@ pub fn subspace_solve_with<A: SubspaceAlgebra>(
             end,
             solver_seconds: t_all.elapsed().as_secs_f64() - t_apply,
             orth_seconds: t_orth,
+            columns,
+            restarts,
         },
     ))
+}
+
+/// The extras `ex` (one of `elen` per subspace column) combined with `w` (m x k), on the host in
+/// blocks of [`EXTRAS_BLOCK`] columns: a restart's extras of V W, whatever the algebra.
+fn combine_host(ex: &[Vec<f64>], elen: usize, w: &Mat<f64>, par: Par) -> Mat<f64> {
+    let mut out = Mat::<f64>::zeros(elen, w.ncols());
+    if elen == 0 {
+        return out;
+    }
+    for j0 in (0..ex.len()).step_by(EXTRAS_BLOCK) {
+        let j1 = (j0 + EXTRAS_BLOCK).min(ex.len());
+        let eb = Mat::from_fn(elen, j1 - j0, |i, j| ex[j0 + j][i]);
+        matmul(
+            out.as_mut(),
+            Accum::Add,
+            eb.as_ref(),
+            w.subrows(j0, j1 - j0),
+            1.0,
+            par,
+        );
+    }
+    out
 }
 
 /// The right-hand sides whose max-abs residual (`rmax`, per column) is above `tol` now: the ones
@@ -424,6 +528,12 @@ impl SubspaceAlgebra for HostAlgebra<'_> {
             -1.0,
             self.par,
         );
+        Ok(())
+    }
+
+    fn restart(&mut self, w: &Mat<f64>) -> Result<(), Self::Error> {
+        self.vm = mm(self.vm.as_ref(), w.as_ref(), self.par);
+        self.avm = mm(self.avm.as_ref(), w.as_ref(), self.par);
         Ok(())
     }
 
@@ -698,6 +808,89 @@ mod tests {
     use super::reference::{noise, Problem};
     use super::*;
 
+    /// A solve's control without the subspace's cap (the algebra's tests against the
+    /// reference, which keeps every direction).
+    fn uncapped(tol: f64, max_iter: usize) -> SolveControl {
+        SolveControl {
+            cap: Some(usize::MAX),
+            ..SolveControl::quiet(tol, max_iter)
+        }
+    }
+
+    /// A subspace that would pass its cap collapses to its current solutions and goes on: with a
+    /// cap of two iterations' columns the solve restarts, keeps within the cap and reaches the
+    /// same tolerance, its solution and extras those of the uncapped solve to the residual's
+    /// level; a cap the solve never reaches changes nothing, bit for bit, and neither does the
+    /// default cap of these solves (which never reach it).
+    #[test]
+    fn a_capped_subspace_restarts_and_converges() {
+        let rel = |a: &Mat<f64>, b: &Mat<f64>| {
+            let (mut d, mut m) = (0.0f64, 0.0f64);
+            for j in 0..a.ncols() {
+                for (x, y) in a.col_as_slice(j).iter().zip(b.col_as_slice(j)) {
+                    d = d.max((x - y).abs());
+                    m = m.max(x.abs());
+                }
+            }
+            d / m.max(1e-300)
+        };
+        let tol = 1e-10;
+        for &(len, r, nr, dup) in &[(600, 60, 12, 0), (300, 40, 17, 3), (2000, 80, 9, 1)] {
+            let pr = Problem::new(len, r, nr, dup);
+            let elen = len / 3;
+            let solve = |control: SolveControl| {
+                subspace_solve(&pr.b, &pr.d, elen, control, Par::rayon(3), |zs| {
+                    Ok(pr.apply(zs))
+                })
+                .unwrap()
+            };
+            let tag = format!("len {len} r {r} nr {nr} dup {dup}");
+            let (x0, f0, s0) = solve(uncapped(tol, 400));
+            assert_eq!(s0.restarts, 0, "{tag}");
+            assert!(s0.max_residual <= tol, "{tag}");
+            // a cap above every iteration's subspace and directions: the same bits
+            let (x1, f1, s1) = solve(SolveControl {
+                cap: Some(s0.columns + nr),
+                ..SolveControl::quiet(tol, 400)
+            });
+            assert_eq!(s1.restarts, 0, "{tag}");
+            assert!(same(&x0, &x1) && same(&f0, &f1), "{tag}: below the cap");
+            let (x2, f2, s2) = solve(SolveControl::quiet(tol, 400));
+            assert!(s2.columns <= subspace_cap(nr), "{tag}");
+            if s0.columns + nr <= subspace_cap(nr) {
+                assert!(same(&x0, &x2) && same(&f0, &f2), "{tag}: the default cap");
+            }
+            // two iterations' columns: restarts, within the cap, the same tolerance
+            let cap = 2 * nr;
+            let (x3, f3, s3) = solve(SolveControl {
+                cap: Some(cap),
+                ..SolveControl::quiet(tol, 400)
+            });
+            assert!(
+                s3.restarts > 0,
+                "{tag}: no restart ({} columns)",
+                s0.columns
+            );
+            assert!(s3.columns <= cap, "{tag}: {} columns", s3.columns);
+            assert!(
+                s3.max_residual <= tol && matches!(s3.end, ResponseEnd::Converged),
+                "{tag}: {:?} at {:.1e}",
+                s3.end,
+                s3.max_residual
+            );
+            assert!(s3.iterations >= s0.iterations, "{tag}");
+            let (ex, ef) = (rel(&x0, &x3), rel(&f0, &f3));
+            assert!(
+                ex < 1e-7 && ef < 1e-7,
+                "{tag}: solution {ex:.1e}, extras {ef:.1e}"
+            );
+            eprintln!(
+                "{tag}: {} iterations, {} columns uncapped; {} iterations, {} restarts at cap {cap}",
+                s0.iterations, s0.columns, s3.iterations, s3.restarts
+            );
+        }
+    }
+
     /// [`subspace_solve`] as it was before the parallel orthonormalization (main 324bfbe),
     /// verbatim but for the unconverged columns, which follow the driver's rule (`unconverged`:
     /// every column above `tol` after each iteration): the reference of the algebra.
@@ -803,6 +996,8 @@ mod tests {
                 },
                 solver_seconds: 0.0,
                 orth_seconds: 0.0,
+                columns: v.len(),
+                restarts: 0,
             },
         ))
     }
@@ -950,14 +1145,9 @@ mod tests {
                     .unwrap()
                 });
                 let (x1, f1, s1) = pool.install(|| {
-                    subspace_solve(
-                        &pr.b,
-                        &pr.d,
-                        elen,
-                        SolveControl::quiet(tol, max_iter),
-                        par,
-                        |zs| Ok(pr.apply(zs)),
-                    )
+                    subspace_solve(&pr.b, &pr.d, elen, uncapped(tol, max_iter), par, |zs| {
+                        Ok(pr.apply(zs))
+                    })
                     .unwrap()
                 });
                 let tag = format!("len {len} r {r} nr {nr} dup {dup} threads {threads}");
@@ -1023,15 +1213,7 @@ mod tests {
                 .collect())
         };
         let solve = |max_iter: usize| {
-            subspace_solve(
-                &b,
-                &d,
-                0,
-                SolveControl::quiet(tol, max_iter),
-                Par::Seq,
-                apply,
-            )
-            .unwrap()
+            subspace_solve(&b, &d, 0, uncapped(tol, max_iter), Par::Seq, apply).unwrap()
         };
         // max |B - A X| per column
         let residuals = |x: &Mat<f64>| -> Vec<f64> {
@@ -1103,7 +1285,7 @@ mod tests {
                     })
                     .collect())
             };
-            let control = SolveControl::quiet(1e-10, 4 * n);
+            let control = uncapped(1e-10, 4 * n);
             let (_, _, st) = subspace_solve(&b, &diag, 0, control, Par::Seq, apply).unwrap();
             match want {
                 Some(end) => assert_eq!(st.end, end, "{st:?}"),

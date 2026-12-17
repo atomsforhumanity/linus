@@ -29,7 +29,7 @@ import linus
 from qcdata import ProgramInput, Structure
 
 inp = ProgramInput(program="linus", calctype="gradient", structure=Structure.open("mol.xyz"),
-                   model={"method": "b3lyp-d3bj", "basis": "def2-svp"}, keywords={"threads": 8})
+                   model={"method": "wb97x-d3bj", "basis": "def2-tzvp"}, keywords={"threads": 8})
 out = linus.compute(inp)                            # a qcdata.ProgramOutput; raises if it fails
 out.results.energy, out.results.gradient, out.resolved.settings    # Eh, Eh/bohr; what it used
 

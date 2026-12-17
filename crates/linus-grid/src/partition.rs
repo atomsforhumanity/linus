@@ -155,6 +155,8 @@ pub struct Scratch {
     list: Vec<(usize, f64)>,
     zl: Vec<(usize, f64)>,
     list2: Vec<(usize, f64)>,
+    /// A cell function's atoms within its cut (the screened weight derivatives').
+    within: Vec<(usize, f64)>,
     f: Vec<f64>,
     df: Vec<f64>,
     pre: Vec<f64>,
@@ -1326,6 +1328,7 @@ impl Partitioner {
         };
         let mut list = std::mem::take(&mut s.list);
         let mut l2 = std::mem::take(&mut s.list2);
+        let mut within = std::mem::take(&mut s.within);
         self.gather(&p, list_rho, &mut list);
 
         // reset accumulators
@@ -1348,11 +1351,11 @@ impl Partitioner {
             }
             let lb: &[(usize, f64)] = if use_l2 { &l2 } else { &list };
             // screened: atoms beyond cut(d_b) contribute factors of exactly 1 (zero derivative)
-            let filtered;
             let lb = if self.screened {
                 let c = self.cut_one(b, d_b);
-                filtered = lb.iter().copied().filter(|x| x.1 < c).collect::<Vec<_>>();
-                &filtered[..]
+                within.clear();
+                within.extend(lb.iter().copied().filter(|x| x.1 < c));
+                &within[..]
             } else {
                 lb
             };
@@ -1395,6 +1398,7 @@ impl Partitioner {
         }
         s.list = list;
         s.list2 = l2;
+        s.within = within;
         if pa == 0.0 {
             // weight is zero, but its derivative may not be (P_A is flat at zero for all schemes)
             for &t in &s.touched {

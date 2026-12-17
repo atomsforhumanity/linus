@@ -26,9 +26,10 @@
 //! on this order, so it is written once, here and in the Hessian's assembly.
 //!
 //! A Hessian term keeps what its family hands on to the CPHF/CPKS operator: the two-electron
-//! method its response J/K (set up right after its explicit terms, so the device sets it up at
-//! the same point as before the solvent's and the XC's terms), the solvent its reaction field's
-//! [`EnvironmentResponse`], the XC engine VV10's response ground state.
+//! method its response J/K (set up once every family's explicit terms are in,
+//! [`TwoElectronTerm::response`]: the device engines' memory back, and the host's one-electron
+//! terms done), the solvent its reaction field's [`EnvironmentResponse`], the XC engine VV10's
+//! response ground state.
 
 use crate::backend::Setup;
 use crate::driver::backend::Family;
@@ -105,36 +106,83 @@ pub(crate) trait HessianTerm {
 
 /// The two-electron method's terms (family `hessian_jk`, `crate::backend`: exact four-center or the
 /// density-fitted second derivatives, on the device when the backend puts them there) with the
-/// exact exchange `xop`, then its response J/K ([`CalcContext::response_jk`]; `field`: an IR
-/// run's electric-field response follows).
+/// exact exchange `xop`, then its response J/K ([`TwoElectronTerm::response`],
+/// [`CalcContext::response_jk`]; `field`: an IR run's electric-field response follows). Its engine
+/// is set up by [`TwoElectronTerm::prepare`] (by the first [`HessianTerm::add_hessian`] otherwise),
+/// so the Hessian knows where the terms run before it schedules them: the device's beside the
+/// host's one-electron terms, the CPU's after them.
 pub(crate) struct TwoElectronTerm<'a> {
     calc: &'a CalcContext,
     xop: Option<Operator>,
-    pairs: &'a PairSet,
+    /// The geometry's pairs with their second-order expansions, until the explicit terms are in.
+    pairs: Option<Arc<PairSet>>,
     field: bool,
-    response: Option<ResponseSetup>,
+    terms: Option<Box<dyn HessianTerm + Send + 'a>>,
 }
 
 impl<'a> TwoElectronTerm<'a> {
     pub fn new(
         calc: &'a CalcContext,
         xop: Option<Operator>,
-        pairs: &'a PairSet,
+        pairs: Arc<PairSet>,
         field: bool,
     ) -> Self {
         TwoElectronTerm {
             calc,
             xop,
-            pairs,
+            pairs: Some(pairs),
             field,
-            response: None,
+            terms: None,
         }
     }
 
-    /// The response J/K set up after the explicit terms.
-    pub fn into_response(self) -> ResponseSetup {
-        self.response
-            .expect("TwoElectronTerm: the response J/K comes with the explicit terms")
+    /// Sets up the explicit terms' engine on the backend the plan puts the family on (a device
+    /// setup that declines leaves them to the CPU's, recorded): true when the device's engine
+    /// took them.
+    pub fn prepare(
+        &mut self,
+        inputs: &TermInputs<'_>,
+        timers: &mut Timers,
+    ) -> Result<bool, LinusError> {
+        if self.terms.is_none() {
+            let (calc, xop) = (self.calc, self.xop);
+            let pairs = self
+                .pairs
+                .as_ref()
+                .expect("TwoElectronTerm: the pairs until the explicit terms are in");
+            self.terms = Some(calc.resolve(Family::HessianJk, |b| {
+                b.hessian_jk(calc, inputs, xop, pairs, timers)
+            })?);
+        }
+        Ok(self.calc.ran(Family::HessianJk) == Some(crate::driver::backend::Placement::Device))
+    }
+
+    /// The response J/K (the right-hand sides and the final dF[U] C_o; a two-level response's
+    /// plan of the iterations' cheaper J/K) of the orbitals and exchange of `inputs`, on the
+    /// geometry's pairs `pairs`, set up once every family's explicit terms are in (the
+    /// Hessian's [`ExplicitHessian`]): a device's two-electron and XC engines have given their
+    /// memory back, and on the device's schedule the host's one-electron terms are done, whose
+    /// first-derivative matrices its host memory would otherwise meet.
+    pub fn response(
+        self,
+        inputs: &TermInputs<'_>,
+        pairs: &PairSet,
+        timers: &mut Timers,
+    ) -> Result<ResponseSetup, LinusError> {
+        let t_step = std::time::Instant::now();
+        let req = ResponseRequest {
+            ground: inputs.ground,
+            occ: &inputs.c_occ,
+            xop: self.xop,
+            purpose: ResponseUse::Hessian,
+        };
+        let response = self
+            .calc
+            .response_jk(&req, self.field, pairs, inputs.par, timers)?;
+        self.calc
+            .progress
+            .step("hessian", "response_jk", t_step.elapsed().as_secs_f64());
+        Ok(response)
     }
 }
 
@@ -145,23 +193,19 @@ impl HessianTerm for TwoElectronTerm<'_> {
         out: &mut ExplicitHessian,
         timers: &mut Timers,
     ) -> Result<(), LinusError> {
-        let (calc, par) = (self.calc, inputs.par);
-        let (xop, pairs) = (self.xop, self.pairs);
-        let mut terms = calc.resolve(Family::HessianJk, |b| {
-            b.hessian_jk(calc, inputs, xop, pairs, timers)
-        })?;
+        let t_step = std::time::Instant::now();
+        self.prepare(inputs, timers)?;
+        let mut terms = self
+            .terms
+            .take()
+            .expect("TwoElectronTerm: the engine is set up");
         terms.add_hessian(inputs, out, timers)?;
-        // a device engine's memory goes before the response J/K is set up
+        // a device engine's memory goes, and the pairs' expansions with the explicit terms
         drop(terms);
-        // the response J/K (the right-hand sides and the final dF[U] C_o; a two-level response's
-        // plan of the iterations' cheaper J/K) of these orbitals and exchange
-        let req = ResponseRequest {
-            ground: inputs.ground,
-            occ: &inputs.c_occ,
-            xop: self.xop,
-            purpose: ResponseUse::Hessian,
-        };
-        self.response = Some(calc.response_jk(&req, self.field, self.pairs, par, timers)?);
+        self.pairs = None;
+        self.calc
+            .progress
+            .step("hessian", "two_electron", t_step.elapsed().as_secs_f64());
         Ok(())
     }
 }

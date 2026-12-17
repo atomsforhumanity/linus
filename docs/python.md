@@ -45,6 +45,8 @@ pip install qccompute             # runners: lists, a result store, workers
 - Both are wheels for Linux x86-64 with glibc 2.28 or newer (manylinux_2_28) and CPython 3.11 or
   newer (abi3), with the basis sets inside. They need numpy, pydantic and qcdata 0.24; qccompute
   0.23 runs linus as the program `linus`.
+- The package is typed (`py.typed`, and a stub of its compiled module, `linus/_linus.pyi`): type
+  checkers such as mypy and Pyright, and editors, check a script's calls to linus before it runs.
 
 ## The input, and the command line
 
@@ -56,7 +58,7 @@ import qcdata, linus
 
 water = qcdata.Structure.open("water.xyz")        # Å in the file, bohr in memory
 inp = qcdata.ProgramInput(program="linus", calctype="gradient", structure=water,
-                          model={"method": "b3lyp-d3bj", "basis": "def2-svp"},
+                          model={"method": "wb97x-d3bj", "basis": "def2-tzvp"},
                           keywords={"jk": "df"})
 ```
 
@@ -64,7 +66,7 @@ The command-line program, if you built it ([cli.md](cli.md#getting-the-command-l
 does not install it), runs the same calculation from a shell, with the result as JSON:
 
 ```bash
-linus water.xyz --method b3lyp-d3bj --basis def2-svp --jk df --grad --json
+linus water.xyz --method wb97x-d3bj --basis def2-tzvp --jk df --grad --json
 ```
 
 The model holds the method and the basis set; the keywords hold every other setting, with
@@ -138,7 +140,7 @@ from which the next SCF starts (made orthonormal at the new positions, when ever
 than 1 bohr), and the stability probes' state (they run at a lineage's first SCF, and again only
 when the HOMO-LUMO gap falls). On a 39-atom anion's optimization that is 15 SCF iterations per step
 from scratch against 11 from the last step, and the closed-shell probe once instead of every step
-([bench/session](../bench/session/README.md)).
+([bench/session](https://github.com/atomsforhumanity/linus/blob/main/bench/session/README.md)).
 
 ```python
 with linus.Session(inp) as s:                # opened from the ProgramInput: atoms, model, settings
@@ -336,6 +338,8 @@ while it runs, as small JSON objects with an `event` name (the runner adds `path
 | `scf_iteration` | `iteration`, `energy` (Eh), `delta_energy` (Eh), `gradient` (max \|F_ai\|) | after each SCF iteration's Fock build, on the CPU and on the device; the numbers are those of the record's `scf.history` |
 | `scf_escalation` | `iteration`, `trigger` (`stagnation`, `blowup`, `two_thirds`), `from_iteration` | the SCF restarts within its budget from its lowest-energy orbitals with quasi-Newton steps, and trust-region Newton steps if those stall (the record's `scf.escalation`) |
 | `response_iteration` | `solve` (`hessian`, `polarizability`), `iteration`, `residual`, `unconverged`, `total` | after each iteration of a CPHF/CPKS solve: the largest residual left and the right-hand sides not yet converged of `total` |
+| `stage_step` | `stage` (`hessian`), `step`, `seconds` | a step of the Hessian ends: `one_electron`, `two_electron` (its explicit two-electron terms), `response_jk` (the response J/K's setup), `solvent`, `xc`, `response_kernel` (the CPKS kernel's setup), `response` (the CPHF/CPKS solve), `assembly`; on a GPU the device's `two_electron`, `solvent` and `xc` run beside `one_electron` (each step's seconds are its own work). A long Hessian that is stopped or killed shows where its time went (`output.verbose` prints them as lines) |
+| `stage_part` | `stage` (`hessian`), `step` (`two_electron`), `call` (`j`: the call with the Coulomb terms, a global hybrid's exchange with them; `k`, `km`: the exchange alone, with a positive or negative fraction), `part`, `index`, `count`, `seconds` | a part of the CPU's density-fitted two-electron terms of a Hessian ends (they take hours for large molecules): `mo` (the three-center MO pass), `fit`, `setup` (the metric's derivatives and the derivative blocks), `hbar_pass` (one pass of the derivative integrals over a block of atoms, `index` of `count`), `fock` (F^x C), `cross`, `second_derivatives`; `output.verbose` prints each as a line ("hessian: two_electron j hbar_pass 3 of 5 done in 412.31 s") |
 
 ```python
 def show(e):
@@ -452,7 +456,7 @@ w.stdin.close(); w.wait()                        # end of input: the sessions cl
 Use a worker for GPU runs and long ones; in process for short CPU work. Per request the worker adds
 the frame's serialization and the pipe, 0.25 ms on a water B3LYP/STO-3G gradient (a 7.8 kB frame, 36 ms
 in process); over whole optimizations a worker's session is as fast as one in process, and on a GPU 1.5-3.8×
-faster than a new process per gradient ([bench/session/README.md](../bench/session/README.md#rerun-through-the-session-api-2026-11-13)).
+faster than a new process per gradient ([bench/session/README.md](https://github.com/atomsforhumanity/linus/blob/main/bench/session/README.md#rerun-through-the-session-api-2026-11-13)).
 
 ## Analyses and converters
 

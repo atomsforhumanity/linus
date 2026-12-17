@@ -347,20 +347,21 @@ def run_pyscf(job: dict[str, Any], rundir: Path) -> dict[str, Any]:
         settings["sgx"] = {"auxbasis": AUX_BASES[aux]["pyscf"], "dfj": True,
                            "grids_level_i": mf.with_df.grids_level_i,
                            "grids_level_f": mf.with_df.grids_level_f}
-    if job.get("wk"):
-        # long-range (erf) exchange fitted as Psi4 and linus do (wK: Coulomb metric,
-        # K_LR = sym[(ml|P) V^-1 (P|erf|ns)] D_ls) instead of PySCF's erf metric; only get_jk is
-        # patched, so PySCF's DF gradient would not be the derivative of this energy
+    if job.get("robust"):
+        # long-range (erf) exchange fitted as linus does (the robust fit with the Coulomb metric,
+        # (fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit)) instead of PySCF's erf metric; only
+        # get_jk is patched, so PySCF's DF gradient would not be the derivative of this energy
         if job["approx"] != "df":
-            raise RuntimeError("--wk needs --approx df")
+            raise RuntimeError("--robust needs --approx df")
         if job["calc"] != "energy":
-            raise RuntimeError("--wk: energies only (PySCF's DF gradient fits K_LR with the erf metric)")
+            raise RuntimeError("--robust: energies only (PySCF's DF gradient fits K_LR with the erf metric)")
         sys.path.insert(0, str(REPO / "tests" / "python"))
-        from compare_rsh_pyscf import wk_get_jk
+        from common import robust_get_jk
 
-        mf = wk_get_jk(mf, AUX_BASES[aux]["pyscf"])
+        mf = robust_get_jk(mf, AUX_BASES[aux]["pyscf"])
         settings["density_fit"]["long_range_exchange"] = (
-            "wK (tests/python/compare_rsh_pyscf.wk_get_jk: Coulomb metric, (P|erf|ns) 3-index integrals)")
+            "robust (tests/python/common.robust_get_jk: Coulomb-metric coefficients, (fit|erf|exact) + "
+            "(exact|erf|fit) - (fit|erf|fit))")
 
     if is_dft:
         grid = job["grid"]
@@ -510,8 +511,8 @@ def pyscf_only(job: dict[str, Any], program: str) -> None:
     """Options this runner implements for PySCF only."""
     if job.get("pcm"):
         raise RuntimeError(f"implicit solvent (--pcm) is set up for PySCF only, not {program}")
-    if job.get("wk"):
-        raise RuntimeError(f"--wk is a PySCF patch; {program} uses its own range-separated RI")
+    if job.get("robust"):
+        raise RuntimeError(f"--robust is a PySCF patch; {program} uses its own range-separated RI")
 
 
 # ---------------------------------------------------------------- Psi4
@@ -1001,8 +1002,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--pcm-lebedev", type=int, default=None, help="Lebedev points per sphere (default 302; smd 590)")
     p.add_argument("--nlc-level", type=int, default=3,
                    help="PySCF nlcgrids level of VV10 functionals (default 3, PySCF's own default)")
-    p.add_argument("--wk", action="store_true",
-                   help="PySCF with --approx df: range-separated exchange fitted by Psi4's wK scheme (linus's), "
+    p.add_argument("--robust", action="store_true",
+                   help="PySCF with --approx df: range-separated exchange fitted by linus's robust long-range fit, "
                         "energies only")
     p.add_argument("--outdir", type=Path, default=REPO / "reference" / "out")
     p.add_argument("--tag", default="", help="extra label for the output directory")
@@ -1053,8 +1054,8 @@ def main(argv: list[str] | None = None) -> int:
         if a.pcm != "smd" and a.eps is None:
             die(f"--pcm {a.pcm} needs --eps")
         name += f"_{a.pcm}-{slug(a.solvent or str(a.eps))}"
-    if a.wk:
-        name += "_wk"
+    if a.robust:
+        name += "_robust"
     if a.tag:
         name += f"_{slug(a.tag)}"
     outdir = a.rundir if a.rundir is not None else a.outdir / a.xyz.stem / name
@@ -1072,7 +1073,7 @@ def main(argv: list[str] | None = None) -> int:
         "psi4_hessian": a.psi4_hessian, "pyscf_max_memory_mb": a.pyscf_max_memory_mb,
         "pyscf_linus_basis": a.pyscf_linus_basis,
         "pcm": a.pcm, "solvent": a.solvent, "eps": a.eps,
-        "pcm_lebedev": a.pcm_lebedev or (590 if a.pcm == "smd" else 302), "nlc_level": a.nlc_level, "wk": a.wk,
+        "pcm_lebedev": a.pcm_lebedev or (590 if a.pcm == "smd" else 302), "nlc_level": a.nlc_level, "robust": a.robust,
     }
     vnn_ref = nuclear_repulsion([z - c for z, c in zip(Z, ecp_core_electrons(symbols, basis))], geom_bohr)
     status = 0
@@ -1093,7 +1094,7 @@ def main(argv: list[str] | None = None) -> int:
             "method": method, "basis": basis, "cartesian": a.cart, "dispersion": a.disp, "calc_type": a.calc,
             **({"solvation": {"model": a.pcm, "solvent": a.solvent, "eps": a.eps,
                               "lebedev": job["pcm_lebedev"]}} if a.pcm else {}),
-            **({"long_range_fit": "wK"} if a.wk else {}),
+            **({"long_range_fit": "robust"} if a.robust else {}),
             "approximation": {"spec": a.approx, "meaning": APPROX[a.approx], "aux_alias": aux,
                               "aux_basis": AUX_BASES[aux][prog] if aux else None},
             "dft_grid": grid,

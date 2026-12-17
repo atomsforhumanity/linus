@@ -8,11 +8,12 @@ keys split into J (Coulomb) and K (exchange).
 - **Unit**: wall-clock seconds, summed over every time a phase ran in the call (an SCF's `jk` is
   the sum over its iterations). Only seconds are here: sizes, counts and memory marks are in
   `resources` (Python: `out.record["sizes"]`; [cli.md](cli.md#result) gives their units).
-- **Stages**: `total` is the whole call. Its stages are `energy` (the SCF: setup, iterations and
-  final energy), `gradient`, `hessian` (the Hessian's own terms, after its gradient),
-  `polarizability` (with `freq.ir`: the electric-field response) and `dipole`; the rest of
-  `total` is the result's assembly, the harmonic analysis and the thermochemistry. A gradient
-  run has `energy` and `gradient`; a Hessian run `energy`, `gradient` and `hessian`.
+- **Stages**: `total` is the whole call. Its stages are `checks` (what the request needs,
+  checked before any work), `energy` (the SCF: setup, iterations and final energy), `gradient`,
+  `hessian` (the Hessian's own terms, after its gradient), `polarizability` (with `freq.ir`: the
+  electric-field response) and `dipole`; the rest of `total` is the result's assembly, the
+  harmonic analysis and the thermochemistry. A gradient run has `checks`, `energy` and
+  `gradient`; a Hessian run `checks`, `energy`, `gradient` and `hessian`.
 - **Keys present** depend on what ran: a key is absent when its phase did not run (no `xc` for
   Hartree-Fock, no `pcm_*` in the gas phase, no `grad_*` in an energy run). Tools reading the
   timings should treat a missing key as zero.
@@ -72,6 +73,7 @@ the final COSX grid. The SCF's K time of such a run is `jk_k` plus `k_final`.
 | key | part of | when | what |
 |---|---|---|---|
 | `total` | | always | the whole call |
+| `checks` | `total` | always | the request's checks before any work: what the method can do, and the memory the calculation needs (the memory plan of its phases) against its limit; with a device, the kernel compiles that fit beside those needs. The memory plan builds the geometry's shell pairs and their Schwarz factors, which the SCF then takes (its `pairs` is then near zero) |
 | `energy` | `total` | always | the SCF stage: setup, iterations, final energy |
 | `gradient` | `total` | gradients, Hessians | the gradient stage |
 | `hessian` | `total` | Hessians | the Hessian's own terms after its gradient: explicit second derivatives, CPHF/CPKS, assembly |
@@ -157,7 +159,7 @@ the final COSX grid. The SCF's K time of such a run is `jk_k` plus `k_final`.
 | `hess_2e` | `hessian` | always | the explicit two-electron terms: second derivatives and F^x C of J and K |
 | `hess_2e_j`, `hess_2e_k`, `hess_2e_shared` | | always | of `hess_2e`: J alone, K alone, shared |
 | `hess_2e_{j,k,shared}_{setup,mo,fit,metric,ints,rz,fock,cross,hbar_ints,hbar_solve,2nd_deriv,j1,k1}`, `hess_2e_{j,k,shared}_rz_{r,e,z,gram,t2}` | | `df` | the density-fitted terms' phases, by the part of their call (the table above) |
-| `hess_2e_{j,k,shared}_{deriv,pass1,solve,t2,2nd,2nd_2c,host}` | | GPU, `df` | *device*: the device terms' phases (`2nd_2c`, `host`: the host's) |
+| `hess_2e_{j,k,shared}_{deriv,pass1,solve,t2,2nd,2nd_2c,host}` | | GPU, `df` | *device*: the device terms' phases (`2nd_2c`, `host`: the host's; where their stored intermediates do not all fit the device, `mo` and `fit` also form two of them again, and `pass1`, `rz` and `solve` move the rows of H kept in host memory) |
 | `hess_xc` | `hessian` | DFT | the semilocal XC terms |
 | `hess_xc_grid_response` | | DFT with grid response | of `hess_xc`: the grid's first-order terms |
 | `hess_xc_setup`, `hess_xc_{densities,functional,main,vc}` | | GPU, DFT | the device XC terms' setup and phases |
@@ -195,4 +197,4 @@ the final COSX grid. The SCF's K time of such a run is `jk_k` plus `k_final`.
 | `pol_cphf_xc_device`, `pol_cphf_xc_device_{upload,colloc,ground,pert_in,pointwise,pert_out,download}` | | GPU, DFT | *device*: the device kernel's calls and their phases (their count: the resource `pol_cphf_xc_dev_calls`) |
 | `pol_cphf_solvent`, `pol_cphf_vo`, `pol_cphf_solver`, `pol_cphf_solver_orth` | | as `hess_cphf_*` | as for the Hessian |
 
-Keys change only with a release; renamed keys are listed in [CHANGELOG.md](../CHANGELOG.md).
+Keys change only with a release; renamed keys are listed in [CHANGELOG.md](https://github.com/atomsforhumanity/linus/blob/main/CHANGELOG.md).

@@ -447,6 +447,52 @@ fn gradients_match_the_cpu() {
     }
 }
 
+/// The finest linus grids run on the device as the coarser ones do: on `linus:4` and `linus:5`
+/// (more points and larger Lebedev sets, 974 points in the valence shells) energies equal the
+/// CPU's to 1e-10 Eh with the same iterations and gradients to 1e-9 Eh/bohr, GGA hybrid and
+/// meta-GGA alike, and each kernel family runs where it runs on `linus:4`.
+#[test]
+fn finest_linus_grids_match_the_cpu() {
+    let keys = [
+        "xc",
+        "gradient_xc",
+        "jk",
+        "gradient_jk",
+        "grid_partition",
+        "fallbacks",
+        "scf_loop",
+    ];
+    for method in ["b3lyp", "r2scan"] {
+        let mut placed = Vec::new();
+        for grid in ["linus:4", "linus:5"] {
+            let o = json!({"method": method, "basis": "def2-svp", "jk": "df", "grid": grid});
+            let Some(mut g) = calc(0, 1, o.clone(), "gpu") else {
+                return;
+            };
+            let mut c = calc(0, 1, o, "cpu").unwrap();
+            let (rg, rc) = (g.energy().unwrap(), c.energy().unwrap());
+            assert!(
+                (rg.energy - rc.energy).abs() < 1e-10 && rg.iterations == rc.iterations,
+                "{method} {grid}: gpu {} ({} iterations), cpu {} ({})",
+                rg.energy,
+                rg.iterations,
+                rc.energy,
+                rc.iterations
+            );
+            let (gg, gc) = (g.gradient().unwrap(), c.gradient().unwrap());
+            let d = max_diff(&gg.gradient, &gc.gradient);
+            assert!(d < 1e-9, "{method} {grid}: max |dG| {d:e}");
+            let b = backend_json(&g);
+            assert_eq!(b["xc"], "gpu", "{method} {grid}: {b}");
+            placed.push(keys.map(|k| b[k].clone()));
+        }
+        assert_eq!(
+            placed[0], placed[1],
+            "{method}: linus:4 vs linus:5 placement"
+        );
+    }
+}
+
 /// The device SCF loop gives the CPU's energies to round-off with the same iteration counts,
 /// bitwise run to run (range-separated hybrids and VV10 functionals included).
 #[test]

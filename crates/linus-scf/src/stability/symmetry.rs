@@ -20,6 +20,22 @@
 //! generators k of (1 + chi_b(k) T_k) / 2. Nothing needs the orbitals to be symmetry-adapted: a
 //! degenerate set that the eigensolver returned in an arbitrary basis projects the same.
 //!
+//! A spin-symmetric state (as many alpha as beta electrons in the same occupied space: an
+//! UHF/UKS determinant at a restricted solution, and the closed-shell probe's reference) has one
+//! more symmetry, the exchange of alpha and beta (`SpinSwap`): its orbital Hessian splits into
+//! the internal block (alpha and beta rotating in the same sense, kappa_a = kappa_b: towards
+//! another restricted solution) and the external one (opposite senses: towards a broken-symmetry
+//! UHF/UKS solution, the stretched bond's instability), within each spatial irrep. The swap is a
+//! generator of the searches' group like the spatial ones, its bit above theirs (irrep b's
+//! spatial part b mod |G|, external when b >= |G|), kept under the same [`BROKEN`] rule (beta's
+//! occupied orbitals leaving alpha's occupied space). A search must run in each block on its own
+//! for the reason the irreps do: a start that lies in one block never leaves it but through
+//! round-off, and the sum of an irrep's lowest pairs (the wide start) at such a state pairs each
+//! alpha pair with its beta partner, equal in gap and sign: the internal block alone (H2 in a
+//! minimal basis: the internal eigenvector itself, and the external mode at -0.61 Eh, 3.5 A,
+//! never seen). A beta pair projects onto either block as its alpha partner does, so the starts
+//! read the alpha pairs alone.
+//!
 //! An irrep's start is its lowest-gap pair: the first pair, in the order of eps_a - eps_i (ties in
 //! the vectors' order), with at least [`START_WEIGHT`] of its weight in the irrep, projected. A
 //! pair of non-degenerate orbitals lies in one irrep and is its own start, signed by D29's phase
@@ -129,8 +145,17 @@ impl IrrepStart {
     }
 }
 
+/// The exchange of alpha and beta at a spin-symmetric state (see the module docs): on a rotation
+/// (kappa_a, kappa_b) it gives (U_v kappa_b U_o^T, U_v^T kappa_a U_o), with U = C_a^T S C_b over
+/// the occupied (U_o) and the virtual (U_v) orbitals: the swap itself where the two spins'
+/// orbitals are the same, whatever their phases or the basis within a degenerate set.
+struct SpinSwap {
+    occ: Mat<f64>,
+    vir: Mat<f64>,
+}
+
 /// The symmetry group of a converged state acting on its orbital rotations (see the module
-/// docs).
+/// docs): the spatial group, and the spin swap where the state keeps it.
 pub struct PairSymmetry {
     group: AbelianGroup,
     /// Per spin and generator: U_o (nocc x nocc) and U_v (nvir x nvir).
@@ -141,6 +166,7 @@ pub struct PairSymmetry {
     vir_diag: Vec<Vec<Vec<f64>>>,
     nmo: usize,
     nocc: Vec<usize>,
+    swap: Option<SpinSwap>,
 }
 
 impl PairSymmetry {
@@ -227,6 +253,24 @@ impl PairSymmetry {
             occ_diag.push(elems.iter().map(|&e| diag(sp, e, 0, no)).collect());
             vir_diag.push(elems.iter().map(|&e| diag(sp, e, no, nmo - no)).collect());
         }
+        // the spin swap: as many electrons of each spin, and neither spin's occupied orbitals
+        // leaving the other's occupied space by more than BROKEN
+        let swap = match nocc {
+            &[na, nb] if na == nb && na > 0 && na < nmo => {
+                let u = mm(sc[0].transpose(), c[1], par);
+                let mut leak: f64 = 0.0;
+                for i in 0..na {
+                    for a in na..nmo {
+                        leak = leak.max(u[(a, i)].abs()).max(u[(i, a)].abs());
+                    }
+                }
+                (leak < BROKEN).then(|| SpinSwap {
+                    occ: u.as_ref().submatrix(0, 0, na, na).to_owned(),
+                    vir: u.as_ref().submatrix(na, na, nmo - na, nmo - na).to_owned(),
+                })
+            }
+            _ => None,
+        };
         PairSymmetry {
             group,
             occ,
@@ -235,16 +279,53 @@ impl PairSymmetry {
             vir_diag,
             nmo,
             nocc: nocc.to_vec(),
+            swap,
         }
     }
 
-    /// The converged state's group.
+    /// The converged state's spatial group.
     pub fn group(&self) -> &AbelianGroup {
         &self.group
     }
 
-    /// Project the rotation `v` (flattened per spin as (a, i) blocks) onto irrep `b`.
+    /// The number of irreps searched over: the spatial group's, twice at a spin-symmetric state
+    /// (each spatial irrep's internal and external blocks).
+    pub fn order(&self) -> usize {
+        self.group.order() << usize::from(self.swap.is_some())
+    }
+
+    /// The spatial irrep of irrep `b`.
+    pub fn spatial(&self, b: usize) -> usize {
+        b % self.group.order()
+    }
+
+    /// The spin block of irrep `b` at a spin-symmetric state (None at any other).
+    pub fn spin_block(&self, b: usize) -> Option<super::ProbeKind> {
+        self.swap.as_ref().map(|_| {
+            if b >= self.group.order() {
+                super::ProbeKind::External
+            } else {
+                super::ProbeKind::Internal
+            }
+        })
+    }
+
+    /// The irreps in the order a pair's are taken: at a spin-symmetric state each spatial irrep's
+    /// external block first (the instability a restricted solution of a UHF/UKS calculation is
+    /// analysed for), then the internal ones.
+    fn irreps(&self) -> Vec<usize> {
+        let n = self.group.order();
+        if self.swap.is_some() {
+            (n..2 * n).chain(0..n).collect()
+        } else {
+            (0..n).collect()
+        }
+    }
+
+    /// Project the rotation `v` (flattened per spin as (a, i) blocks) onto irrep `b`: its spatial
+    /// irrep, then, at a spin-symmetric state, its spin block.
     pub fn project(&self, b: usize, v: &mut [f64]) {
+        let bs = self.spatial(b);
         let mut off = 0;
         for (sp, &no) in self.nocc.iter().enumerate() {
             let nv = self.nmo - no;
@@ -252,7 +333,7 @@ impl PairSymmetry {
             if len > 0 {
                 let mut k = MatRef::from_column_major_slice(&v[off..off + len], nv, no).to_owned();
                 for (j, (uo, uv)) in self.occ[sp].iter().zip(&self.vir[sp]).enumerate() {
-                    let chi = AbelianGroup::character(b, 1 << j);
+                    let chi = AbelianGroup::character(bs, 1 << j);
                     let t = mm(
                         mm(uv.as_ref(), k.as_ref(), Par::Seq).as_ref(),
                         uo.transpose(),
@@ -268,37 +349,72 @@ impl PairSymmetry {
             }
             off += len;
         }
+        // the spin block: (1 + chi T) / 2, T the swap (both spins have nv x no rotations)
+        if let Some(sw) = &self.swap {
+            let chi = if b >= self.group.order() { -1.0 } else { 1.0 };
+            let no = self.nocc[0];
+            let nv = self.nmo - no;
+            let len = nv * no;
+            let ka = MatRef::from_column_major_slice(&v[..len], nv, no).to_owned();
+            let kb = MatRef::from_column_major_slice(&v[len..2 * len], nv, no).to_owned();
+            // the swap's images: alpha's from beta's rotation, beta's from alpha's
+            let ta = mm(
+                mm(sw.vir.as_ref(), kb.as_ref(), Par::Seq).as_ref(),
+                sw.occ.transpose(),
+                Par::Seq,
+            );
+            let tb = mm(
+                mm(sw.vir.transpose(), ka.as_ref(), Par::Seq).as_ref(),
+                sw.occ.as_ref(),
+                Par::Seq,
+            );
+            for i in 0..no {
+                for a in 0..nv {
+                    let p = i * nv + a;
+                    v[p] = 0.5 * (ka[(a, i)] + chi * ta[(a, i)]);
+                    v[len + p] = 0.5 * (kb[(a, i)] + chi * tb[(a, i)]);
+                }
+            }
+        }
     }
 
     /// The fraction of the pair (spin `sp`, occupied `i`, virtual `a` counted from the first
-    /// virtual) that lies in irrep `b`: (1/|G|) sum_e chi_b(e) (U_v,e)_aa (U_o,e)_ii.
+    /// virtual) that lies in the spatial irrep of `b`: (1/|G|) sum_e chi_b(e) (U_v,e)_aa
+    /// (U_o,e)_ii. At a spin-symmetric state every pair lies half in each spin block, which ranks
+    /// no pair against another: the weight is the spatial one.
     fn weight(&self, b: usize, sp: usize, i: usize, a: usize) -> f64 {
         let n = self.group.order();
+        let bs = self.spatial(b);
         (0..n)
             .map(|e| {
-                AbelianGroup::character(b, e) * self.vir_diag[sp][e][a] * self.occ_diag[sp][e][i]
+                AbelianGroup::character(bs, e) * self.vir_diag[sp][e][a] * self.occ_diag[sp][e][i]
             })
             .sum::<f64>()
             / n as f64
     }
 
     /// One start per irrep that has a pair (see the module docs), in the order of their gaps
-    /// (ties: the irrep found first; a degenerate block's irreps in their order, the block
-    /// weighed as a whole), for the orbitals `c` (per spin) with energies `eps`.
+    /// (ties: the irrep found first, [`Self::irreps`]; a degenerate block's irreps in their order,
+    /// the block weighed as a whole), for the orbitals `c` (per spin) with energies `eps`. At a
+    /// spin-symmetric state from the alpha pairs alone (a beta pair's projection is its alpha
+    /// partner's).
     pub fn starts(&self, c: &[MatRef<'_, f64>], eps: &[&[f64]]) -> Vec<IrrepStart> {
         let mut pairs: Vec<(f64, usize, usize, usize, usize)> = Vec::new();
         let mut off = 0;
         for (sp, &no) in self.nocc.iter().enumerate() {
             let nv = self.nmo - no;
-            for i in 0..no {
-                for a in 0..nv {
-                    pairs.push((eps[sp][no + a] - eps[sp][i], off + i * nv + a, sp, i, a));
+            if sp == 0 || self.swap.is_none() {
+                for i in 0..no {
+                    for a in 0..nv {
+                        pairs.push((eps[sp][no + a] - eps[sp][i], off + i * nv + a, sp, i, a));
+                    }
                 }
             }
             off += nv * no;
         }
         pairs.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
-        let n = self.group.order();
+        let n = self.order();
+        let irreps = self.irreps();
         let mut out: Vec<IrrepStart> = Vec::new();
         // a degenerate block (the pairs between two degenerate sets) is taken at its first pair,
         // whole: the irreps it has weight in, in their order, each from its share of the block
@@ -314,7 +430,7 @@ impl PairSymmetry {
                 }
                 blocks.push(block.clone());
             }
-            for b in 0..n {
+            for &b in &irreps {
                 if out.iter().any(|s| s.irrep == b) {
                     continue;
                 }
@@ -451,7 +567,8 @@ impl PairSymmetry {
     ) -> Vec<f64> {
         let no = self.nocc[sp];
         let mut v = vec![0.0; n];
-        if w > PURE {
+        // (at a spin-symmetric state no pair is pure: it lies half in each spin block)
+        if w > PURE && self.swap.is_none() {
             // D29: the sign of the pair's two orbitals' phases
             let col = |q: usize| (0..c[sp].nrows()).map(move |mu| c[sp][(mu, q)]);
             v[p] = phase(col(i)) * phase(col(no + a));
@@ -523,7 +640,7 @@ mod tests {
     impl Model<'_> {
         fn apply(&self, v: &[f64]) -> Vec<f64> {
             let mut out = vec![0.0; v.len()];
-            for b in 0..self.sym.group().order() {
+            for b in 0..self.sym.order() {
                 let mut pv = v.to_vec();
                 self.sym.project(b, &mut pv);
                 let mut apv: Vec<f64> = (0..v.len())
@@ -835,5 +952,130 @@ mod tests {
         }
         assert!(shared > 0, "no irrep with a degenerate share");
         assert!(further > 0, "no irrep's wide start with a further share");
+    }
+
+    /// The core Hamiltonian's orbitals of H2 in a minimal basis at `r` bohr: S, the orbital
+    /// energies and coefficients (sigma_g, sigma_u), the basis' group.
+    fn h2_minimal(r: f64) -> (Mat<f64>, Vec<f64>, Mat<f64>, AoGroup) {
+        let z = [1, 1];
+        let pos = [[0.0, 0.0, 0.0], [0.0, 0.0, r]];
+        let def = BasisDef::load("sto-3g", None).unwrap();
+        let basis = BasisSet::new(&def, &z, &pos, true).unwrap();
+        let n = basis.nbf;
+        let pairs = PairSet::build(&basis, PairOptions::default());
+        let one = OneEPlan::new(&basis, DerivOrder::Zero);
+        let (mut s, mut t, mut v) = (vec![0.0; n * n], vec![0.0; n * n], vec![0.0; n * n]);
+        one.overlap_kinetic(
+            &mut AoMatrixMut::row_major(&mut s, n),
+            &mut AoMatrixMut::row_major(&mut t, n),
+        );
+        let charges: Vec<(f64, [f64; 3])> =
+            z.iter().zip(&pos).map(|(&q, &r)| (q as f64, r)).collect();
+        one.with_charges(&pairs, &charges)
+            .unwrap()
+            .potential(&mut AoMatrixMut::row_major(&mut v, n));
+        let s = mat_from_rowmajor(n, n, &s);
+        let h = mat_from_rowmajor(n, n, &t) + mat_from_rowmajor(n, n, &v);
+        let x = canonical_orthogonalizer(s.as_ref(), 1e-8, Par::Seq);
+        let (eps, c) = crate::diagonalize(h.as_ref(), x.as_ref(), Par::Seq);
+        let ao = AoGroup::new(&z, &pos, &basis, DEFAULT_TOLERANCE);
+        (s, eps, c, ao)
+    }
+
+    /// Stretched H2 in a minimal basis (issue: UHF with `scf.stability: always` stayed on the
+    /// restricted solution): its one pair per spin, sigma_g -> sigma_u, both in B1u. At the
+    /// restricted point the UHF orbital Hessian is [[g, K], [K, g]] over (alpha, beta): internal
+    /// g + K, external g - K < 0 (a model here, commuting with D2h and the spin swap). The B1u
+    /// wide start, the sum of the irrep's lowest pairs, was (alpha + beta) / sqrt(2): the internal
+    /// eigenvector itself, so the search ended on g + K at once. The spin blocks search each
+    /// irrep's external block first: the full analysis and the probe find g - K there, and the
+    /// external projection of the alpha pair is (alpha - beta) / 2.
+    #[test]
+    fn a_spin_symmetric_state_searches_its_external_block() {
+        let (s, eps, c, ao) = h2_minimal(3.5 / 0.529177210544);
+        assert_eq!(ao.group.name, "D2h");
+        let nocc = [1, 1];
+        let cr = [c.as_ref(), c.as_ref()];
+        let sym = PairSymmetry::at(&ao, &cr, &nocc, s.as_ref());
+        assert_eq!((sym.group().name, sym.order()), ("D2h", 16));
+        // the alpha pair's external projection
+        let mut v = vec![1.0, 0.0];
+        let b1u_ext = 8 + 6;
+        sym.project(b1u_ext, &mut v);
+        assert!(
+            (v[0] - 0.5).abs() < 1e-12 && (v[1] + 0.5).abs() < 1e-12,
+            "{v:?}"
+        );
+        let g = eps[1] - eps[0];
+        let k = 1.5 * g;
+        let a0 = Mat::from_fn(2, 2, |i, j| if i == j { g } else { k });
+        let mut model = Model {
+            c: vec![c.clone(), c.clone()],
+            nocc,
+            sym: &sym,
+            a0,
+        };
+        let e: [&[f64]; 2] = [&eps, &eps];
+        let starts = Starts::new(&mut model, &e, Some(&ao), s.as_ref());
+        let names: Vec<(&str, Option<super::super::ProbeKind>)> = starts
+            .irreps
+            .iter()
+            .map(|st| {
+                let r = starts.record(st.irrep, 1);
+                (r.irrep, r.spin_block)
+            })
+            .collect();
+        use super::super::ProbeKind::{External, Internal};
+        assert_eq!(names, [("B1u", Some(External)), ("B1u", Some(Internal))]);
+        assert_eq!(starts.gated, 2);
+        // the spin-symmetric sum of the irrep's pairs: the internal eigenvector, nothing else
+        let nmo = model.nmo();
+        let sum = vec![vec![0.5f64.sqrt(), 0.5f64.sqrt()]];
+        let mut grad = |v: &[f64], h: f64| model.gradient(v, h);
+        let blind = crate::stability::davidson(&mut grad, nmo, &e, &nocc, None, 8, None, sum);
+        assert!((blind.0 - (g + k)).abs() < 1e-9, "{} vs {}", blind.0, g + k);
+        let search = |products, g0| Search {
+            products,
+            g0,
+            guess: None,
+            guess_first: false,
+            irrep: None,
+            stop_below: crate::stability::PROBE_NEGATIVE,
+        };
+        // the full analysis (central products, the wide start) and the probe (one-sided)
+        let full = lowest_hessian_mode(&mut model, &starts, search(8, None));
+        assert!(
+            (full.theta - (g - k)).abs() < 1e-9,
+            "{} vs {}",
+            full.theta,
+            g - k
+        );
+        assert_eq!((full.irrep, full.searched), (b1u_ext, 1));
+        assert_eq!(starts.record(full.irrep, 1).spin_block, Some(External));
+        let zero = vec![0.0; 2];
+        let probe = lowest_hessian_mode(&mut model, &starts, search(2, Some(&zero)));
+        assert!((probe.theta - (g - k)).abs() < 1e-9, "{}", probe.theta);
+        // the mode rotates alpha and beta in opposite senses
+        assert!(full.vector[0] * full.vector[1] < 0.0, "{:?}", full.vector);
+    }
+
+    /// The spin swap is a symmetry only of a spin-symmetric state: not with more alpha than beta
+    /// electrons, nor where the two spins' occupied spaces differ (a broken-symmetry solution:
+    /// alpha's sigma_g turned 0.3 rad towards sigma_u, which also breaks the inversion), where the
+    /// searches are as they were.
+    #[test]
+    fn the_spin_swap_needs_a_spin_symmetric_state() {
+        let (s, _, c, ao) = h2_minimal(2.0 / 0.529177210544);
+        let open = PairSymmetry::at(&ao, &[c.as_ref(), c.as_ref()], &[1, 0], s.as_ref());
+        assert_eq!(open.order(), 8);
+        assert_eq!(open.spin_block(6), None);
+        let t: f64 = 0.3;
+        let mut ca = c.clone();
+        for mu in 0..c.nrows() {
+            ca[(mu, 0)] = t.cos() * c[(mu, 0)] + t.sin() * c[(mu, 1)];
+            ca[(mu, 1)] = -t.sin() * c[(mu, 0)] + t.cos() * c[(mu, 1)];
+        }
+        let broken = PairSymmetry::at(&ao, &[ca.as_ref(), c.as_ref()], &[1, 1], s.as_ref());
+        assert_eq!((broken.group().name, broken.order()), ("C2v", 4));
     }
 }

@@ -5,7 +5,9 @@
 //! predicted mode whose device surface terms need the device J build's fit (they then follow
 //! the J/K to the CPU), and an XC gradient whose call does not fit beside its setup. Results
 //! equal the CPU backend's. A cap the calculation fits in changes
-//! nothing: a Hessian under 8 GB keeps its response J/K on the device. Its own test binary: the
+//! nothing: a Hessian under 8 GB keeps its response J/K on the device. A Hessian's two-electron
+//! terms that do not fit a cap even with their stored intermediates in host memory are planned on
+//! the CPU before any work, and the memory plan counts the CPU's terms. Its own test binary: the
 //! variable is process-wide and read when a device opens (the tests take [`CAP`] while they set
 //! or clear it). The caps are the old tests' GB in GiB, exactly (40 MB is 0.0372529... GiB).
 //! Without a usable device the tests skip, unless `LINUS_GPU_REQUIRED=1`.
@@ -255,6 +257,71 @@ fn a_hessian_under_an_8_gb_cap_keeps_its_response_on_the_device() {
         .fold(0.0, f64::max);
     assert!(
         dh < 1e-9,
+        "capped against uncapped Hessian: max |dH| {dh:e}"
+    );
+}
+
+#[test]
+fn a_hessian_plans_its_two_electron_terms_where_they_run() {
+    // la18 B3LYP/def2-SVP: uncapped, the Hessian's density-fitted two-electron terms run on the
+    // device, and the plan's need counts their host arrays (no H-bar blocks); under a 1 GiB cap not
+    // even their split store fits beside their setup, so the plan puts them on the CPU before any
+    // work, with the reason, counts the CPU's terms with their H-bar blocks, and the run records
+    // the fallback (the SCF's J/K and the response's fall back at their setups there too); the
+    // Hessian is the uncapped one's to round-off (both responses in FP64)
+    let _cap = CAP.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::remove_var("LINUS_GPU_MEMORY_GIB");
+    let opts = json!({"method": "b3lyp", "basis": "def2-svp", "jk": "df", "grid": "pyscf:2",
+        "precision": {"response": "fp64"}});
+    // the plan's placement of hessian_jk and the parts of the Hessian's need
+    let planned = |s: &Session| -> (Value, Vec<String>) {
+        let p = serde_json::to_value(s.plan(linus::CalcType::Hessian).unwrap()).unwrap();
+        let parts = p["memory"]["phases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["phase"] == "hessian")
+            .unwrap()["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["what"].as_str().unwrap().to_string())
+            .collect();
+        (p["placement"]["hessian_jk"].clone(), parts)
+    };
+    let Some(mut free) = calc(opts.clone(), "gpu") else {
+        return;
+    };
+    let (on, parts) = planned(&free);
+    assert_eq!(on["on"], "gpu", "{on}");
+    assert!(!parts.iter().any(|w| w == "H-bar blocks"), "{parts:?}");
+    let hf = free.hessian().unwrap();
+    let bf = serde_json::to_value(free.backend_used()).unwrap();
+    assert_eq!(bf["hessian_jk"], "gpu", "{bf}");
+    drop(free);
+    let mut capped = opts.clone();
+    capped["device_memory_gib"] = json!(1.0);
+    let mut g = calc(capped, "gpu").unwrap();
+    let (on, parts) = planned(&g);
+    assert_eq!(on["on"], "cpu", "{on}");
+    let why = on["why"].as_str().unwrap_or_default().to_string();
+    assert!(
+        why.contains("the Hessian's two-electron terms need"),
+        "{on}"
+    );
+    assert!(parts.iter().any(|w| w == "H-bar blocks"), "{parts:?}");
+    let hg = g.hessian().unwrap();
+    let b = serde_json::to_value(g.backend_used()).unwrap();
+    assert_eq!(b["hessian_jk"], "cpu", "{b}");
+    assert_eq!(fallback_reason(&b, "hessian_jk"), Some(why), "{b}");
+    let dh = hg
+        .hessian
+        .iter()
+        .zip(&hf.hessian)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f64::max);
+    assert!(
+        dh < 1e-8,
         "capped against uncapped Hessian: max |dH| {dh:e}"
     );
 }

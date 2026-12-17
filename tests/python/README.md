@@ -43,10 +43,10 @@ differences are code differences.
 |---|---|---|---|
 | `compare_ints_pyscf.py` | one-electron, ERI, 3c/2c DF integrals, erf/erfc versions (`dump_ints` example) with libcint | `compare_ints_pyscf.py water.xyz def2-svp def2-universal-jkfit [--omega 0.3]` | 1e-13 |
 | `compare_df_pyscf.py` | `ints`: DF integrals incl. erf (`dump_df`); `scf`: RI-HF energies (`scf --jk ri`) | `compare_df_pyscf.py scf water.xyz def2-svp def2-universal-jkfit 8` | 1e-13 |
-| `compare_df_psi4.py` | RI-HF and range-separated exact exchange (wK) energies with Psi4 DF-SCF | `compare_df_psi4.py water.xyz def2-svp def2-universal-jkfit 8` | 4e-12 (HF), 1e-9 (wK) |
+| `compare_df_psi4.py` | RI-HF and range-separated exact exchange energies with Psi4 DF-SCF | `compare_df_psi4.py water.xyz def2-svp def2-universal-jkfit 8` | 4e-12 (HF); range-separated: 2-3e-5 Eh, the two long-range fits differ (Psi4's mixed wK, linus's robust), informational |
 | `compare_grad_pyscf.py` | HF/KS analytic gradients, exact or DF (`grad` example), PySCF level-3 grid with grid response | `compare_grad_pyscf.py ch3sh.xyz def2-tzvp hf [mult] [df]` | dE 1e-12, dG 1e-9 |
 | `compare_hess_pyscf.py` | analytic Hessians (R/U HF and KS, RSH, DF; `hess` example, fixed grid) | `compare_hess_pyscf.py nh3.xyz def2-tzvp hf 8 [df]`; `--mult 2 --charge 1` | HF 1.3e-9; DF + RSH informational (two RI schemes) |
-| `compare_rsh_pyscf.py` | wB97X, wB97X-D3BJ, wB97M-D3BJ, CAM-B3LYP, LC-wPBE energies and gradients; `--df` against PySCF with linus's wK exchange | `compare_rsh_pyscf.py water.xyz def2-svp wb97x-d3bj [--df]` | dE 1e-13, dG 5e-10 |
+| `compare_rsh_pyscf.py` | wB97X, wB97X-D3BJ, wB97M-D3BJ, CAM-B3LYP, LC-wPBE energies and gradients; `--df` against PySCF with linus's robust long-range fit | `compare_rsh_pyscf.py water.xyz def2-svp wb97x-d3bj [--df]` | dE 1e-13, dG 5e-10 |
 | `compare_vv10_pyscf.py` | wB97M-V, wB97X-V, B97M-V energies, VV10 energy and gradients | `compare_vv10_pyscf.py water.xyz def2-svp wb97m-v [--df] [--no-grid-response]` | dE 1e-11, dG 3e-9 (PySCF's own VV10 grid response) |
 | `compare_vv10_psi4.py` | VV10 energies at the model level (each program's own grids) | `compare_vv10_psi4.py water.xyz def2-svp wb97m-v` | ~1e-6 (grid) |
 | `compare_pcm_pyscf.py` | C-PCM, IEF-PCM, COSMO, SS(V)PE and SMD: energies, `--grad`, `--hess`, `--df` | `compare_pcm_pyscf.py water.xyz def2-svp b3lyp --model cpcm --grad`; `--model smd --solvent water` | dE 2e-11, dG 8e-10, dH 6e-9; SMD open-shell dG 1e-3 is PySCF's CDS gradient (`reference/checks/pyscf_cds_grad_fd.py`) |
@@ -66,10 +66,10 @@ Molecules: `tests/molecules/*.xyz` (Å). Every script converts with linus's bohr
 
 `read_xyz` / `read_xyz_bohr`, `pyscf_basis` / `pyscf_ecp` / `pyscf_mol` (PySCF given linus's
 `data/basis` files and their def2 ECPs), `pyscf_xc` (wb97x-d3bj -> PySCF wb97x-v with VV10 off,
-wb97m-d3bj -> wb97m-v; linus reports the D3(BJ) part separately), `wk_get_jk` (PySCF density
-fitting with linus's wK long-range exchange instead of PySCF's erf-metric fit), `linus_json`
+wb97m-d3bj -> wb97m-v; linus reports the D3(BJ) part separately), `robust_get_jk` (PySCF density
+fitting with linus's robust long-range exchange fit instead of PySCF's erf-metric fit), `linus_json`
 (run `linus --json` on a request), `mol_key` and `cached` (the PySCF cache), and `psi4_cwd`.
-`compare_ints_pyscf.pyscf_basis` and `compare_rsh_pyscf.wk_get_jk` stay importable for
+`compare_ints_pyscf.pyscf_basis` stays importable for
 `reference/run_ref.py` and the bench scripts. The module is imported as `common` with
 tests/python on `sys.path`; don't combine it in one process with `bench/workflows/common.py`.
 

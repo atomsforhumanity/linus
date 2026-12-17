@@ -360,8 +360,14 @@ impl Session {
     pub fn gradient_for(&mut self, purpose: Purpose) -> Result<GradientResult, LinusError> {
         let gs = self.scf_stage(purpose)?;
         let g = self.cx.progress.stage("gradient", || {
-            self.cx
-                .gradient_at(&gs, gs.reference(&self.cx.pool, self.par()))
+            // the reference determinant's build is the gradient stage's too
+            let t = std::time::Instant::now();
+            let reference = gs.reference(&self.cx.pool, self.par());
+            let secs = t.elapsed().as_secs_f64();
+            self.cx.gradient_at(&gs, reference).map(|mut g| {
+                g.timers.add("gradient", secs);
+                g
+            })
         });
         // the gradient is the last phase of the call to use the metrics (crate::context)
         self.cx.integrals.release_metrics();

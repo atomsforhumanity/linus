@@ -60,7 +60,7 @@ sum to zero over atoms (translational invariance).
 | `GridSpec::orca_nl(1/2/3)` (`nlc.rs`) | ORCA 6.0.0's VV10 ("NL") grids. DefGrid3: AngularGrid 3 at IntAcc 4.159 = `orca_defgrid(1)` (exact). DefGrid1/2: AngularGrid 1/2 at IntAcc 4.004, approximated (DefGrid1 radial grid, shell counts fitted to ORCA's single-atom NL point counts) | ORCA's NL point counts (water 6340 / 2466 / 3858) | DefGrid3: identical points; DefGrid1/2: counts within ~15% |
 | `GridSpec::psi4_vv10()` (`nlc.rs`) | Psi4 1.11's VV10 grid: `psi4_default()` with 50 radial x 146 Lebedev points | VV10 energies vs Psi4 | 1e-8 Eh (model level) |
 | `GridSpec::orca_defgrid_guess(1/2/3)` | the ORCA-like grid that `orca:N` was until 2026-11-07 (from the manual's outline); base of the COSX grids | -- | not ORCA's grid (see below) |
-| `GridSpec::linus(1..4)` | linus production grids (Treutler M4 + xi, 5-region pruning, SSF + Treutler adjust, weight cutoff 1e-15) | accuracy benchmark below | -- |
+| `GridSpec::linus(1..5)` | linus production grids (Treutler M4 + xi, 5-region pruning, SSF + Treutler adjust, weight cutoff 1e-15) | accuracy benchmark below | -- |
 
 Psi4 caveats: Psi4's default "standard orientation" depends on LAPACK eigenvector signs and is
 not re-derived here (`psi4_default()` uses our own principal-axis orientation unless given

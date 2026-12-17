@@ -1,0 +1,7 @@
+[
+ {"name": "cpu.pbz3.wb97x.tz.uh", "xyz": "p_benzyne.xyz", "method": "wb97x-d3bj", "basis": "def2-tzvp", "calctype": "hessian", "mult": 3, "memory_gib": "plan", "opts": {"backend": "cpu"}},
+ {"name": "cpu.caf.b3lyp.svp.h.t1", "xyz": "caffeine.xyz", "method": "b3lyp", "basis": "def2-svp", "calctype": "hessian", "memory_gib": "plan", "opts": {"backend": "cpu"}},
+ {"name": "cpu.caf.b3lyp.svp.h.t8", "xyz": "caffeine.xyz", "method": "b3lyp", "basis": "def2-svp", "calctype": "hessian", "threads": 8, "memory_gib": "plan", "opts": {"backend": "cpu"}},
+ {"name": "cpu.u1an39.b3lyp.svp.h.t8", "xyz": "u1an39.xyz", "charge": -1, "method": "b3lyp", "basis": "def2-svp", "calctype": "hessian", "threads": 8, "memory_gib": "plan", "opts": {"backend": "cpu"}},
+ {"name": "cpu.caf.hf.svp.h.tol9.t8", "xyz": "caffeine.xyz", "method": "hf", "basis": "def2-svp", "calctype": "hessian", "threads": 8, "memory_gib": "plan", "opts": {"backend": "cpu", "response": {"tol": 1e-09}}}
+]

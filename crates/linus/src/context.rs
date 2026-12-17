@@ -20,6 +20,9 @@
 //!   energy, at the end of a gradient, and after the setup of a Hessian's or a polarizability's
 //!   response (the response's J/K keeps no metric); the fits hold their own reference while
 //!   they run.
+//! - **The density-fitting layout's kept shell pairs** of each auxiliary basis set and their
+//!   rows ([`DfKept`]), which the memory estimates of a device's density fitting size its data
+//!   from, several times a call.
 //! - **The overlap matrix** S.
 //! - **The XC integrators** of the method, one per grid a phase asked for (with VV10 on its NLC
 //!   grid), shared by the SCF, the gradient, the Hessian and the polarizability. An integrator's
@@ -51,12 +54,25 @@ pub(crate) struct IntegralContext {
     aux: Mutex<Vec<(String, Arc<BasisSet>)>>,
     /// The Coulomb metrics of the auxiliary basis sets by name.
     metrics: Mutex<Vec<(String, Arc<CoulombMetric>)>>,
+    /// The density-fitting layouts' kept pairs by auxiliary basis set name.
+    df_kept: Mutex<Vec<(String, Arc<DfKept>)>>,
     /// S.
     overlap: OnceLock<Mat<f64>>,
     /// The XC integrators by grid.
     xc: Mutex<Vec<(XcKey, Arc<XcIntegrator>)>>,
     /// The dipole integrals (x, y, z): built, or being built on a thread of their own.
     dipole: Mutex<Dipole>,
+}
+
+/// The shell pairs a density-fitting layout over an auxiliary basis set keeps
+/// ([`IntegralContext::df_kept`]): `linus_ints::eri3c::df_kept_pairs` of the context's pairs at
+/// the density-fitting pair threshold, and the layout's rows.
+pub(crate) struct DfKept {
+    /// Indices of the kept pairs in the context's (index-ordered) pair set (the device's
+    /// estimate of its packed records reads them).
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    pub kept: Vec<usize>,
+    pub rows: linus_ints::eri3c::DfRows,
 }
 
 /// The dipole integrals of [`IntegralContext::dipole`].
@@ -217,6 +233,31 @@ impl IntegralContext {
     /// holding it are done (an SCF's fitting holds its own through the iterations).
     pub fn release_metrics(&self) {
         lock(&self.metrics).clear();
+    }
+
+    /// The shell pairs of `basis` (this context's index-ordered pairs, built if none are held)
+    /// that a density-fitting layout over the auxiliary basis set `name` (`aux`, placed on this
+    /// context's atoms) keeps at the density-fitting pair threshold, and their rows: the ones
+    /// an earlier estimate found, else found here (the pair list and its Schwarz factors are the
+    /// same at every derivative order, so the kept pairs are too).
+    pub fn df_kept(&self, name: &str, basis: &BasisSet, aux: &BasisSet) -> Arc<DfKept> {
+        let found =
+            |v: &[(String, Arc<DfKept>)]| v.iter().find(|(n, _)| n == name).map(|(_, k)| k.clone());
+        if let Some(k) = found(&lock(&self.df_kept)) {
+            return k;
+        }
+        let qmax = linus_ints::eri3c::Aux3c::new(aux).qmax;
+        let cut = linus_ints::eri3c::DfThresholds::default().pair;
+        let pairs = self.pairs(basis, DerivOrder::Zero);
+        let kept = linus_ints::eri3c::df_kept_pairs(&pairs, qmax, cut);
+        let rows = linus_ints::eri3c::DfRows::new(basis, &pairs, &kept);
+        let k = Arc::new(DfKept { kept, rows });
+        let mut v = lock(&self.df_kept);
+        if let Some(c) = found(&v) {
+            return c;
+        }
+        v.push((name.to_string(), k.clone()));
+        k
     }
 
     /// The overlap matrix S of `basis` (this context's geometry).

@@ -6,6 +6,9 @@
 //!
 //! Every computation runs with the GIL released, on the session's own thread pool.
 //!
+//! The type stub `python/linus/_linus.pyi` declares this module's names and signatures for type
+//! checkers: change it with them (CI's `python -m mypy.stubtest linus._linus` compares the two).
+//!
 //! Errors are the classes of Python's `linus.errors` (`qcdata.ProgramError` subclasses):
 //! `LinusError` (base), `InputError` (also a `ValueError`), `UnsupportedError` (also a
 //! `NotImplementedError`), `ResourceError` (also a `MemoryError`), `BackendError` (the GPU backend

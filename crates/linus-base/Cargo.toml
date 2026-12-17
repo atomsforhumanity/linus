@@ -20,3 +20,6 @@ faer.workspace = true
 rayon.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"

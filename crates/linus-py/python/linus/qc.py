@@ -9,12 +9,14 @@ threads, memory and GPUs). What it adds is what a runner needs before it runs an
 capabilities, the settings and record schemas, the plan, and `LinusProgram.numerics`, the
 numerics identity a result store records with every run of linus (decision 29).
 
+```pycon
 >>> from linus.qc import program
 >>> program.capabilities()["methods"]["b3lyp"]
 ['energy', 'gradient', 'hessian']
 >>> out = program.compute(inp, ctx)                  # = linus.compute(inp, ctx); raises on failure
 >>> with program.open_session(inp, ctx) as s:        # = linus.Session(inp, ctx=ctx)
 ...     s.compute(x)
+```
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
-from qcdata import CalcType, ProgramInput, ProgramOutput
+from qcdata import CalcType, ProgramInput, ProgramOutput, SinglePointData
 
 from . import _linus
 from .session import CALCTYPES, PROGRAM, Session, compute
@@ -79,11 +81,13 @@ class LinusProgram:
 
     def settings_schema(self, calctype: CalcType | str | None = None) -> dict[str, Any]:
         """The JSON Schema of linus's keywords (and of ``resolved.settings``) for a calctype."""
-        return json.loads(_linus.settings_schema(None if calctype is None else CalcType(calctype).value))
+        schema: dict[str, Any] = json.loads(_linus.settings_schema(None if calctype is None else CalcType(calctype).value))
+        return schema
 
     def record_schema(self, calctype: CalcType | str | None = None) -> dict[str, Any]:
         """The JSON Schema of a run's record (diagnostic: its keys may change between versions)."""
-        return json.loads(_linus.record_schema())
+        schema: dict[str, Any] = json.loads(_linus.record_schema())
+        return schema
 
     def plan(self, inp: ProgramInput) -> dict[str, Any]:
         """The input checked and planned, nothing computed: ``resolved``, ``resources``,
@@ -91,7 +95,7 @@ class LinusProgram:
         with Session(inp, calctypes=[inp.calctype]) as s:
             return s.plan()
 
-    def compute(self, inp: ProgramInput, ctx: Any = None) -> ProgramOutput:
+    def compute(self, inp: ProgramInput, ctx: Any = None) -> ProgramOutput[ProgramInput, SinglePointData]:
         """One calculation (`linus.compute`); a failure raises `linus.LinusError`, a
         `qcdata.ProgramError` with the failed output."""
         return compute(inp, ctx)

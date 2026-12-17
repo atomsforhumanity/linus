@@ -22,14 +22,17 @@
 //!   ([`PanelKernel::Strided`], portable). Emulated K unpacks each block into the dense
 //!   A_Q\[q\]\[m\]\[n\] (both triangles) and runs X_Q = A_Q^T C as one GEMM.
 //! - Range-separated exchange (`GpuDfJk::set_exchange_operator`, the operator
-//!   a/r + b erf(omega r)/r of a range-separated hybrid): the CPU `DfJk`'s wK scheme (Psi4's),
-//!   with B^omega = (mn|erf(omega r)/r|P) L^-T, the Coulomb metric, on the same rows, so that
+//!   a/r + b erf(omega r)/r of a range-separated hybrid): the CPU `DfJk`'s robust long-range
+//!   fit, (fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit) with the Coulomb metric, through the
+//!   long-range tensor B~^omega = 2 B^omega - B Omega on the rows of B (B^omega =
+//!   (mn|erf(omega r)/r|P) L^-T, Omega = L^-1 (P|erf|Q) L^-T), so that
 //!   a K + b K_LR = a Z Z^T + b (Z Zw^T + Zw Z^T) / 2 = M + M^T with Z = B^T C,
-//!   Zw = (B^omega)^T C and M = Z W^T, W = (a Z + b Zw) / 2. Per auxiliary block: X_Q as above,
-//!   Xw_Q from the unpacked block of B^omega, W_Q = (a X_Q + b Xw_Q) / 2, K += X_Q W_Q^T (one
+//!   Zw = (B~^omega)^T C and M = Z W^T, W = (a Z + b Zw) / 2. Per auxiliary block: X_Q as above,
+//!   Xw_Q from the unpacked block of B~^omega, W_Q = (a X_Q + b Xw_Q) / 2, K += X_Q W_Q^T (one
 //!   full GEMM); K = M + M^T at the end. Twice the exchange work of a global hybrid, as on the
-//!   CPU. B^omega is built as B is, with the erf operator; its storage follows the same budget
-//!   rules as B's.
+//!   CPU. B~^omega is built as B is, with the erf operator, each fitted batch corrected by one
+//!   GEMM with Omega and B's rows (`LrFix`, in the fit's arithmetic); its storage follows the
+//!   same budget rules as B's.
 //!
 //! Setup, all on the device ([`GpuDfJkOptions::integrals`], [`GpuDfJkOptions::fit`]):
 //! - the three-center integrals of B and B^omega from the generated kernels
@@ -1583,8 +1586,31 @@ mod device {
             lr_storage: opts.lr_storage,
             k_block: opts.k_block,
             k_workspace: opts.k_workspace,
-            setup_extra,
+            // the long-range tensor's build holds the robust fit's correction beside it
+            setup_extra: setup_extra
+                + if opts.omega.is_some() {
+                    plan::lr_fix_bytes(sizes.naux)
+                } else {
+                    0
+                },
         }
+    }
+
+    /// Whether a [`GpuDfJk`] of `sizes` set up with `opts` within `budget` device bytes (its
+    /// setup holding `setup_extra` beside the tensors) keeps its tensors on the device: a rung
+    /// of [`plan::plan`] without streaming fits (a plan before any setup, as the setup's own
+    /// [`plan_request`] makes it).
+    pub fn tensors_fit_device(
+        opts: &GpuDfJkOptions,
+        sizes: plan::DfSizes,
+        budget: usize,
+        setup_extra: usize,
+    ) -> bool {
+        let opts = GpuDfJkOptions {
+            host_budget: Some(0),
+            ..opts.clone()
+        };
+        plan::plan(&plan_request(&opts, sizes, budget, setup_extra)).is_ok()
     }
 
     /// [`GpuDfJkOptions::k_panel_workspace`] (0: [`plan::PANEL_WORKSPACE`]).
@@ -1837,6 +1863,66 @@ mod device {
             })
         }
 
+        /// The rows of the column-major n x n matrix `m` in this fit's slices (ascending), as
+        /// the left operand of [`OzFit::product`].
+        fn slice_rows(
+            &mut self,
+            gpu: &Gpu,
+            m: &DeviceBuf<f64>,
+            n: usize,
+        ) -> Result<Sliced, GpuError> {
+            let mut sl = Sliced::new(gpu, n, n, self.slices, Order::Ascending)?;
+            self.ozaki.slice(
+                gpu,
+                Vectors {
+                    buf: m,
+                    off: 0,
+                    ld: n,
+                    contiguous: false,
+                },
+                &mut sl,
+                &mut self.work,
+            )?;
+            Ok(sl)
+        }
+
+        /// out = alpha A X + beta out in this fit's arithmetic for `a` in slices (its rows k
+        /// values each, [`OzFit::slice_rows`]) and the `cn` columns of k values at src[soff..]
+        /// (leading dimension k), sliced a chunk of columns at a time; out a.rows x cn at
+        /// out\[ooff..\] (leading dimension a.rows).
+        #[allow(
+            clippy::too_many_arguments,
+            reason = "the operands, their layouts and the product's scalars"
+        )]
+        fn product(
+            &mut self,
+            gpu: &Gpu,
+            a: &Sliced,
+            (src, soff, k): (&DeviceBuf<f64>, usize, usize),
+            cn: usize,
+            (alpha, beta): (f64, f64),
+            out: &mut DeviceBuf<f64>,
+            ooff: usize,
+        ) -> Result<(), GpuError> {
+            let (oz, cols, work) = (&self.ozaki, &mut self.cols, &mut self.work);
+            let mut c0 = 0;
+            while c0 < cn {
+                let n = self.chunk.min(cn - c0);
+                Self::slice_cols(oz, gpu, cols, work, src, soff + c0 * k, k, n, k)?;
+                oz.gemm(
+                    gpu,
+                    a.view(),
+                    cols.view(),
+                    alpha,
+                    beta,
+                    (&mut *out, ooff + c0 * a.rows, a.rows),
+                    work,
+                )?;
+                c0 += n;
+            }
+            Ok(())
+        }
+
         /// Slices `cn` columns of `k` values (column c's at off + c ld of `buf`) into `cols`.
         #[allow(
             clippy::too_many_arguments,
@@ -1977,6 +2063,117 @@ mod device {
         }
     }
 
+    /// Omega = L^-1 (P|erf(omega r)/r|Q) L^-T of the Coulomb metric's lower factor `chol`
+    /// (naux x naux, column-major, symmetrized): the robust long-range fit's metric term (the
+    /// CPU `DfJk`'s). The erf metric is formed on the CPU, the two solves run on the device.
+    pub(crate) fn omega_matrix(
+        gpu: &Gpu,
+        gemm: &Gemm,
+        chol: &DeviceBuf<f64>,
+        aux: &BasisSet,
+        omega: f64,
+    ) -> Result<DeviceBuf<f64>, GpuError> {
+        let naux = aux.nbf;
+        let w = crate::cpu::metric(&Aux3c::new(aux), 0.0, &Operator::LongRange { omega });
+        let mut y = gpu.upload(&w)?;
+        let l = MatRef::new(chol, 0, naux);
+        // L^-1 W, transposed on the host (W L^-T), then L^-1 of it
+        gemm.trsm_lower_left(Op::N, (naux, naux), l, MatMut::new(&mut y, 0, naux))?;
+        let yh = gpu.download(&y)?;
+        let yt: Vec<f64> = (0..naux * naux)
+            .map(|i| yh[(i % naux) * naux + i / naux])
+            .collect();
+        gpu.upload_into(&mut y, 0, &yt)?;
+        gemm.trsm_lower_left(Op::N, (naux, naux), l, MatMut::new(&mut y, 0, naux))?;
+        let oh = gpu.download(&y)?;
+        let sym: Vec<f64> = (0..naux * naux)
+            .map(|i| 0.5 * (oh[i] + oh[(i % naux) * naux + i / naux]))
+            .collect();
+        gpu.upload_into(&mut y, 0, &sym)?;
+        Ok(y)
+    }
+
+    /// The robust long-range fit's correction of a B^omega build ([`GpuDfJk::store_long_range`]):
+    /// every fitted batch of B^omega becomes 2 B^omega - B Omega, with the stored B's rows (the
+    /// CPU `DfJk`'s B~^omega), in the fit's arithmetic (the Ozaki scheme's with the Ozaki fit,
+    /// else native FP64).
+    struct LrFix<'a> {
+        /// Omega, naux x naux (symmetric).
+        omega: &'a DeviceBuf<f64>,
+        /// Omega's rows in the Ozaki fit's slices.
+        omega_sl: Option<&'a Sliced>,
+        /// The stored B, on the device or in host blocks (`blocks`, `nx` rows).
+        b: &'a Store,
+        blocks: &'a [(usize, usize)],
+        nx: usize,
+        /// Host-stored B's rows of a product (naux x [`plan::LR_CHUNK`]).
+        stage: Option<DeviceBuf<f64>>,
+    }
+
+    impl LrFix<'_> {
+        /// buf\[off..\] (the fitted B^omega rows r0..r0 + rows, naux each) <- 2 buf - Omega B.
+        #[allow(
+            clippy::too_many_arguments,
+            reason = "the device, the products' engines and the batch"
+        )]
+        fn correct(
+            &mut self,
+            gpu: &Gpu,
+            gemm: &Gemm,
+            mut oz: Option<&mut OzFit>,
+            buf: &mut DeviceBuf<f64>,
+            off: usize,
+            r0: usize,
+            rows: usize,
+            naux: usize,
+        ) -> Result<(), GpuError> {
+            let mut c0 = 0;
+            while c0 < rows {
+                let cn = match self.b {
+                    Store::Device(_) => rows - c0,
+                    Store::Host(_) => plan::LR_CHUNK.min(rows - c0),
+                };
+                let (src, soff): (&DeviceBuf<f64>, usize) = match self.b {
+                    Store::Device(b) => (b, (r0 + c0) * naux),
+                    Store::Host(h) => {
+                        let st = self.stage.as_mut().ok_or_else(|| {
+                            GpuError::Contract("DF-J/K: the long-range correction's staging".into())
+                        })?;
+                        for &(q0, nq) in self.blocks {
+                            gpu.upload_block_from_host(
+                                h.host(),
+                                q0 * self.nx + (r0 + c0) * nq,
+                                nq,
+                                st,
+                                q0,
+                                naux,
+                                nq,
+                                cn,
+                            )?;
+                        }
+                        (&*st, 0)
+                    }
+                };
+                let ooff = off + c0 * naux;
+                match (oz.as_deref_mut(), self.omega_sl) {
+                    (Some(f), Some(osl)) => {
+                        f.product(gpu, osl, (src, soff, naux), cn, (-1.0, 2.0), buf, ooff)?
+                    }
+                    _ => gemm.gemm(
+                        Arith::Fp64,
+                        GemmDims::new(Op::N, Op::N, naux, cn, naux),
+                        (-1.0, 2.0),
+                        MatRef::new(self.omega, 0, naux),
+                        MatRef::new(src, soff, naux),
+                        MatMut::new(buf, ooff, naux),
+                    )?,
+                }
+                c0 += cn;
+            }
+            Ok(())
+        }
+    }
+
     /// How a tensor build fits its batches: the triangular solve with the metric's factor L
     /// (`chol`), blocked with Ozaki-scheme updates when `oz` is set.
     struct Fitter<'a> {
@@ -2008,6 +2205,7 @@ mod device {
         nq: usize,
         times: &mut TensorTimes,
         grant: Option<&crate::pool::Grant>,
+        mut lr: Option<LrFix<'_>>,
     ) -> Result<(Store, f64), GpuError> {
         let t_all = Instant::now();
         let (naux, nx) = (lay.naux, lay.nx);
@@ -2043,9 +2241,10 @@ mod device {
             }
             Ok(())
         };
+        // the fit of rows r0.. (with the long-range correction of a B^omega build)
         let mut fit = |buf: &mut DeviceBuf<f64>,
                        off: usize,
-                       rows: usize,
+                       (r0, rows): (usize, usize),
                        tl: &mut Timeline<'_, TensorTimes>|
          -> Result<(), GpuError> {
             match fitter.oz.as_deref_mut() {
@@ -2061,6 +2260,20 @@ mod device {
                 }
                 Some(f) => f.apply(gpu, buf, off, rows, naux, tl)?,
             }
+            if let Some(fx) = lr.as_mut() {
+                let m0 = tl.mark()?;
+                fx.correct(
+                    gpu,
+                    gemm,
+                    fitter.oz.as_deref_mut(),
+                    buf,
+                    off,
+                    r0,
+                    rows,
+                    naux,
+                )?;
+                tl.close(|t| &mut t.fit, m0)?;
+            }
             Ok(())
         };
         let store = match storage {
@@ -2071,7 +2284,7 @@ mod device {
                 let mut b = gpu.alloc_zeros::<f64>(nx * naux)?;
                 for &(p0, p1, r0, rows) in &batches {
                     fill(&mut b, r0 * naux, (p0, p1, rows), &mut tl, times)?;
-                    fit(&mut b, r0 * naux, rows, &mut tl)?;
+                    fit(&mut b, r0 * naux, (r0, rows), &mut tl)?;
                 }
                 Store::Device(b)
             }
@@ -2082,7 +2295,7 @@ mod device {
                 let mut stage = gpu.alloc_zeros::<f64>(batch_rows * naux)?;
                 for &(p0, p1, r0, rows) in &batches {
                     fill(&mut stage, 0, (p0, p1, rows), &mut tl, times)?;
-                    fit(&mut stage, 0, rows, &mut tl)?;
+                    fit(&mut stage, 0, (r0, rows), &mut tl)?;
                     // rows r0.. of each block: nq x rows at q0 nx + r0 nq
                     let m0 = tl.mark()?;
                     for &(q0, nqb) in blocks {
@@ -2265,6 +2478,11 @@ mod device {
                             8 * batch_rows.min(nx) * naux
                         } else {
                             0
+                        }
+                        + if omega.is_some() {
+                            plan::lr_fix_bytes(naux)
+                        } else {
+                            0
                         };
                     let stored = dfplan.device_bytes - work;
                     let room = budget.saturating_sub(stored + held);
@@ -2360,6 +2578,7 @@ mod device {
                 nq,
                 &mut times.b,
                 grant.as_ref(),
+                None,
             )?;
             let tensor_violations = grant.as_ref().map_or_else(Vec::new, |g| g.violations());
             drop(grant);
@@ -2536,6 +2755,25 @@ mod device {
                     "DF-J/K: the long-range tensor's rows differ from the setup's".into(),
                 ));
             }
+            // the robust long-range fit: B~^omega = 2 B^omega - B Omega (module docs), Omega in
+            // the fit's arithmetic
+            let om = omega_matrix(gpu, &self.gemm, fitter.chol, &self.aux, omega)?;
+            let om_sl = match fitter.oz.as_deref_mut() {
+                Some(f) => Some(f.slice_rows(gpu, &om, self.naux)?),
+                None => None,
+            };
+            let stage = match self.store {
+                Store::Host(_) => Some(gpu.alloc_zeros::<f64>(self.naux * plan::LR_CHUNK)?),
+                Store::Device(_) => None,
+            };
+            let fix = LrFix {
+                omega: &om,
+                omega_sl: om_sl.as_ref(),
+                b: &self.store,
+                blocks: &self.blocks,
+                nx: self.nx,
+                stage,
+            };
             let (store, _) = build_tensor(
                 gpu,
                 &self.gemm,
@@ -2549,7 +2787,9 @@ mod device {
                 self.resolved.k_block,
                 &mut self.setup_times.lr,
                 None,
+                Some(fix),
             )?;
+            drop((om, om_sl));
             // the held bytes: drop a previous B^omega's, add this one's
             if let Some(old) = self.lr.take() {
                 let (d, h) = store_bytes(&old.store);
@@ -3032,6 +3272,15 @@ mod device {
 
         /// Crate-internal (the response engine): the row tables' unpacker, for tensors with
         /// these rows.
+        /// Crate-internal (the response engine's robust long-range tensor): the stored B on the
+        /// device (naux x nx, row x contiguous), None with host storage.
+        pub(crate) fn device_tensor(&self) -> Option<&DeviceBuf<f64>> {
+            match &self.store {
+                Store::Device(b) => Some(b),
+                Store::Host(_) => None,
+            }
+        }
+
         pub(crate) fn unpacker(&self) -> Unpacker<'_> {
             Unpacker {
                 nx: self.nx,

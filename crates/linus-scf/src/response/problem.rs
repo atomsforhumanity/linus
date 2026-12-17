@@ -284,6 +284,7 @@ impl<'a> ResponseProblem<'a> {
             max_iter,
             progress: self.progress.0.clone(),
             solve: self.progress.1,
+            cap: None,
         };
         let mut apply = |zs: &[Vec<f64>]| -> Result<Products, LinusError> {
             // (A + B) on the new directions (one batched induced-Fock build); dF[z] C_o of all

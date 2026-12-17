@@ -1,20 +1,22 @@
 {
  "meta": {
-  "generated": "2026-11-11T08:43:00+00:00",
+  "generated": "2026-12-10T07:32:25+00:00",
   "linus_git": [
    "1578c19",
    "4f3be67",
-   "76f7899"
+   "76f7899",
+   "tour-1.3-7-gf37cab1f"
   ],
   "linus_git_now": {
-   "commit": "30ce9d204606b221863501728d97a01386e6a29e",
-   "describe": "30ce9d20",
+   "commit": "f37cab1f019e45b92d0a12e2d05fdc1fbc01b11e",
+   "describe": "tour-1.3-7-gf37cab1f",
    "dirty": false,
-   "binary_mtime": "2026-11-11T07:02:35+00:00"
+   "binary_mtime": "2026-12-10T07:31:46+00:00"
   },
   "versions": {
    "linus": [
-    "0.1.0"
+    "0.1.0",
+    "0.1.6"
    ],
    "pyscf": [
     "2.15.0"
@@ -81,7 +83,7 @@
    "psi4-df-gradient": "Psi4 1.11's density-fitted gradients differ from PySCF's, ORCA's and linus's (which agree with each other) by up to ~2e-8 Eh/bohr for CH3SH and ~3e-7 for la18, while the DF energies agree to 1e-11; its finite-difference Hessians (step 0.005 bohr) amplify that to ~1e-5 Eh/bohr^2.",
    "grid-response-convention": "Fixed-grid DFT Hessian (PySCF, linus default) against ORCA's Hessian with grid response (NumFreq: differences of gradients with weight derivatives): the difference is the grid-response terms, large on the pruned level-5 grid for meta-GGAs (r2SCAN water 2.4e-2 Eh/bohr^2) and def2-TZVP. linus's Hessian with first-order grid response (hess_grid_response) agrees with ORCA NumFreq within the grid tolerance in this case (extra row).",
    "metagga-grid-sensitivity": "Meta-GGA (TPSS, r2SCAN) references on different grids: these functionals are much more grid sensitive than GGAs, especially to PySCF's angular pruning (r2SCAN water gradients: PySCF level 9 vs Psi4 150x974 1.5e-5 Eh/bohr); linus agrees with each reference on its own grid.",
-   "rsh-ri-fitting": "Range-separated hybrids with RI-JK: PySCF, Psi4 and ORCA fit the long-range (erf) exchange differently with the same auxiliary basis (PySCF: erf-attenuated metric and 3-index integrals; Psi4 MemDF wK: mixed Coulomb/erf fit; ORCA: its own RIJK). CAM-B3LYP CH3SH/def2-SVP: PySCF-Psi4 1.9e-6 Eh on the same unpruned grid, where exact integrals agree to 6e-10; PySCF-ORCA 3.6e-6, Psi4-ORCA 1.7e-6 (exact: 2e-9 and 4e-9). A linus RI range-separated result can match at most one program's fit; the others differ by the fit.",
+   "rsh-ri-fitting": "Range-separated hybrids with RI-JK: linus, PySCF, Psi4 and ORCA fit the long-range (erf) exchange differently with the same auxiliary basis (linus: the robust fit (fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit) with Coulomb-metric coefficients, error second order in the fitting residual; PySCF: erf-attenuated metric and 3-index integrals; Psi4 MemDF wK: the mixed fit 1/2 [(fit|erf|exact) + (exact|erf|fit)], first order; ORCA: its own RIJK). wB97X CH3SH/def2-SVP on matched grids: linus-PySCF 3.9e-7 Eh, linus-Psi4 7.7e-6, PySCF-Psi4 8.1e-6. CAM-B3LYP: PySCF-Psi4 1.9e-6 Eh on the same unpruned grid, where exact integrals agree to 6e-10; PySCF-ORCA 3.6e-6, Psi4-ORCA 1.7e-6 (exact: 2e-9 and 4e-9). PySCF patched to the robust fit gives linus's result (ch3sh.wb97x.def2-svp.df.robust: 2e-12 Eh); the other programs differ by their fits.",
    "psi4-ecp-integrals": "Psi4 1.11's ECP integrals (libecpint) are less accurate than libcint's (PySCF) and linus's, which agree with each other to ~1e-14 relative: the generalized eigenvalues of (U_ECP, S) of the same def2 basis (invariant to function order and normalization; tests/python/ecp_psi4_check.py) differ from both by up to 1e-5 (relative ~4e-8; HI/def2-SVP 3.6e-7, Au2 9e-6), so Psi4 energies of ECP molecules sit 1e-8-1e-6 Eh from the others (HI HF/def2-SVP: +2.3e-8) and its gradients carry the same relative error. Same ECP data (Psi4's def2 gbs files match the BSE ones digit for digit).",
    "orca-ecp-integrals": "ORCA 6.0.0 with ECP atoms differs from PySCF and linus, which agree with each other to ~1e-12 Eh (L-P), by the same amount in both columns: HF energies HI 5e-11, CH3I/def2-TZVP 2e-10, Au2 1.3e-8, PdCl2(PH3)2 1.3e-8, PtCl4 2- 3.6e-8 Eh; analytic HF Hessians up to 1.4e-6 Eh/bohr^2. Applied up to 1e-7 Eh (energy), 1e-6 (dipole, gradient), 1e-5 (Hessian), 0.1 cm^-1; beyond that a cell fails.",
    "orca-other-state": "Au2+ (doublet): ORCA's SCF from its own guess converges to a state 0.077 Eh (UHF) / 0.021 Eh (UKS B3LYP) above the one linus, PySCF and Psi4 find (they agree with each other to 2e-12 Eh, L-P); not the same solution.",
@@ -92,9 +94,11 @@
     "convergence": "extreme",
     "max_iter": 300
    },
-   "int_thresh": 1e-14,
+   "jk": {
+    "screening": 1e-14
+   },
    "response": {
-    "cphf_tol": 1e-09
+    "tol": 1e-09
    }
   },
   "reference_settings": {
@@ -136,7 +140,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -549,7 +553,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -962,7 +966,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -1375,7 +1379,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -1788,7 +1792,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -2201,7 +2205,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -2614,7 +2618,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -3027,7 +3031,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -3475,7 +3479,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -3923,7 +3927,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -4336,7 +4340,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -4749,7 +4753,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -5159,7 +5163,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -5569,7 +5573,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -5979,7 +5983,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -6389,7 +6393,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -7025,7 +7029,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -7661,7 +7665,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -8297,7 +8301,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -8933,7 +8937,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -9599,7 +9603,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -10266,7 +10270,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -10932,7 +10936,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -11598,7 +11602,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -12262,7 +12266,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -12927,7 +12931,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -13591,7 +13595,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -14255,7 +14259,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -14924,7 +14928,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -15594,7 +15598,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -16264,7 +16268,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -16935,7 +16939,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -17606,7 +17610,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -17970,7 +17974,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -18327,7 +18331,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -18992,7 +18996,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -19351,7 +19355,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -19708,7 +19712,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -20271,7 +20275,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -20835,7 +20839,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -21469,7 +21473,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -22134,7 +22138,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -22799,7 +22803,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -23470,7 +23474,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -24014,7 +24018,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -24559,7 +24563,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -25104,7 +25108,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -25461,7 +25465,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -26006,7 +26010,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -26730,7 +26734,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -27147,7 +27151,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -27844,7 +27848,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -28234,7 +28238,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -28649,7 +28653,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -28921,7 +28925,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -29279,7 +29283,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -29636,7 +29640,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -30310,7 +30314,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -30327,9 +30331,9 @@
      "not_implemented": null,
      "hessian_method": null,
      "gradient_method": null,
-     "date": "2026-11-09T09:38:52+00:00",
-     "spec_hash": "bf4f516714519dc3",
-     "version": "0.1.0"
+     "date": "2026-12-10T07:32:20+00:00",
+     "spec_hash": "12f7cb8c2568b4c4",
+     "version": "0.1.6"
     },
     "pyscf@pyscf:9": {
      "program": "pyscf",
@@ -30349,9 +30353,9 @@
      "not_implemented": null,
      "hessian_method": null,
      "gradient_method": null,
-     "date": "2026-11-09T09:37:30+00:00",
-     "spec_hash": "dc20e27aeb6f101c",
-     "version": "0.1.0"
+     "date": "2026-12-10T07:31:56+00:00",
+     "spec_hash": "4eb841369330f69f",
+     "version": "0.1.6"
     },
     "pyscf@pyscf:5": {
      "program": "pyscf",
@@ -30371,9 +30375,9 @@
      "not_implemented": null,
      "hessian_method": null,
      "gradient_method": null,
-     "date": "2026-11-09T09:37:32+00:00",
-     "spec_hash": "50f582e1b295a466",
-     "version": "0.1.0"
+     "date": "2026-12-10T07:31:57+00:00",
+     "spec_hash": "c016458c1ba6a1ba",
+     "version": "0.1.6"
     },
     "psi4@psi4": {
      "program": "psi4",
@@ -30393,9 +30397,9 @@
      "not_implemented": null,
      "hessian_method": "5-point central differences (step 0.005 bohr) of linus gradients without grid response on the psi4 grid, symmetrized, translations projected as Psi4 does",
      "gradient_method": null,
-     "date": "2026-11-09T09:38:09+00:00",
-     "spec_hash": "736e69c1ba1393c0",
-     "version": "0.1.0"
+     "date": "2026-12-10T07:32:19+00:00",
+     "spec_hash": "5ab55c4118c086c3",
+     "version": "0.1.6"
     },
     "psi4@fine": {
      "program": "psi4",
@@ -30439,7 +30443,7 @@
      "a": "linus@pyscf:9",
      "b": "pyscf@pyscf:9",
      "kind": "exact",
-     "max_abs": 8.062183042056859e-06,
+     "max_abs": 3.8926845036257873e-07,
      "tol": 2e-09,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -30451,7 +30455,7 @@
      "a": "linus@psi4",
      "b": "psi4@psi4",
      "kind": "exact",
-     "max_abs": 9.529003364150412e-09,
+     "max_abs": 7.664380802907544e-06,
      "tol": 2e-09,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -30463,7 +30467,7 @@
      "a": "linus@pyscf:9",
      "b": "orca@fine",
      "kind": "exact",
-     "max_abs": 2.2076075651966676e-05,
+     "max_abs": 2.9748990243660955e-05,
      "tol": 3.0140258694023535e-05,
      "residual": 3.0138258694023534e-05,
      "residual_pair": [
@@ -30515,7 +30519,7 @@
      "a": "linus@pyscf:9",
      "b": "psi4@fine",
      "kind": "grid",
-     "max_abs": 7.130040557967732e-09,
+     "max_abs": 7.665784551136312e-06,
      "tol": 8.25505300149889e-06,
      "residual": 8.05505300149889e-06,
      "residual_pair": [
@@ -30531,7 +30535,7 @@
      "a": "linus@pyscf:5",
      "b": "pyscf@pyscf:5",
      "kind": "exact",
-     "max_abs": 8.062204528869188e-06,
+     "max_abs": 3.8926799561522785e-07,
      "tol": 2e-09,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -30543,7 +30547,7 @@
      "a": "linus@pyscf:9",
      "b": "pyscf@pyscf:9",
      "kind": "exact",
-     "max_abs": 1.3208002316855705e-05,
+     "max_abs": 8.571788329136965e-07,
      "tol": 3e-08,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -30555,9 +30559,10 @@
      "a": "linus@psi4",
      "b": "psi4@psi4",
      "kind": "exact",
-     "max_abs": 7.542455549014448e-10,
+     "max_abs": 1.2578468166435375e-05,
      "tol": 3e-08,
-     "status": "pass"
+     "explanation": "rsh-ri-fitting",
+     "status": "explained"
     },
     {
      "column": "L-O",
@@ -30566,7 +30571,7 @@
      "a": "linus@pyscf:9",
      "b": "orca@fine",
      "kind": "exact",
-     "max_abs": 1.3478770150121555e-05,
+     "max_abs": 2.6061729821336144e-05,
      "tol": 2.671677246697726e-05,
      "residual": 2.668677246697726e-05,
      "residual_pair": [
@@ -30618,7 +30623,7 @@
      "a": "linus@pyscf:9",
      "b": "psi4@fine",
      "kind": "grid",
-     "max_abs": 7.768714183065129e-07,
+     "max_abs": 1.3359831089521101e-05,
      "tol": 1.598487373516222e-05,
      "residual": 1.3984873735162218e-05,
      "residual_pair": [
@@ -30634,7 +30639,7 @@
      "a": "linus@pyscf:5",
      "b": "pyscf@pyscf:5",
      "kind": "exact",
-     "max_abs": 1.3207945594506665e-05,
+     "max_abs": 8.572192389255662e-07,
      "tol": 3e-08,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -30646,7 +30651,7 @@
      "a": "linus@pyscf:9",
      "b": "pyscf@pyscf:9",
      "kind": "exact",
-     "max_abs": 6.905441960941561e-06,
+     "max_abs": 4.853475548682873e-07,
      "tol": 3e-08,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -30658,9 +30663,10 @@
      "a": "linus@psi4",
      "b": "psi4@psi4",
      "kind": "exact",
-     "max_abs": 1.0236703901211897e-08,
+     "max_abs": 6.776374668115981e-06,
      "tol": 3e-08,
-     "status": "pass"
+     "explanation": "rsh-ri-fitting",
+     "status": "explained"
     },
     {
      "column": "L-O",
@@ -30669,7 +30675,7 @@
      "a": "linus@pyscf:9",
      "b": "orca-numgrad@fine",
      "kind": "fd2",
-     "max_abs": 2.0505041107738396e-05,
+     "max_abs": 2.1509448224586204e-05,
      "tol": 2.452523175978204e-05,
      "residual": 2.152523175978204e-05,
      "residual_pair": [
@@ -30721,7 +30727,7 @@
      "a": "linus@pyscf:9",
      "b": "psi4@fine",
      "kind": "grid",
-     "max_abs": 6.663644422665906e-07,
+     "max_abs": 6.7317917040454756e-06,
      "tol": 1.2850842583838723e-05,
      "residual": 6.850842583838723e-06,
      "residual_pair": [
@@ -30737,7 +30743,7 @@
      "a": "linus@pyscf:5",
      "b": "pyscf@pyscf:5",
      "kind": "exact",
-     "max_abs": 6.902534823771678e-06,
+     "max_abs": 4.868918423162061e-07,
      "tol": 3e-08,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -30749,7 +30755,7 @@
      "a": "linus@pyscf:5",
      "b": "pyscf@pyscf:5",
      "kind": "exact",
-     "max_abs": 8.503894194533679e-05,
+     "max_abs": 2.7714122693422993e-06,
      "tol": 1e-07,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -30761,7 +30767,7 @@
      "a": "linus-fd@psi4",
      "b": "psi4@psi4",
      "kind": "fd5",
-     "max_abs": 9.519719859899922e-06,
+     "max_abs": 8.302913147595348e-05,
      "tol": 1e-06,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -30793,7 +30799,7 @@
      "a": "linus@psi4",
      "b": "psi4@psi4",
      "kind": "info",
-     "max_abs": 0.0021006606226483815,
+     "max_abs": 0.00209825456205176,
      "status": "info"
     },
     {
@@ -30803,7 +30809,7 @@
      "a": "linus@pyscf:5",
      "b": "pyscf@pyscf:5",
      "kind": "exact",
-     "max_abs": 0.25665451171016684,
+     "max_abs": 0.01253994741864517,
      "tol": 0.01,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -30845,7 +30851,7 @@
      "a": "linus@psi4",
      "b": "psi4@psi4",
      "kind": "info",
-     "max_abs": 29.05995209743614,
+     "max_abs": 29.02579370050759,
      "status": "info"
     }
    ]
@@ -30866,7 +30872,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -31285,7 +31291,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -31302,9 +31308,9 @@
      "not_implemented": null,
      "hessian_method": null,
      "gradient_method": null,
-     "date": "2026-11-09T09:38:53+00:00",
-     "spec_hash": "ab0d65004a83de94",
-     "version": "0.1.0"
+     "date": "2026-12-10T07:32:22+00:00",
+     "spec_hash": "8b876e1301fce22d",
+     "version": "0.1.6"
     },
     "pyscf@pyscf:9": {
      "program": "pyscf",
@@ -31324,9 +31330,9 @@
      "not_implemented": null,
      "hessian_method": null,
      "gradient_method": null,
-     "date": "2026-11-09T09:38:51+00:00",
-     "spec_hash": "48616510f961f996",
-     "version": "0.1.0"
+     "date": "2026-12-10T07:32:22+00:00",
+     "spec_hash": "a4ec29c38de5bf6f",
+     "version": "0.1.6"
     },
     "psi4@psi4": {
      "program": "psi4",
@@ -31381,7 +31387,7 @@
      "a": "linus@pyscf:9",
      "b": "pyscf@pyscf:9",
      "kind": "exact",
-     "max_abs": 7.911914281066856e-06,
+     "max_abs": 3.8670890489811427e-07,
      "tol": 2e-09,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -31393,7 +31399,7 @@
      "a": "linus@psi4",
      "b": "psi4@psi4",
      "kind": "exact",
-     "max_abs": 9.420261903869687e-09,
+     "max_abs": 7.515781078382133e-06,
      "tol": 2e-09,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -31405,7 +31411,7 @@
      "a": "linus@pyscf:9",
      "b": "orca@fine",
      "kind": "exact",
-     "max_abs": 1.866894666591179e-05,
+     "max_abs": 2.6194152042080532e-05,
      "tol": 2.6582860946978647e-05,
      "residual": 2.6580860946978646e-05,
      "residual_pair": [
@@ -31457,7 +31463,7 @@
      "a": "linus@pyscf:9",
      "b": "psi4@fine",
      "kind": "grid",
-     "max_abs": 1.317226860919618e-08,
+     "max_abs": 7.512033107559546e-06,
      "tol": 8.09874201245766e-06,
      "residual": 7.89874201245766e-06,
      "residual_pair": [
@@ -31506,7 +31512,7 @@
      "a": "linus@pyscf:9",
      "b": "pyscf@pyscf:9",
      "kind": "exact",
-     "max_abs": 1.3240866534758311e-05,
+     "max_abs": 8.495768056837605e-07,
      "tol": 3e-08,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -31518,9 +31524,10 @@
      "a": "linus@psi4",
      "b": "psi4@psi4",
      "kind": "exact",
-     "max_abs": 1.2318179809511776e-09,
+     "max_abs": 1.2626358508183166e-05,
      "tol": 3e-08,
-     "status": "pass"
+     "explanation": "rsh-ri-fitting",
+     "status": "explained"
     },
     {
      "column": "L-O",
@@ -31529,7 +31536,7 @@
      "a": "linus@pyscf:9",
      "b": "orca@fine",
      "kind": "exact",
-     "max_abs": 1.2325443373151224e-05,
+     "max_abs": 2.495279421071972e-05,
      "tol": 2.5596309907909536e-05,
      "residual": 2.5566309907909535e-05,
      "residual_pair": [
@@ -31581,7 +31588,7 @@
      "a": "linus@pyscf:9",
      "b": "psi4@fine",
      "kind": "grid",
-     "max_abs": 2.5170692308229548e-08,
+     "max_abs": 1.2602180145260267e-05,
      "tol": 1.5215695842450081e-05,
      "residual": 1.3215695842450081e-05,
      "residual_pair": [
@@ -31597,7 +31604,7 @@
      "a": "linus@pyscf:9",
      "b": "pyscf@pyscf:9",
      "kind": "exact",
-     "max_abs": 6.764073611942312e-06,
+     "max_abs": 4.808481149920496e-07,
      "tol": 3e-08,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -31609,9 +31616,10 @@
      "a": "linus@psi4",
      "b": "psi4@psi4",
      "kind": "exact",
-     "max_abs": 1.2387818826287145e-08,
+     "max_abs": 6.640855286121905e-06,
      "tol": 3e-08,
-     "status": "pass"
+     "explanation": "rsh-ri-fitting",
+     "status": "explained"
     },
     {
      "column": "L-O",
@@ -31620,7 +31628,7 @@
      "a": "linus@pyscf:9",
      "b": "orca-numgrad@fine",
      "kind": "fd2",
-     "max_abs": 1.6134511256831255e-05,
+     "max_abs": 1.773122385576205e-05,
      "tol": 2.0865258367848537e-05,
      "residual": 1.7865258367848538e-05,
      "residual_pair": [
@@ -31672,7 +31680,7 @@
      "a": "linus@pyscf:9",
      "b": "psi4@fine",
      "kind": "grid",
-     "max_abs": 4.996119895572804e-08,
+     "max_abs": 6.639296487975788e-06,
      "tol": 1.2754786105622746e-05,
      "residual": 6.754786105622745e-06,
      "residual_pair": [
@@ -31709,7 +31717,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -32066,7 +32074,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -32083,9 +32091,9 @@
      "not_implemented": null,
      "hessian_method": null,
      "gradient_method": null,
-     "date": "2026-11-09T09:38:55+00:00",
-     "spec_hash": "c5249cab0fae6887",
-     "version": "0.1.0"
+     "date": "2026-12-10T07:32:24+00:00",
+     "spec_hash": "ead4d7d3c07d41f5",
+     "version": "0.1.6"
     },
     "pyscf@pyscf:9": {
      "program": "pyscf",
@@ -32105,9 +32113,9 @@
      "not_implemented": null,
      "hessian_method": null,
      "gradient_method": null,
-     "date": "2026-11-09T09:38:53+00:00",
-     "spec_hash": "eea8b4404075d40c",
-     "version": "0.1.0"
+     "date": "2026-12-10T07:32:24+00:00",
+     "spec_hash": "57db5cc6e0736384",
+     "version": "0.1.6"
     },
     "psi4@psi4": {
      "program": "psi4",
@@ -32162,7 +32170,7 @@
      "a": "linus@pyscf:9",
      "b": "pyscf@pyscf:9",
      "kind": "exact",
-     "max_abs": 1.9324181721458444e-06,
+     "max_abs": 2.606105908853351e-07,
      "tol": 2e-09,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -32174,7 +32182,7 @@
      "a": "linus@psi4",
      "b": "psi4@psi4",
      "kind": "exact",
-     "max_abs": 5.602089458989212e-09,
+     "max_abs": 1.6662053781146824e-06,
      "tol": 2e-09,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -32186,7 +32194,7 @@
      "a": "linus@pyscf:9",
      "b": "orca@fine",
      "kind": "exact",
-     "max_abs": 1.6997738612190005e-06,
+     "max_abs": 3.37158144247951e-06,
      "tol": 3.634192033364845e-06,
      "residual": 3.632192033364845e-06,
      "residual_pair": [
@@ -32238,7 +32246,7 @@
      "a": "linus@pyscf:9",
      "b": "psi4@fine",
      "kind": "grid",
-     "max_abs": 4.039691248181043e-09,
+     "max_abs": 1.6758472725086904e-06,
      "tol": 2.1364578633940253e-06,
      "residual": 1.9364578633940255e-06,
      "residual_pair": [
@@ -32254,7 +32262,7 @@
      "a": "linus@pyscf:9",
      "b": "pyscf@pyscf:9",
      "kind": "exact",
-     "max_abs": 5.2172782523118855e-06,
+     "max_abs": 5.59654258824871e-07,
      "tol": 3e-08,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -32266,9 +32274,10 @@
      "a": "linus@psi4",
      "b": "psi4@psi4",
      "kind": "exact",
-     "max_abs": 5.832071492406499e-10,
+     "max_abs": 5.7763950819245125e-06,
      "tol": 3e-08,
-     "status": "pass"
+     "explanation": "rsh-ri-fitting",
+     "status": "explained"
     },
     {
      "column": "L-O",
@@ -32277,14 +32286,15 @@
      "a": "linus@pyscf:9",
      "b": "orca@fine",
      "kind": "exact",
-     "max_abs": 5.655721973862882e-06,
+     "max_abs": 1.1432654484999638e-05,
      "tol": 1.0903000226174767e-05,
      "residual": 1.0873000226174767e-05,
      "residual_pair": [
       "pyscf@pyscf:9",
       "orca@fine"
      ],
-     "status": "pass"
+     "explanation": "rsh-ri-fitting",
+     "status": "explained"
     },
     {
      "column": "P-S",
@@ -32329,7 +32339,7 @@
      "a": "linus@pyscf:9",
      "b": "psi4@fine",
      "kind": "grid",
-     "max_abs": 1.1372728314640312e-08,
+     "max_abs": 5.765559782822116e-06,
      "tol": 7.205905523997245e-06,
      "residual": 5.205905523997245e-06,
      "residual_pair": [
@@ -32345,7 +32355,7 @@
      "a": "linus@pyscf:9",
      "b": "pyscf@pyscf:9",
      "kind": "exact",
-     "max_abs": 3.2139456944968448e-06,
+     "max_abs": 3.436262544509461e-07,
      "tol": 3e-08,
      "explanation": "rsh-ri-fitting",
      "status": "explained"
@@ -32357,9 +32367,10 @@
      "a": "linus@psi4",
      "b": "psi4@psi4",
      "kind": "exact",
-     "max_abs": 1.3763613249118123e-08,
+     "max_abs": 3.568009253634985e-06,
      "tol": 3e-08,
-     "status": "pass"
+     "explanation": "rsh-ri-fitting",
+     "status": "explained"
     },
     {
      "column": "L-O",
@@ -32368,7 +32379,7 @@
      "a": "linus@pyscf:9",
      "b": "orca-numgrad@fine",
      "kind": "fd2",
-     "max_abs": 2.4826267634154783e-05,
+     "max_abs": 2.5527347701384193e-05,
      "tol": 2.8611000901175003e-05,
      "residual": 2.5611000901175004e-05,
      "residual_pair": [
@@ -32419,7 +32430,7 @@
      "a": "linus@pyscf:9",
      "b": "psi4@fine",
      "kind": "grid",
-     "max_abs": 7.744367760964543e-08,
+     "max_abs": 3.4796326553732104e-06,
      "tol": 9.1365020168872e-06,
      "residual": 3.1365020168871993e-06,
      "residual_pair": [
@@ -32446,7 +32457,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -32727,7 +32738,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -33092,7 +33103,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -33457,7 +33468,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -33879,7 +33890,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -34549,7 +34560,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -34830,7 +34841,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -35191,7 +35202,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -35553,7 +35564,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -35914,7 +35925,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -36334,7 +36345,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -36697,7 +36708,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -36977,7 +36988,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -37259,7 +37270,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -37624,7 +37635,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -37989,7 +38000,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -38269,7 +38280,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "all"
    },
    "molecule": {
@@ -38631,7 +38642,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": "cpcm:water",
-    "wk": false,
+    "robust": false,
     "refs": "pyscf"
    },
    "molecule": {
@@ -39003,7 +39014,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": "cpcm:water",
-    "wk": false,
+    "robust": false,
     "refs": "pyscf"
    },
    "molecule": {
@@ -39375,7 +39386,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": "iefpcm:water",
-    "wk": false,
+    "robust": false,
     "refs": "pyscf"
    },
    "molecule": {
@@ -39610,7 +39621,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": "smd:water",
-    "wk": false,
+    "robust": false,
     "refs": "pyscf"
    },
    "molecule": {
@@ -39845,7 +39856,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": "cpcm:water",
-    "wk": false,
+    "robust": false,
     "refs": "pyscf"
    },
    "molecule": {
@@ -40080,7 +40091,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "pyscf"
    },
    "molecule": {
@@ -40315,7 +40326,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "pyscf"
    },
    "molecule": {
@@ -40550,7 +40561,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "pyscf"
    },
    "molecule": {
@@ -40922,7 +40933,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "pyscf"
    },
    "molecule": {
@@ -41294,7 +41305,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "pyscf"
    },
    "molecule": {
@@ -41651,7 +41662,7 @@
    ]
   },
   {
-   "id": "ch3sh.wb97x.def2-svp.df.wk",
+   "id": "ch3sh.wb97x.def2-svp.df.robust",
    "case": {
     "mol": "ch3sh",
     "method": "wb97x",
@@ -41662,11 +41673,11 @@
     "disp": null,
     "level": 9,
     "hlevel": 5,
-    "quick": false,
+    "quick": true,
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": true,
+    "robust": true,
     "refs": "pyscf"
    },
    "molecule": {
@@ -41683,9 +41694,9 @@
      "not_implemented": null,
      "hessian_method": null,
      "gradient_method": null,
-     "date": "2026-11-09T09:39:09+00:00",
-     "spec_hash": "cbb8a54a68db9e72",
-     "version": "0.1.0"
+     "date": "2026-12-10T07:32:25+00:00",
+     "spec_hash": "ad0f478985081c5d",
+     "version": "0.1.6"
     },
     "pyscf@pyscf:9": {
      "program": "pyscf",
@@ -41694,8 +41705,8 @@
      "not_implemented": null,
      "hessian_method": null,
      "gradient_method": null,
-     "date": "2026-11-08T05:58:58+00:00",
-     "spec_hash": "6c6dbbc7d48ec38d",
+     "date": "2026-12-10T07:17:05+00:00",
+     "spec_hash": "1a31309a4cf36ee7",
      "version": "2.15.0"
     }
    },
@@ -41707,7 +41718,7 @@
      "a": "linus@pyscf:9",
      "b": "pyscf@pyscf:9",
      "kind": "exact",
-     "max_abs": 0.0,
+     "max_abs": 1.8758328224066645e-12,
      "tol": 2e-09,
      "status": "pass"
     },
@@ -41768,7 +41779,7 @@
      "a": "linus@pyscf:9",
      "b": "pyscf@pyscf:9",
      "kind": "exact",
-     "max_abs": 5.450003781604096e-10,
+     "max_abs": 5.478477671516657e-10,
      "tol": 3e-08,
      "status": "pass"
     },
@@ -41840,7 +41851,7 @@
     "psi4_fine": true,
     "note": "",
     "solvent": null,
-    "wk": false,
+    "robust": false,
     "refs": "pyscf"
    },
    "molecule": {

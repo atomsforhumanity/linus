@@ -176,8 +176,9 @@ impl GridSpec {
 }
 
 /// Radial shells and maximum Lebedev set per period (H-He, Li-Ne, Na-Ar, K-Kr, Rb-Xe, Cs-Rn,
-/// Fr-) for the linus production levels 1..=4.
-pub const LINUS_SIZES: [[(usize, usize); 7]; 4] = [
+/// Fr-) for the linus production levels 1..=5. Level 5 is level 4 with 20 more shells for H-He
+/// and 30 more for the other periods, and 770 (H-He) or 974 points in the valence shells.
+pub const LINUS_SIZES: [[(usize, usize); 7]; 5] = [
     [
         (35, 110),
         (40, 194),
@@ -214,21 +215,31 @@ pub const LINUS_SIZES: [[(usize, usize); 7]; 4] = [
         (110, 590),
         (110, 590),
     ],
+    [
+        (80, 770),
+        (110, 974),
+        (120, 974),
+        (130, 974),
+        (135, 974),
+        (140, 974),
+        (140, 974),
+    ],
 ];
 
-/// Lebedev sets of the five pruning regions for the linus levels 1..=4 (capped at the
+/// Lebedev sets of the five pruning regions for the linus levels 1..=5 (capped at the
 /// element's maximum set); region boundaries are the NWChem Bragg-radius fractions. Level 3
 /// (the Hessian/frequency default) prunes the two inner regions to 26/110: 8% fewer points than
 /// 50/194 with the same Hessians (lactide, u1an39 frequencies equal to 0.002 cm^-1).
-pub const LINUS_REGIONS: [[usize; 5]; 4] = [
+pub const LINUS_REGIONS: [[usize; 5]; 5] = [
     [14, 50, 110, 194, 110],
     [26, 86, 194, 302, 194],
     [26, 110, 302, 434, 302],
     [86, 302, 434, 590, 434],
+    [146, 590, 770, 974, 770],
 ];
 
 impl GridSpec {
-    /// linus production grids, levels 1 (coarse) to 4 (fine). Treutler-Ahlrichs M4 radial grid
+    /// linus production grids, levels 1 (coarse) to 5 (finest). Treutler-Ahlrichs M4 radial grid
     /// with atom-specific xi; five-region pruning at the NWChem Bragg-radius fractions
     /// ([`LINUS_REGIONS`]); Stratmann-Scuseria-Frisch partitioning (exactly screened, O(N)) with
     /// Treutler size adjustment (at level 3 only for the pairs of H with an atom beyond neon); weight
@@ -238,8 +249,12 @@ impl GridSpec {
     /// frequencies within 0.15 cm^-1 of the converged grid on the lactide benchmarks and 0.39 on
     /// u1an39 (linus:2 0.9, PySCF level 3 1.7, the ORCA-like DefGrid2 guess 3.1 cm^-1 on the lactides),
     /// and level 1 serves as the CPKS kernel grid (bench/results/2026-11-07-hess-accuracy).
+    /// Level 5 is for tight geometry optimizations: its max per-atom gradient error against
+    /// unpruned 250x2702 references on 8 molecules (transition states, an Fe and a Pd complex,
+    /// def2-SVP) is at most 4.7e-6 Eh/bohr with B3LYP-D3BJ and 2.0e-5 with r2SCAN-D4 (linus:4
+    /// 2.5e-5 and 4.0e-5), at 2.8 and 3.4 times linus:3's gradient time (docs/grids.md).
     pub fn linus(level: u8) -> GridSpec {
-        let l = (level.clamp(1, 4) - 1) as usize;
+        let l = (level.clamp(1, 5) - 1) as usize;
         GridSpec {
             radial: RadialScheme::PYSCF_TREUTLER,
             sizes: AtomSizes::PerRow(LINUS_SIZES[l].to_vec()),

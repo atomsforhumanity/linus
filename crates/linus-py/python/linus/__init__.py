@@ -6,6 +6,7 @@ All quantities are in atomic units (bohr, Hartree, e·bohr). A calculation runs 
 pool, with the GIL released: keyword ``threads``, by default ``"auto"``, the physical cores the
 process may use, at most 8 (under a qccompute runner: the runner's grant, else 1).
 
+```pycon
 >>> import qcdata, linus
 >>> water = qcdata.Structure.open("water.xyz")                      # Å in the file, bohr in memory
 >>> inp = qcdata.ProgramInput(program="linus", calctype="gradient", structure=water,
@@ -17,6 +18,7 @@ process may use, at most 8 (under a qccompute runner: the runner's grant, else 1
 ...     f = s.compute(x2)                        # new positions (bohr): starts from the last orbitals
 ...     h = s.compute(x2, calctype="hessian")    # with frequencies and thermochemistry
 >>> h.results.vibrational_analysis.frequencies, h.results.thermochemistry[0].total.gibbs
+```
 
 A session keeps, per lineage (any JSON value naming a chain of geometries: an optimization, an
 IRC branch, a path image), the last converged orbitals and the stability probes' state, so each

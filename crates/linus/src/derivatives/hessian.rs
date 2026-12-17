@@ -60,8 +60,9 @@
 //! operator, so the response code is unchanged): exact integrals: the explicit second
 //! derivatives of the exchange with w (`linus_ints::Eri4DerivPlan`, J stays 1/r), K^x of
 //! F^x (`linus_ints::eri4c::jk_deriv::jk_deriv`) and the response K from FastJk with the operator set; RI:
-//! the SCF's wK scheme (Psi4's: Coulomb metric, Coulomb 3-center integrals on one side),
-//! [`linus_jk::df::hessian::df_hessian_2e`] (its wK path) for the explicit terms and F^x and
+//! the SCF's robust long-range fit ((fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit), Coulomb
+//! metric), [`linus_jk::df::hessian::df_hessian_2e`] (its range-separated path) for the
+//! explicit terms and F^x and
 //! `linus_jk::df::response::DfResponseJk::new_op` for the response (two-level and single-precision
 //! modes included). The semilocal part of the functional (its short-range DFA exchange
 //! included) is libxc's, through the usual XC terms and kernel; D3BJ dispersion adds its own
@@ -69,6 +70,7 @@
 //! Hessians), the finite-difference tests below and in hess_df / hess_resp
 //! (bench/results/2026-11-07-rsh-hess).
 
+use crate::backend::threads;
 use crate::backend::SolverShape;
 use crate::derivatives::terms::{
     ExplicitHessian, HessianTerm, SolventTerm, TermInputs, TwoElectronTerm, XcTerm,
@@ -246,16 +248,31 @@ pub fn nuclear_repulsion_hessian(z: &[u32], xyz: &[[f64; 3]]) -> Vec<f64> {
 impl CalcContext {
     /// The memory the fixed-size arrays of a response calculation need (bytes; `what`: the
     /// Hessian or the polarizability), estimated before any SCF from the basis, the occupied
-    /// orbitals and the auxiliary basis: a lower bound of the peak, without the CPHF subspace
-    /// (which grows with the iterations):
-    /// - Hessian: the first-derivative AO matrices alive together (S^x with h^x, the channels'
-    ///   V_xc^x or the solvent's F^x; 3N n^2 each), the nine response arrays per perturbation
-    ///   and channel (F^x C_o, S^x C_o, dF C_o, C1, U, ...; 3N n o), and with density fitting the
-    ///   explicit terms' Z (n naux o) or the response J/K's B (n naux o, 4 bytes per element in
-    ///   single precision);
-    /// - polarizability: six response arrays of the three field perturbations and the response
-    ///   J/K's B (double precision).
-    pub(crate) fn response_memory(&self, what: ResponseUse) -> Result<f64, LinusError> {
+    /// orbitals and the auxiliary basis, for the two stages of a Hessian: (its explicit terms,
+    /// its response). The CPHF/CPKS subspace and a device response J/K's streamed tensor are
+    /// the response's parts of their own (`crate::driver::needs`).
+    /// - Hessian, explicit terms: the nine response arrays per perturbation and channel (F^x
+    ///   C_o, S^x C_o, dF C_o, C1, U, ...; 3N n o) and the largest of: the first-derivative AO
+    ///   matrices alive together (S^x with h^x, the channels' V_xc^x or the solvent's F^x; 3N
+    ///   n^2 each), with the device's two-electron terms beside them (`explicit`: their host
+    ///   arrays, the downloads of F^x C and the two-center term's matrices, and the CPU's term
+    ///   of a range-separated hybrid's robust long-range fit beside them); the CPU's
+    ///   density-fitted terms after them, beside S^x (`explicit`: their workspace,
+    ///   `linus_jk::df::hessian::df_hessian_workspace`, with the robust fit's erf-metric term of
+    ///   a range-separated hybrid); without either (`jk: exact`) the explicit terms' Z of
+    ///   density fitting (n naux o);
+    /// - Hessian, response: the nine response arrays, and the CPU's response J/K's B (`cpu_jk`;
+    ///   n naux o, 4 bytes per element in single precision); S^x is projected and freed before
+    ///   the response's setup;
+    /// - polarizability (its response alone): six response arrays of the three field
+    ///   perturbations and the CPU's response J/K's B (double precision).
+    pub(crate) fn response_memory(
+        &self,
+        what: ResponseUse,
+        explicit: Option<crate::driver::needs::HessJkPath>,
+        cpu_jk: bool,
+    ) -> Result<(f64, f64), LinusError> {
+        use crate::driver::needs::HessJkPath;
         let n = self.basis.nbf as f64;
         let n3 = 3.0 * self.mol.natom() as f64;
         let (na, nb) = self.mol.nalpha_nbeta().map_err(LinusError::Input)?;
@@ -273,6 +290,7 @@ impl CalcContext {
             None => 0.0,
         };
         let f64b = 8.0;
+        let jk = |bytes: f64| if cpu_jk { bytes * n * naux * o } else { 0.0 };
         Ok(match what {
             ResponseUse::Hessian => {
                 let ao = f64b * n3 * n * n * (1.0 + nch.max(1.0));
@@ -281,11 +299,16 @@ impl CalcContext {
                     ResponsePrecision::Fp64 => 8.0,
                     _ => 4.0,
                 };
-                let df_explicit = f64b * n * naux * o;
-                let df_response = resp_bytes * n * naux * o;
-                mo + ao.max(df_explicit).max(df_response)
+                let explicit = match explicit {
+                    Some(HessJkPath::Device { cpu, .. }) => {
+                        ao + f64b * (5.0 * n3 * n * o + 4.0 * naux * naux) + cpu as f64
+                    }
+                    Some(HessJkPath::CpuDf { workspace }) => f64b * n3 * n * n + workspace as f64,
+                    None => ao.max(f64b * n * naux * o),
+                };
+                (mo + explicit.max(ao), mo + jk(resp_bytes))
             }
-            ResponseUse::Polarizability => f64b * 3.0 * n * o * 6.0 + f64b * n * naux * o,
+            ResponseUse::Polarizability => (0.0, f64b * 3.0 * n * o * 6.0 + jk(f64b)),
         })
     }
 
@@ -302,8 +325,8 @@ impl CalcContext {
     /// [`SecondOrder`], plus the grid terms. With `want_dip` also the dipole derivatives, before
     /// their stationary correction, with the residuals it needs.
     #[allow(clippy::type_complexity)]
-    fn spin_hessian(
-        &self,
+    fn spin_hessian<'c>(
+        &'c self,
         gs: &GroundState,
         reference: &Reference,
         xcs: Xcs<'_>,
@@ -340,7 +363,14 @@ impl CalcContext {
         // explicit second-derivative terms (nuclear, one-electron), into h; S^x; and the core
         // Hamiltonian's F^x C_o
         let h_nuc = nuclear_repulsion_hessian(&self.mol.effective_z(), &self.mol.positions);
+        // each step's end goes to the progress listener (and the progress lines) as it comes,
+        // so a run stopped midway shows where its time went
+        let step = |name: &str, t: std::time::Instant| {
+            self.progress
+                .step("hessian", name, t.elapsed().as_secs_f64())
+        };
         let one_electron = |h: &mut Vec<f64>, pairs: &PairSet, timers: &mut Timers| {
+            let t_step = std::time::Instant::now();
             let add = |h: &mut Vec<f64>, x: &[f64]| h.iter_mut().zip(x).for_each(|(a, b)| *a += b);
             let one_e = OneEPlan::new(basis, DerivOrder::Two)
                 .with_charges(pairs, &charges)
@@ -369,19 +399,20 @@ impl CalcContext {
                 self.add_ecp_hessian_terms(pairs, &dtf, h, &mut hx)
             });
             let fxo = occupied_projections(reference, &hx, par);
+            step("one_electron", t_step);
             (sx, fxo)
         };
         // the method families' explicit terms in their fixed order (crate::derivatives::terms):
-        // the two-electron method's, then its response J/K (the right-hand sides and the final
-        // dF[U] C_o; CalcContext::response_jk. Two-level responses (large systems; the CPKS
-        // kernel's grid unchanged): the iterations use a cheaper J/K, built from `iter_plan`
-        // after the right-hand sides, when the main one has released its tensors; the Hessian
-        // error is quadratic in the difference of the iteration J/K from the main one); the
-        // solvent's (its reaction field's response joins the response operator); the XC
-        // engine's (the semilocal terms, then VV10's at its response ground state on the NLC
-        // grid, which the CPKS kernel shares; with the grid response its first-order terms:
-        // dV_s^y C_s for the response, d/dy of the fixed-grid gradient in the explicit part);
-        // then the grid terms join F^x
+        // the two-electron method's; the solvent's (its reaction field's response joins the
+        // response operator); the XC engine's (the semilocal terms, then VV10's at its response
+        // ground state on the NLC grid, which the CPKS kernel shares; with the grid response its
+        // first-order terms: dV_s^y C_s for the response, d/dy of the fixed-grid gradient in the
+        // explicit part); then the grid terms join F^x. After them the two-electron method's
+        // response J/K (the right-hand sides and the final dF[U] C_o; CalcContext::response_jk.
+        // Two-level responses (large systems; the CPKS kernel's grid unchanged): the iterations
+        // use a cheaper J/K, built from `iter_plan` after the right-hand sides, when the main one
+        // has released its tensors; the Hessian error is quadratic in the difference of the
+        // iteration J/K from the main one)
         let dsr: Vec<&[f64]> = dsf.iter().map(|d| &d[..]).collect();
         let inputs = TermInputs {
             ground: gs,
@@ -394,66 +425,101 @@ impl CalcContext {
         let grid_response = self.plan.grid_response();
         let families = |explicit: &mut ExplicitHessian,
                         pairs: Arc<PairSet>,
+                        mut two_e: TwoElectronTerm<'c>,
                         timers: &mut Timers|
          -> Result<_, LinusError> {
-            let mut two_e = TwoElectronTerm::new(self, xop, &pairs, want_dip);
             two_e.add_hessian(&inputs, explicit, timers)?;
-            let response = two_e.into_response();
+            let t_step = std::time::Instant::now();
             let mut solvent_term = SolventTerm::new(self);
             solvent_term.add_hessian(&inputs, explicit, timers)?;
             let solvent = solvent_term.into_response();
+            if self.plan.solvent().is_some() {
+                step("solvent", t_step);
+            }
             mem_mark(timers, "explicit_2e");
             // the pairs' derivative expansions are done with: freed (E stays for the response)
             drop(pairs);
             self.integrals.release_pair_derivatives();
+            let t_step = std::time::Instant::now();
             let mut xc_term = XcTerm::new(self, xc, grid_response);
             xc_term.add_hessian(&inputs, explicit, timers)?;
-            Ok((response, solvent, xc_term.into_vv10_ground()))
+            if xc.is_some() {
+                step("xc", t_step);
+            }
+            Ok((two_e, solvent, xc_term.into_vv10_ground()))
         };
-        let (explicit, sx, (response, solvent, nl_ground)) =
-            if self.placement(Family::HessianJk) == Some(Placement::Device) {
-                // the two-electron terms run on the device (and the XC terms mostly): the
-                // one-electron terms run on the host beside them, into their own h and F^x C_o,
-                // added to the families' at the end (the GPU's sums in another order than the
-                // CPU's, within round-off)
-                let zero: Vec<Vec<Mat<f64>>> = cor
-                    .iter()
-                    .map(|c| (0..n3).map(|_| Mat::zeros(n, c.ncols())).collect())
-                    .collect();
-                let mut explicit = ExplicitHessian::new(vec![0.0; h_nuc.len()], zero);
+        // the two-electron terms' engine first: where they run decides the schedule (a device
+        // setup that declines leaves them to the CPU's engine, which runs after the one-electron
+        // terms, not beside them: the host holds one of the two at a time, as the memory plan
+        // counts the CPU's terms)
+        let mut two_e = TwoElectronTerm::new(self, xop, pairs.clone(), want_dip);
+        let on_device = self.placement(Family::HessianJk) == Some(Placement::Device)
+            && two_e.prepare(&inputs, timers)?;
+        let (explicit, sx, (two_e, solvent, nl_ground)) = if on_device {
+            // the two-electron terms run on the device (and the XC terms mostly): the
+            // one-electron terms run on the host beside them, into their own h and F^x C_o,
+            // added to the families' at the end (the GPU's sums in another order than the
+            // CPU's, within round-off). The one-electron terms on a pool of their own, all of
+            // the session's threads but the one that drives the device (crate::backend::threads),
+            // so that neither part runs the other's work while it waits and the timers hold each
+            // part's own work; the device's terms on the session's pool, all of it for their host
+            // parts once the one-electron terms are done. With one thread one after the other
+            let zero: Vec<Vec<Mat<f64>>> = cor
+                .iter()
+                .map(|c| (0..n3).map(|_| Mat::zeros(n, c.ncols())).collect())
+                .collect();
+            let mut explicit = ExplicitHessian::new(vec![0.0; h_nuc.len()], zero);
+            let mut h1 = h_nuc;
+            let threads = self.plan.threads();
+            let ((sx, fxo1), fam) = if threads > 1 {
                 let mut t1 = Timers::default();
                 let p1 = pairs.clone();
-                let ((h1, sx, fxo1), fam) = rayon::join(
+                let (one, fam) = rayon::join(
                     || {
-                        let mut h1 = h_nuc;
-                        let (sx, fxo) = one_electron(&mut h1, &p1, &mut t1);
-                        drop(p1);
-                        (h1, sx, fxo)
+                        threads::on_pool(threads - 1, || {
+                            let one = one_electron(&mut h1, &p1, &mut t1);
+                            drop(p1);
+                            one
+                        })
                     },
-                    || families(&mut explicit, pairs, timers),
+                    || families(&mut explicit, pairs, two_e, timers),
                 );
                 timers.merge(&t1);
-                let fam = fam?;
-                // the derivative expansions the one-electron terms held until now
-                self.integrals.release_pair_derivatives();
-                for (a, b) in explicit.h.iter_mut().zip(&h1) {
-                    *a += b;
-                }
-                for (fs, f1s) in explicit.fxo.iter_mut().zip(fxo1) {
-                    for (f, f1) in fs.iter_mut().zip(f1s) {
-                        // in place (the sum's bits are f1 + f's: addition commutes)
-                        *f += &f1;
-                    }
-                }
-                (explicit, sx, fam)
+                (one, fam)
             } else {
-                let mut h = h_nuc;
-                let (sx, fxo) = one_electron(&mut h, &pairs, timers);
-                let mut explicit = ExplicitHessian::new(h, fxo);
-                let fam = families(&mut explicit, pairs, timers)?;
-                (explicit, sx, fam)
+                let one = one_electron(&mut h1, &pairs, timers);
+                (one, families(&mut explicit, pairs, two_e, timers))
             };
+            let fam = fam?;
+            // the derivative expansions the one-electron terms held until now
+            self.integrals.release_pair_derivatives();
+            for (a, b) in explicit.h.iter_mut().zip(&h1) {
+                *a += b;
+            }
+            for (fs, f1s) in explicit.fxo.iter_mut().zip(fxo1) {
+                for (f, f1) in fs.iter_mut().zip(f1s) {
+                    // in place (the sum's bits are f1 + f's: addition commutes)
+                    *f += &f1;
+                }
+            }
+            (explicit, sx, fam)
+        } else {
+            let mut h = h_nuc;
+            let (sx, fxo) = one_electron(&mut h, &pairs, timers);
+            let mut explicit = ExplicitHessian::new(h, fxo);
+            let fam = families(&mut explicit, pairs, two_e, timers)?;
+            (explicit, sx, fam)
+        };
         let pairs = self.integrals.pairs(basis, DerivOrder::Zero);
+        // S^x's occupied projections (S^x C_o and s1oo), and S^x goes: the response's stage
+        // holds none of the explicit terms' AO matrices (the memory plan's response stage)
+        let overlap = Overlap::new(reference, &sx, par);
+        drop(sx);
+        // and the memory the explicit terms freed goes back to the system
+        linus_base::memory::release_freed();
+        // the response J/K once the explicit terms are in (on the device's schedule after the
+        // host's one-electron terms too: its host memory never meets their S^x and h^x)
+        let response = two_e.response(&inputs, &pairs, timers)?;
         let ResponseSetup {
             jk,
             plan: mut iter_plan,
@@ -480,6 +546,9 @@ impl CalcContext {
         let mut kt = Timers::default();
         let kernel = self.response_kernel(xcs.cpks, vv10, &cor, kernel_use, &mut kt)?;
         add_cphf_setup(timers, "hess", None, t_kernel.elapsed().as_secs_f64());
+        if xcs.cpks.is_some() {
+            step("response_kernel", t_kernel);
+        }
         timers.merge_under(&Span::new("hess_cphf_setup"), &kt);
         // the response operator (crate::response::operator): the J/K, the CPKS kernel and the
         // solvent's reaction field, the last two the same at both levels of a two-level response
@@ -506,15 +575,14 @@ impl CalcContext {
                 n * cor.iter().map(|o| o.ncols()).sum::<usize>()
             },
         };
-        problem.set_solver(self.response_solver(ResponseUse::Hessian, shape));
+        problem.set_solver(self.response_solver(ResponseUse::Hessian, shape)?);
         // the nuclear displacements as a perturbation of the reference
         // (crate::response::perturbation): F^x C_o from the terms above, S^x C_o and s1oo
         let nuclear = NuclearDisplacements {
             reference,
             fock_occ: fxo,
-            overlap: Overlap::new(reference, &sx, par),
+            overlap,
         };
-        drop(sx);
         // the induced Fock matrix of the occupied blocks' first-order density
         // D^x_oo,s = -C_os s1oo_s C_os^T, times C_os (only dF C_o is used below)
         let cphf_jk = Span::new("hess_cphf_jk");
@@ -532,10 +600,15 @@ impl CalcContext {
         mem_mark(timers, "rhs");
         let rhs = nuclear.rhs_vo(voo.as_deref(), par);
         // shared-subspace solver (returns dF[U] C_o too, unless two-level)
+        let t_step = std::time::Instant::now();
         let sol = timers.time("hess_cphf", || {
             problem.solve(&rhs, cphf_tol, 100, !two_level, par)
         })?;
+        step("response", t_step);
         let (u, st) = (sol.u, sol.stats);
+        // the subspace's largest number of columns, and its restarts at its cap
+        timers.resource("hess_cphf_subspace_columns", st.columns as f64);
+        timers.resource("hess_cphf_subspace_restarts", st.restarts as f64);
         mem_mark(timers, "cpks_iterations");
         let vvo = match sol.fu {
             Some(fu) => fu,
@@ -582,6 +655,7 @@ impl CalcContext {
         drop((voo, vvo));
         // the stacked GEMMs on the device of the response's products (the host's otherwise)
         let gram = self.device_gram(ResponseUse::Hessian);
+        let t_step = std::time::Instant::now();
         timers.time("hess_assemble", || -> Result<(), LinusError> {
             // f [2 (F^x C_o) . C1^y - 2 (S^x C_o) . (C1^y e_o) - s1oo^x . e1^y - 2 U^x . r^y]
             // per channel (crate::response::second_order), as GEMMs of the stacked (vectorized)
@@ -620,6 +694,7 @@ impl CalcContext {
             }
             Ok(())
         })?;
+        step("assembly", t_step);
         // symmetrize (the response part is symmetric only at convergence)
         for x in 0..n3 {
             for y in 0..x {

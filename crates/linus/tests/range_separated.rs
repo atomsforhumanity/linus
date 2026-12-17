@@ -91,7 +91,7 @@ fn rijk_one_pass_operator_equals_k_plus_k_lr() {
             &aux,
             true,
             linus_jk::df::DfConfig {
-                omega: Some(W),
+                exchange: Some(Operator::LongRange { omega: W }),
                 ..Default::default()
             },
             Par::Seq,
@@ -255,7 +255,9 @@ fn driver_energies_of_jk_methods_agree() {
     };
     assert!((ex - inc).abs() < 1e-10, "exact {ex} incore {inc}");
     assert!((ex - df).abs() < 5e-5, "exact {ex} df {df}");
-    assert!((df - sn).abs() < 1e-5, "df {df} rij+snk {sn}");
+    // RI-JK and RIJ + SNK share the RI-J error; their difference is the seminumerical K's grid
+    // error at level 5 (1.5e-5 Eh here) less RI-K's (the robust long-range fit: second order)
+    assert!((df - sn).abs() < 2e-5, "df {df} rij+snk {sn}");
     assert!((df - cx).abs() < 1e-4, "df {df} rij+cosx {cx}");
     assert!((ex - uks).abs() < 1e-9, "rks {ex} uks {uks}");
 }

@@ -136,17 +136,17 @@ class Case:
     # implicit solvent "<model>:<solvent>" (cpcm, iefpcm: linus's `pyscf` PCM preset; smd), with
     # the solvent's permittivity from SOLVENT_EPS given to both programs; PySCF only
     solvent: str | None = None
-    # RI range-separated exchange: PySCF patched to Psi4's wK fit, the scheme linus uses
-    # (energies only: PySCF's DF gradient fits the long-range exchange with the erf metric)
-    wk: bool = False
+    # RI range-separated exchange: PySCF patched to linus's robust long-range fit (energies only:
+    # PySCF's DF gradient fits the long-range exchange with the erf metric)
+    robust: bool = False
     # reference programs: "all", or "pyscf" for features this harness runs in PySCF only
-    # (implicit solvent, VV10, wK); the Psi4 and ORCA cells then read n/a
+    # (implicit solvent, VV10, the robust long-range fit); the Psi4 and ORCA cells then read n/a
     refs: str = "all"
 
     @property
     def id(self) -> str:
         m = self.method + (f"-{self.disp}" if self.disp else "")
-        extra = (f".{self.solvent.replace(':', '-')}" if self.solvent else "") + (".wk" if self.wk else "")
+        extra = (f".{self.solvent.replace(':', '-')}" if self.solvent else "") + (".robust" if self.robust else "")
         return f"{self.mol}.{m}.{self.basis.replace('*', 's')}{'-cart' if self.cart else ''}.{self.jk}{extra}"
 
     @property
@@ -240,8 +240,8 @@ def _cases() -> list[Case]:
     # (3M points) exceeds a 7 GB memory cap
     c.append(Case("la18", "b3lyp", "def2-svp", calc="gradient", level=7))
     # range-separated hybrids: wB97X, wB97X-D3BJ and CAM-B3LYP, exact and RI (linus's RI
-    # long-range exchange is Psi4's wK fit; the other programs fit it their own ways, so the RI
-    # rows carry the rsh-ri-fitting explanation; the exact wK comparison is ch3sh...df.wk below)
+    # long-range exchange is the robust fit; the other programs fit it their own ways, so the RI
+    # rows carry the rsh-ri-fitting explanation; the exact comparison is ch3sh...df.robust below)
     c.append(Case("water", "wb97x", "def2-svp", quick=True))
     c.append(Case("ch3sh", "wb97x", "def2-svp", jk="df"))
     c.append(Case("water", "wb97x-d3bj", "def2-svp", calc="gradient", quick=True))
@@ -270,7 +270,8 @@ def _cases() -> list[Case]:
     c.append(Case("pdcl2ph3", "hf", "def2-svp", calc="gradient"))
     c.append(Case("pdcl2ph3", "b3lyp", "def2-svp", jk="df", calc="gradient", level=7))
     # PySCF-only cases (refs="pyscf"): features whose Psi4 and ORCA counterparts this harness does
-    # not set up (implicit solvent, VV10, PySCF patched to the wK fit) and feature combinations;
+    # not set up (implicit solvent, VV10, PySCF patched to linus's robust long-range fit) and
+    # feature combinations;
     # every comparison is linus vs PySCF on the same grid, at the exact tolerances
     py = {"refs": "pyscf"}
     # implicit solvent (linus `pyscf` preset = PySCF's pcm module: C-PCM, IEF-PCM; SMD)
@@ -286,9 +287,9 @@ def _cases() -> list[Case]:
     # to the fixed grid of its other terms (run_ref.pyscf_vv10_hessian_fixed_grid)
     c.append(Case("water", "wb97m-v", "def2-svp", quick=True, **py))
     c.append(Case("water", "b97m-v", "def2-svp", **py))
-    # range-separated UKS Hessian; RI wK exchange against PySCF with the same fit
+    # range-separated UKS Hessian; RI range-separated exchange against PySCF with the same fit
     c.append(Case("nh3+", "wb97x", "def2-svp", **py))
-    c.append(Case("ch3sh", "wb97x", "def2-svp", jk="df", calc="energy", wk=True, **py))
+    c.append(Case("ch3sh", "wb97x", "def2-svp", jk="df", calc="energy", robust=True, quick=True, **py))
     # ECP with an RI Hessian (PySCF's DF Hessian, full auxiliary-basis response)
     c.append(Case("ch3i", "hf", "def2-svp", jk="df", **py))
     return c
@@ -447,8 +448,8 @@ def spec_of(case: Case, run: Run) -> dict[str, Any]:
     sol = solvent_of(case)
     if sol:
         model["solvent"] = dict(zip(("model", "solvent", "eps", "lebedev"), sol))
-    if case.wk:
-        model["wk"] = True
+    if case.robust:
+        model["robust"] = True
     if case.method in run_ref.VV10 and case.dft:
         model["nlc_grid"] = "pyscf:3"
     spec = {"case": model, "molecule": asdict(mol), "run": {k: v for k, v in asdict(run).items() if k != "mem_gb"},
@@ -510,8 +511,8 @@ def run_reference(case: Case, run: Run, lane: str, threads: int) -> dict[str, An
     sol = solvent_of(case)
     if sol:
         cmd += ["--pcm", sol[0], "--solvent", sol[1], "--eps", repr(sol[2]), "--pcm-lebedev", str(sol[3])]
-    if case.wk:
-        cmd += ["--wk"]
+    if case.robust:
+        cmd += ["--robust"]
     if case.method in run_ref.VV10:
         cmd += ["--nlc-level", "3"]
     if run.program == "pyscf":
@@ -952,11 +953,14 @@ EXPLAINED["metagga-grid-sensitivity"] = (
     "GGAs, especially to PySCF's angular pruning (r2SCAN water gradients: PySCF level 9 vs Psi4 150x974 1.5e-5 "
     "Eh/bohr); linus agrees with each reference on its own grid.")
 EXPLAINED["rsh-ri-fitting"] = (
-    "Range-separated hybrids with RI-JK: PySCF, Psi4 and ORCA fit the long-range (erf) exchange differently with the "
-    "same auxiliary basis (PySCF: erf-attenuated metric and 3-index integrals; Psi4 MemDF wK: mixed Coulomb/erf "
-    "fit; ORCA: its own RIJK). CAM-B3LYP CH3SH/def2-SVP: PySCF-Psi4 1.9e-6 Eh on the same unpruned grid, where "
-    "exact integrals agree to 6e-10; PySCF-ORCA 3.6e-6, Psi4-ORCA 1.7e-6 (exact: 2e-9 and 4e-9). A linus RI "
-    "range-separated result can match at most one program's fit; the others differ by the fit.")
+    "Range-separated hybrids with RI-JK: linus, PySCF, Psi4 and ORCA fit the long-range (erf) exchange differently "
+    "with the same auxiliary basis (linus: the robust fit (fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit) with "
+    "Coulomb-metric coefficients, error second order in the fitting residual; PySCF: erf-attenuated metric and "
+    "3-index integrals; Psi4 MemDF wK: the mixed fit 1/2 [(fit|erf|exact) + (exact|erf|fit)], first order; ORCA: "
+    "its own RIJK). wB97X CH3SH/def2-SVP on matched grids: linus-PySCF 3.9e-7 Eh, linus-Psi4 7.7e-6, PySCF-Psi4 "
+    "8.1e-6. CAM-B3LYP: PySCF-Psi4 1.9e-6 Eh on the same unpruned grid, where exact integrals agree to 6e-10; "
+    "PySCF-ORCA 3.6e-6, Psi4-ORCA 1.7e-6 (exact: 2e-9 and 4e-9). PySCF patched to the robust fit gives linus's "
+    "result (ch3sh.wb97x.def2-svp.df.robust: 2e-12 Eh); the other programs differ by their fits.")
 EXPLAINED["psi4-ecp-integrals"] = (
     "Psi4 1.11's ECP integrals (libecpint) are less accurate than libcint's (PySCF) and linus's, which agree with "
     "each other to ~1e-14 relative: the generalized eigenvalues of (U_ECP, S) of the same def2 basis (invariant "
@@ -994,7 +998,7 @@ def explain(case: Case, q: str, a: str, b: str, bse_ok: dict[str, bool] | None =
         return "orca-nori-nonhybrid-hessian"
     if case.method == "tpss" and pair & orca_runs and not any(x.startswith("linus") for x in pair):
         return "orca-tpss"
-    if case.method in RANGE_SEPARATED and case.jk == "df" and not case.wk \
+    if case.method in RANGE_SEPARATED and case.jk == "df" and not case.robust \
             and q in ("energy", "dipole", "gradient", "hessian", "frequency"):
         return "rsh-ri-fitting"
     if case.method in ("wb97x", "wb97x-d3bj"):

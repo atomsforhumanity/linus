@@ -13,13 +13,16 @@
 //! Same RI J/K as DfJk (Coulomb metric); per density about 2 n^2 o naux
 //! + 6 n o^2 naux flops and no n x n intermediates.
 //!
-//! Range-separated hybrids (the exchange operator given at setup, [`DfResponseJk::new_op`]): the exchange is
-//! that of the SCF's RI-K in Psi4's wK scheme for the operator w = a/r + b erf(omega r)/r,
-//! K_w\[D\]_mn = sym[(ml|P) V^-1 (P|w|ns)] D_ls (Coulomb metric, Coulomb integrals on one side),
-//! so with Wt = L^-1 (P|w|m i) and Xw = V^-1 (P|w|ij) stored next to Bt and X,
+//! Range-separated hybrids (the exchange operator given at setup, [`DfResponseJk::new_op`]): the
+//! exchange is that of the SCF's RI-K with the robust long-range fit (crate::df) for the operator
+//! w = a/r + b erf(omega r)/r, K_w\[D\]_mn = sym[(ml|P) V^-1 (P|w~|ns)] D_ls (Coulomb metric) with
+//! the "raw" side of the robust fit (P|w~|ns) = a (P|ns) + 2b (P|erf|ns) - b (W V^-1 (.|ns))_P
+//! (W = (P|erf|Q)): with Wt = L^-1 (P|w~|m i) = a Bt + b (2 Rt - Omega Bt) (Rt = L^-1 (P|erf|m i),
+//! Omega = L^-1 W L^-T) and Xw = V^-1 (P|w~|ij) - b U~ = a X + 2b (Y~ - U~) (Y~ = V^-1 (P|erf|ij),
+//! U~ = V^-1 W X) stored next to Bt and X,
 //!
-//!   K_w\[dD\] C = 1/2 { sum_P [(P|..) A] Xw_P + sum_P [(P|w|..) A] X_P
-//!                     + sum_Q [Bt_Q (A^T Wt_Q) + Wt_Q (A^T Bt_Q)] },
+//!   K_w\[dD\] C = 1/2 { sum_P [(P|..) A] Xw_P + sum_P [(P|w2|..) A] X_P
+//!                     + sum_Q [Bt_Q (A^T Wt_Q) + Wt_Q (A^T Bt_Q)] },   w2 = a/r + 2b erf,
 //!   occupied space: K_w\[dD\] C = 1/2 sum_Q [Bt_Q N Xwt_Q + Wt_Q N Xt_Q],  N = M + M^T,
 //!
 //! (for w = 1/r both reduce to the expressions above): twice the exchange work and storage of a
@@ -40,7 +43,8 @@
 //! round-off stalls the solve ([`SINGLE_FLOOR`], [`auto_single`]).
 
 use crate::df::common::{
-    aux_blocks, solve_metric_mmajor, tensor_operator, AuxBlock, MetricSolve, Mo3c,
+    aux_blocks, erf_metric, omega_matrix, solve_metric_mmajor, tensor_operator, AuxBlock,
+    MetricSolve, Mo3c,
 };
 use crate::df::{metric_cholesky, CoulombMetric};
 use faer::{Accum, Mat, MatMut, MatRef, Par};
@@ -279,6 +283,56 @@ fn fit_occ_pairs(
     solve_upper_in_place(l.transpose(), xc.as_mut(), par);
     (0..naux * o * o)
         .map(|t| xc[(t / (o * o), t % (o * o))])
+        .collect()
+}
+
+/// The robust long-range side of a range-separated exchange operator `op` = a/r + b erf, in
+/// place of the m-major [m][P][i] `wt` holding Rt = L^-1 (P|erf|m i) on entry:
+/// Wt = a Bt + b (2 Rt - Omega Bt) with Bt = L^-1 (P|m i) and Omega = L^-1 (P|erf|Q) L^-T (the
+/// half-transform of [`crate::df::DfJk`]'s a B + b B~^omega). One sequential GEMM per slab m,
+/// slabs in parallel: independent of the thread count.
+fn robust_wt(om: MatRef<'_, f64>, bt: &[f64], wt: &mut [f64], o: usize, op: Operator) {
+    let naux = om.nrows();
+    if o == 0 {
+        return;
+    }
+    let (a, b) = (op.coulomb(), op.long_range());
+    wt.par_chunks_mut(naux * o)
+        .zip(bt.par_chunks(naux * o))
+        .for_each(|(w, bm)| {
+            w.iter_mut()
+                .zip(bm)
+                .for_each(|(x, y)| *x = 2.0 * b * *x + a * y);
+            matmul(
+                MatMut::from_row_major_slice_mut(w, naux, o),
+                Accum::Add,
+                om,
+                MatRef::from_row_major_slice(bm, naux, o),
+                -b,
+                Par::Seq,
+            );
+        });
+}
+
+/// U~ = V^-1 W X~ ([P][i][j], naux x o^2) for the fitted occupied pairs `x` (X~ = V^-1 (P|ij))
+/// and the erf metric `w` (row-major): the fitted pairs' erf potential, fitted again.
+fn erf_fitted_pairs(
+    l: MatRef<'_, f64>,
+    w: &[f64],
+    x: &[f64],
+    naux: usize,
+    o: usize,
+    par: Par,
+) -> Vec<f64> {
+    let mut u = linus_base::linalg::mm(
+        MatRef::from_row_major_slice(w, naux, naux),
+        MatRef::from_row_major_slice(x, naux, o * o),
+        par,
+    );
+    linus_base::linalg::solve_lower_in_place(l, u.as_mut(), par);
+    solve_upper_in_place(l.transpose(), u.as_mut(), par);
+    (0..naux * o * o)
+        .map(|t| u[(t / (o * o), t % (o * o))])
         .collect()
 }
 
@@ -603,7 +657,14 @@ impl DfResponseJk {
         {
             mo.ints(sh.clone(), nq, 0.0, &mut buf);
             if let Some(op) = &xop {
-                op_ints(mo, op, sh, nq, &buf, &mut wbuf);
+                // the symmetric RI: the operator's integrals; wK: the erf ones (the robust
+                // long-range side is formed after the fit)
+                let w = if sym {
+                    *op
+                } else {
+                    Operator::LongRange { omega: op.omega() }
+                };
+                op_ints(mo, &w, sh, nq, &buf, &mut wbuf);
             }
             for ch in chans.iter_mut() {
                 let o = ch.o;
@@ -630,6 +691,15 @@ impl DfResponseJk {
             }
         }
         drop((buf, wbuf));
+        // the robust long-range fit's erf metric W and Omega = L^-1 W L^-T (wK)
+        let robust = match (sym, xop) {
+            (false, Some(op)) => {
+                let w = erf_metric(&Aux3c::new(aux), op.omega());
+                let om = omega_matrix(lr, &w);
+                Some((op, w, om))
+            }
+            _ => None,
+        };
         let to_f32 = |v: Vec<f64>| -> Vec<f32> { v.par_iter().map(|&x| x as f32).collect() };
         #[allow(clippy::type_complexity)]
         let mut f32s: Vec<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)> =
@@ -645,14 +715,25 @@ impl DfResponseJk {
             if !sym {
                 ch.x = fit_occ_pairs(lr, &ch.c, &ch.bt, n, naux, o, par);
             }
+            if long_range {
+                solve_metric_mmajor(lwr, &mut ch.wt, o, MetricSolve::Lower);
+                match &robust {
+                    Some((op, w, om)) => {
+                        // Wt = a Bt + b (2 Rt - Omega Bt): the robust tensor's half-transform;
+                        // Xw = V^-1 C^T Wt C - b U~ = a X~ + 2b (Y~ - U~), U~ = V^-1 W X~
+                        robust_wt(om.as_ref(), &ch.bt, &mut ch.wt, o, *op);
+                        let xw = fit_occ_pairs(lr, &ch.c, &ch.wt, n, naux, o, par);
+                        let u = erf_fitted_pairs(lr, w, &ch.x, naux, o, par);
+                        let b = op.long_range();
+                        ch.xw = xw.iter().zip(&u).map(|(x, u)| x - b * u).collect();
+                    }
+                    None => ch.xw = fit_occ_pairs(lwr, &ch.c, &ch.wt, n, naux, o, par),
+                }
+            }
             if f32_only {
                 f32s[s_].0 = to_f32(std::mem::take(&mut ch.bt));
                 f32s[s_].1 = to_f32(std::mem::take(&mut ch.x));
-            }
-            if long_range {
-                solve_metric_mmajor(lwr, &mut ch.wt, o, MetricSolve::Lower);
-                ch.xw = fit_occ_pairs(lwr, &ch.c, &ch.wt, n, naux, o, par);
-                if f32_only {
+                if long_range {
                     f32s[s_].2 = to_f32(std::mem::take(&mut ch.wt));
                     f32s[s_].3 = to_f32(std::mem::take(&mut ch.xw));
                 }
@@ -1110,7 +1191,18 @@ impl DfResponseJk {
                     self.mo.dense_mmajor(&ibuf, nq, &mut dense);
                 }
                 if let Some(op) = &self.xop {
-                    op_ints(&self.mo, op, sh.clone(), nq, &ibuf, &mut wbuf);
+                    // the symmetric RI: the operator's integrals; wK: those of a/r + 2b erf
+                    // (with the stored Xw, the robust long-range fit's term 1)
+                    let w = if sym {
+                        *op
+                    } else {
+                        Operator::Attenuated {
+                            coulomb: op.coulomb(),
+                            long_range: 2.0 * op.long_range(),
+                            omega: op.omega(),
+                        }
+                    };
+                    op_ints(&self.mo, &w, sh.clone(), nq, &ibuf, &mut wbuf);
                     self.mo.dense_mmajor(&wbuf, nq, &mut densew);
                 }
                 if single {

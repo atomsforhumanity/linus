@@ -415,7 +415,11 @@ fn projected_wk_exchange_matches_rijk() {
             &aux,
             true,
             DfConfig {
-                omega: Some(w),
+                exchange: Some(Operator::Attenuated {
+                    coulomb: wa,
+                    long_range: wb,
+                    omega: w,
+                }),
                 ..DfConfig::default()
             },
             par,

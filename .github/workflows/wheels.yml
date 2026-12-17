@@ -37,10 +37,11 @@ jobs:
           python -m pip install "maturin>=1.9,<2" twine
           maturin sdist -m crates/linus-py/Cargo.toml --out dist
           python -m twine check --strict dist/*.tar.gz
-      - name: licence files and basis sets in the sdist
+      - name: licence files, type information and basis sets in the sdist
         run: |
           tar tzf dist/*.tar.gz | sed 's|^[^/]*/||' | tee files.txt | wc -l
-          for f in LICENSE THIRD_PARTY_NOTICES.md LICENSES/LGPL-3.0.txt LICENSES/MPL-2.0.txt linus-disp-NOTICE.md PKG-INFO Cargo.lock; do
+          for f in LICENSE THIRD_PARTY_NOTICES.md LICENSES/LGPL-3.0.txt LICENSES/MPL-2.0.txt linus-disp-NOTICE.md PKG-INFO Cargo.lock \
+                   python/linus/py.typed python/linus/_linus.pyi; do
             grep -qx "$f" files.txt || { echo "missing $f"; exit 1; }
           done
           n=$(grep -c '^python/linus/basis/.*\.json$' files.txt)

@@ -19,7 +19,9 @@
 
 use crate::derivatives::capabilities::Request;
 use crate::driver::backend::{Family, Placement};
-use crate::driver::memory::{device_limit_holding, device_limit_holding_beside, DeviceMemoryPlan};
+use crate::driver::memory::{
+    device_limit_holding, device_limit_holding_beside, DeviceMemoryPlan, ResponseJkFit,
+};
 use crate::driver::plan::settings::{Applies, CalcTypes};
 use crate::driver::{CalcContext, JkMethod, LinusError, Purpose};
 use crate::two_electron::ResponseUse;
@@ -99,7 +101,8 @@ pub(crate) const DERIV_PAIR_LAYOUTS: f64 = 2.0;
 pub(crate) const EXACT_PACKING_PER_E: f64 = 2.5;
 
 /// A response's (Hessian, polarizability): the response J/K's term-1 blocks, the explicit
-/// terms' derivative blocks, the CPHF/CPKS subspace, the XC kernel.
+/// terms' derivative blocks, the XC kernel (measured with the CPHF/CPKS subspace, which the
+/// response's need now counts of its own, [`SUBSPACE`]).
 pub(crate) const RESPONSE_REST: RestModel = RestModel {
     per_matrix: 120.0,
     per_thread: 40 << 20,
@@ -203,6 +206,31 @@ fn holding(fixed: usize, shares: &[Share]) -> usize {
     hi.ceil() as usize
 }
 
+/// The part of a Hessian's need that a device's split store keeps of H in host memory.
+pub(crate) const SPLIT_STORE: &str = "device Hessian terms' split store (host)";
+
+/// The part of a response's need that a device response J/K streams from page-locked host
+/// memory: its tensor where it does not fit the device.
+pub(crate) const RESPONSE_STREAM: &str = "response J/K's tensor streamed (host)";
+
+/// The part of a response's need the CPHF/CPKS subspace holds in host memory
+/// (`linus_scf::response::solver::host_bytes` for its iterations).
+pub(crate) const SUBSPACE: &str = "CPHF/CPKS subspace (host)";
+
+/// Where a Hessian's density-fitted two-electron terms run, for its memory need
+/// (`CalcContext::hessian_jk_path`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HessJkPath {
+    /// On the device, beside the one-electron terms; `host`: a split store's rows of H in host
+    /// memory (bytes; the plan's, `crate::driver::memory::HessJkFit`); `cpu`: the arrays of a
+    /// term the CPU adds beside the device's (a range-separated hybrid's robust long-range fit,
+    /// one exchange call of `linus_jk::df::hessian`, with its H-bar blocks; 0 without one).
+    Device { host: usize, cpu: usize },
+    /// On the CPU, after the one-electron terms; `workspace`: its arrays
+    /// (`linus_jk::df::hessian::df_hessian_workspace`), beside its H-bar blocks (a share).
+    CpuDf { workspace: usize },
+}
+
 impl CalcContext {
     /// The process's baseline: its kind's ([`linus_base::memory::Process`]) and a device's host part.
     pub(crate) fn baseline_part(&self) -> Part {
@@ -298,7 +326,7 @@ impl CalcContext {
         }
         let auxb = self.aux_set(aux)?;
         Ok(provider
-            .df_host_bytes(self, &auxb, purpose)
+            .df_host_bytes(self, aux.resolved(), &auxb, purpose)
             .map(|bytes| Part {
                 what: "device DF data (host, with its page-locked copies)",
                 bytes,
@@ -372,10 +400,21 @@ impl CalcContext {
         let reserved = self.scf_memory_reservations()?;
         let r: usize = reserved.iter().map(|x| x.bytes).sum();
         let mut parts = self.scf_fixed_parts(purpose, &reserved)?;
-        let fixed: usize = parts.iter().map(|p| p.bytes).sum();
         let df_k = matches!(self.plan.jk(), JkMethod::Df { .. })
             && self.method.exchange.is_some()
             && at != (JkAt::Device { df_held: true });
+        if let (true, Some(aux), Some(_)) =
+            (df_k, self.plan.jk().aux(), self.method.range_separated())
+        {
+            // the robust long-range fit's setup beside the tensors: Omega (naux^2), a batch of
+            // the one-sided fit's erf integrals (256 MiB) and each thread's row block of B
+            let naux = self.aux_set(aux)?.nbf;
+            parts.push(Part {
+                what: "DF long-range fit (setup)",
+                bytes: 8 * naux * naux + (256 << 20) + self.plan.threads() * 8 * 192 * naux,
+            });
+        }
+        let fixed: usize = parts.iter().map(|p| p.bytes).sum();
         if matches!(self.plan.jk(), JkMethod::Exact)
             && self.plan.exact_storage() == crate::driver::ExactStorage::Incore
         {
@@ -414,7 +453,7 @@ impl CalcContext {
         let (_, occ) = self.nch_occ()?;
         let cfg = linus_jk::df::DfConfig {
             scf_occ: occ,
-            ..self.df_config(self.method.omega(), 0)
+            ..self.df_config(self.method.range_separated(), 0)
         };
         let options = linus_jk::df::DfJk::scf_storage_needs(
             &self.basis,
@@ -472,11 +511,10 @@ impl CalcContext {
             return Ok(false);
         };
         let auxb = self.aux_set(aux)?;
-        let qmax = linus_ints::eri3c::Aux3c::new(&auxb).qmax;
-        let cut = linus_ints::eri3c::DfThresholds::default().pair;
-        let pairs = self.integrals.pairs(&self.basis, DerivOrder::Zero);
-        let kept = linus_ints::eri3c::df_kept_pairs(&pairs, qmax, cut);
-        let rows = linus_ints::eri3c::DfRows::new(&self.basis, &pairs, &kept);
+        let rows = self
+            .integrals
+            .df_kept(aux.resolved(), &self.basis, &auxb)
+            .rows;
         Ok(provider
             .df_on_device(self, &auxb, rows, memory)
             .unwrap_or(false))
@@ -680,6 +718,81 @@ impl CalcContext {
         Ok(())
     }
 
+    /// A Hessian's density-fitted two-electron terms with a device, before any setup (from
+    /// `Session::new`): the device's plan for them in the session's device memory plan
+    /// (`crate::backend::Backend::hessian_jk_fit`: all of H on the device, or the split store with
+    /// H's rows beyond the device's in host memory); where not even the split store fits, the
+    /// plan puts them on the CPU with the reason, so the memory plan counts the CPU's terms
+    /// (`Self::hessian_jk_path`) and the Hessian runs them after the one-electron terms, not
+    /// beside them.
+    pub(crate) fn plan_hessian_jk(&mut self) -> Result<(), LinusError> {
+        let (JkMethod::Df { aux }, Some(dp), Some(provider)) =
+            (self.plan.jk(), self.plan.device(), self.backend.provider())
+        else {
+            return Ok(());
+        };
+        if self.plan.uncovered().is_some() {
+            return Ok(());
+        }
+        let auxb = self.aux_set(aux)?;
+        let fit = provider.hessian_jk_fit(self, aux.resolved(), &auxb, dp.memory);
+        let method = self.method.clone();
+        self.plan.hessian_jk_fit(&method, fit);
+        Ok(())
+    }
+
+    /// A response's density-fitted J/K with a device, before any setup (after
+    /// [`Self::plan_hessian_jk`]): where the device's would stream its tensor from host memory
+    /// ([`RESPONSE_STREAM`]) and its response stage then does not fit the limit (`memory_gib`,
+    /// else the machine's) while the CPU's does, the plan puts the response J/K on the CPU with
+    /// the reason (where neither fits, the device's stays: the refusal states its need).
+    pub(crate) fn plan_response_jk(&mut self) -> Result<(), LinusError> {
+        let (JkMethod::Df { .. }, Some(_), Some(limit)) = (
+            self.plan.jk(),
+            self.plan.device(),
+            self.plan.memory().bytes(),
+        ) else {
+            return Ok(());
+        };
+        let method = self.method.clone();
+        self.plan.response_jk_cpu(&method, None);
+        if self.placement(Family::ResponseJk) != Some(Placement::Device) {
+            return Ok(());
+        }
+        let mut why = None;
+        let ct = self.calctypes;
+        let uses = [
+            (ct.hessian, ResponseUse::Hessian),
+            (ct.ir, ResponseUse::Polarizability),
+        ];
+        for what in uses.into_iter().filter(|u| u.0).map(|u| u.1) {
+            let device = self.response_need_with(what, Some(false))?;
+            let stream = device
+                .parts
+                .iter()
+                .find(|p| p.what == RESPONSE_STREAM)
+                .map_or(0, |p| p.bytes);
+            if stream == 0 || device.required() <= limit {
+                continue;
+            }
+            let cpu = self.response_need_with(what, Some(true))?;
+            if cpu.required() <= limit {
+                why = Some(format!(
+                    "host memory: the device's response J/K would stream its tensor ({:.1} GiB) \
+                     from host memory, and its response would need {:.1} GiB, more than the \
+                     {:.1} GiB limit; the CPU's needs {:.1} GiB",
+                    stream as f64 / GIB,
+                    device.required() as f64 / GIB,
+                    limit as f64 / GIB,
+                    cpu.required() as f64 / GIB
+                ));
+                break;
+            }
+        }
+        self.plan.response_jk_cpu(&method, why);
+        Ok(())
+    }
+
     /// The plan puts the SCF's `jk: exact` on the device.
     fn exact_jk_on_device(&self) -> bool {
         *self.plan.jk() == JkMethod::Exact && self.placement(Family::Jk) == Some(Placement::Device)
@@ -812,58 +925,228 @@ impl CalcContext {
         Ok(PhaseNeed::new("gradient", parts))
     }
 
-    /// A response's need: the baseline, the metric, its fixed arrays
-    /// (`CalcContext::response_memory`), its shares of the limit (a Hessian's H-bar blocks with
-    /// density-fitted exchange, the exchange slots, the XC kernel's accumulators) and
-    /// [`RESPONSE_REST`].
-    fn response_need(&self, what: ResponseUse) -> Result<PhaseNeed, LinusError> {
+    /// Where a Hessian's density-fitted two-electron terms run, for its memory need
+    /// ([`HessJkPath`]): on the device where the plan puts them there (`on_device` None), else
+    /// on the CPU (`on_device` false: the CPU's in place of a device that declined); None
+    /// without density fitting.
+    pub(crate) fn hessian_jk_path(
+        &self,
+        on_device: Option<bool>,
+    ) -> Result<Option<HessJkPath>, LinusError> {
+        let JkMethod::Df { aux } = self.plan.jk() else {
+            return Ok(None);
+        };
+        let device =
+            on_device.unwrap_or(self.placement(Family::HessianJk) == Some(Placement::Device));
         let (nch, occ) = self.nch_occ()?;
-        let mem = self.plan.memory();
-        let mut parts = vec![self.baseline_part()];
-        parts.extend(self.device_parts(KernelPhase::Response));
-        parts.extend(self.df_device_part(Purpose::Hessian)?);
-        parts.extend(self.metric_part()?);
+        let occ: &[usize] = if nch == 1 { &occ[..1] } else { &occ };
+        let naux = self.aux_set(aux)?.nbf;
+        let xop = self.method.exchange;
+        let range_separated = xop.is_some_and(|op| op.has_erf() && op.global_fraction().is_none());
+        if device {
+            // a range-separated hybrid's robust long-range fit adds one exchange call on the CPU
+            // (its erf-metric term beside the call's arrays and its F^x C)
+            let cpu = if range_separated {
+                linus_jk::df::hessian::df_hessian_workspace(
+                    self.basis.nbf,
+                    self.mol.natom(),
+                    naux,
+                    occ,
+                    true,
+                    true,
+                )
+            } else {
+                0
+            };
+            return Ok(Some(HessJkPath::Device {
+                host: self.plan.hessian_jk().map_or(0, |f| f.host_bytes),
+                cpu,
+            }));
+        }
+        Ok(Some(HessJkPath::CpuDf {
+            workspace: linus_jk::df::hessian::df_hessian_workspace(
+                self.basis.nbf,
+                self.mol.natom(),
+                naux,
+                occ,
+                xop.is_some(),
+                xop.is_some_and(|op| op.global_fraction().is_none()),
+            ),
+        }))
+    }
+
+    /// The need of a Hessian's explicit terms (phase `hessian`): the baseline, the metric, its
+    /// fixed arrays (`CalcContext::response_memory`'s first), with its density-fitted
+    /// two-electron terms where they run ([`Self::hessian_jk_path`]; `on_device` as there: on
+    /// the device, their host arrays beside the one-electron terms and a split store's rows of
+    /// H; on the CPU, their workspace after them and their H-bar blocks, a share of the limit),
+    /// the XC kernel's accumulators (a share) and [`RESPONSE_REST`].
+    pub(crate) fn hessian_explicit_need(
+        &self,
+        on_device: Option<bool>,
+    ) -> Result<PhaseNeed, LinusError> {
+        let (nch, occ) = self.nch_occ()?;
+        let path = self.hessian_jk_path(on_device)?;
+        let mut parts = self.response_base_parts()?;
         parts.push(Part {
             what: "response arrays",
-            bytes: self.response_memory(what)? as usize,
+            bytes: self.response_memory(ResponseUse::Hessian, path, false)?.0 as usize,
         });
+        if let Some(HessJkPath::Device { host, .. }) = path {
+            if host > 0 {
+                parts.push(Part {
+                    what: SPLIT_STORE,
+                    bytes: host,
+                });
+            }
+        }
         parts.push(Part {
             what: "response blocks, XC kernel, threads, allocator",
             bytes: RESPONSE_REST.bytes(self.basis.nbf, nch, self.plan.threads()),
         });
-        let fixed: usize = parts.iter().map(|p| p.bytes).sum();
+        if matches!(path, Some(HessJkPath::Device { .. })) && self.plan.threads() > 1 {
+            // the one-electron terms beside the device's on a pool of their own: its threads'
+            // buffers and allocator arenas beside the session's
+            parts.push(Part {
+                what: "one-electron terms' threads",
+                bytes: RESPONSE_REST.per_thread * (self.plan.threads() - 1),
+            });
+        }
         let df_k = matches!(self.plan.jk(), JkMethod::Df { .. }) && self.method.exchange.is_some();
         let mut shares: Vec<(&'static str, Share)> = vec![];
-        if df_k {
-            if what == ResponseUse::Hessian {
-                // H-bar: at most all of it, a quarter of it or 1500 MB, a quarter of the limit
-                let naux = match self.plan.jk().aux() {
-                    Some(a) => self.aux_set(a)?.nbf,
-                    None => 0,
-                };
-                let ot: usize = occ[..nch].iter().sum();
-                let all = 3 * self.basis.nbf * ot * naux * 8;
-                let want = (all / 4).max(1_500_000_000).min(all);
-                shares.push(("H-bar blocks", (want, 0.25)));
-            }
+        // the CPU's terms (or a device's CPU term beside its own) take H-bar blocks
+        let cpu_2e = !matches!(path, Some(HessJkPath::Device { cpu: 0, .. }));
+        if df_k && cpu_2e {
+            // H-bar: at most all of it, a quarter of it or 1500 MB, a quarter of the limit
+            let naux = match self.plan.jk().aux() {
+                Some(a) => self.aux_set(a)?.nbf,
+                None => 0,
+            };
+            let ot: usize = occ[..nch].iter().sum();
+            let all = 3 * self.basis.nbf * ot * naux * 8;
+            let want = (all / 4).max(1_500_000_000).min(all);
+            shares.push(("H-bar blocks", (want, 0.25)));
+        }
+        if self.method.functional.is_some() {
+            shares.push(("XC kernel accumulators", (1 << 30, 0.125)));
+        }
+        Ok(self.with_shares("hessian", parts, &shares))
+    }
+
+    /// The parts every stage of a response holds: the baseline, the device's kernels, the
+    /// device DF data's host copies, the metric.
+    fn response_base_parts(&self) -> Result<Vec<Part>, LinusError> {
+        let mut parts = vec![self.baseline_part()];
+        parts.extend(self.device_parts(KernelPhase::Response));
+        parts.extend(self.df_device_part(Purpose::Hessian)?);
+        parts.extend(self.metric_part()?);
+        Ok(parts)
+    }
+
+    /// The need of `name`'s `parts` with the shares `shares` of the limit
+    /// ([`holding`]: the smallest limit that holds them).
+    fn with_shares(
+        &self,
+        name: &'static str,
+        mut parts: Vec<Part>,
+        shares: &[(&'static str, Share)],
+    ) -> PhaseNeed {
+        let fixed: usize = parts.iter().map(|p| p.bytes).sum();
+        let required = holding(fixed, &shares.iter().map(|s| s.1).collect::<Vec<_>>());
+        let at = self.plan.memory().bytes().unwrap_or(required).max(required);
+        parts.extend(shares.iter().map(|&(w, (cap, f))| Part {
+            what: w,
+            bytes: (cap as f64).min(f * at as f64) as usize,
+        }));
+        let mut need = PhaseNeed::new(name, parts);
+        need.required = required;
+        need
+    }
+
+    /// Where a response's J/K runs for its memory need: the CPU's (`cpu`, or by the plan's
+    /// placement), or the device's with its plan ([`crate::backend::Backend::response_jk_fit`];
+    /// a fit without a stream, None, is the CPU's).
+    fn response_jk_at(
+        &self,
+        what: ResponseUse,
+        cpu: Option<bool>,
+    ) -> Result<Option<ResponseJkFit>, LinusError> {
+        let on_device = match cpu {
+            Some(c) => !c,
+            None => self.placement(Family::ResponseJk) == Some(Placement::Device),
+        };
+        let (JkMethod::Df { aux }, Some(dp), Some(provider), true) = (
+            self.plan.jk(),
+            self.plan.device(),
+            self.backend.provider(),
+            on_device,
+        ) else {
+            return Ok(None);
+        };
+        let auxb = self.aux_set(aux)?;
+        Ok(provider
+            .response_jk_fit(self, aux.resolved(), &auxb, what, dp.memory)
+            .filter(|f| f.stream.is_some()))
+    }
+
+    /// A response's need (phase `hessian_response`, or `polarizability`): the baseline, the
+    /// metric, its fixed arrays (`CalcContext::response_memory`'s second: the response arrays,
+    /// with the CPU's response J/K its B), the device response J/K's tensor streamed from host
+    /// memory ([`RESPONSE_STREAM`], by the device's plan of it), the CPHF/CPKS subspace where
+    /// the host's algebra holds it ([`SUBSPACE`]), its shares of the limit (the CPU's exchange
+    /// slots, the XC kernel's accumulators) and [`RESPONSE_REST`]. `cpu_jk`: the response J/K on
+    /// the CPU (None: where the plan puts it).
+    pub(crate) fn response_need_with(
+        &self,
+        what: ResponseUse,
+        cpu_jk: Option<bool>,
+    ) -> Result<PhaseNeed, LinusError> {
+        let (nch, occ) = self.nch_occ()?;
+        let fit = self.response_jk_at(what, cpu_jk)?;
+        let mut parts = self.response_base_parts()?;
+        parts.push(Part {
+            what: "response arrays",
+            bytes: self.response_memory(what, None, fit.is_none())?.1 as usize,
+        });
+        if let Some(stream) = fit.and_then(|f| f.stream).filter(|&b| b > 0) {
+            parts.push(Part {
+                what: RESPONSE_STREAM,
+                bytes: stream,
+            });
+        }
+        // the subspace: the driver's extras of every direction, and V, A V and the blocks of
+        // the right-hand sides where the host's algebra runs (a Hessian's on the device where
+        // its response J/K and the subspace fit there)
+        let n = self.basis.nbf;
+        let occ = &occ[..nch];
+        let nr = match what {
+            ResponseUse::Hessian => 3 * self.mol.natom(),
+            ResponseUse::Polarizability => 3,
+        };
+        let len: usize = occ.iter().map(|&o| n.saturating_sub(o) * o).sum();
+        let elen = n * occ.iter().sum::<usize>();
+        let host_algebra = !fit.is_some_and(|f| f.solver_on_device);
+        parts.push(Part {
+            what: SUBSPACE,
+            bytes: linus_scf::response::solver::host_bytes(len, nr, elen, host_algebra),
+        });
+        parts.push(Part {
+            what: "response blocks, XC kernel, threads, allocator",
+            bytes: RESPONSE_REST.bytes(n, nch, self.plan.threads()),
+        });
+        let df_k = matches!(self.plan.jk(), JkMethod::Df { .. }) && self.method.exchange.is_some();
+        let mut shares: Vec<(&'static str, Share)> = vec![];
+        if df_k && fit.is_none() {
             shares.push(("response exchange slots", (1 << 30, 0.125)));
         }
         if self.method.functional.is_some() {
             shares.push(("XC kernel accumulators", (1 << 30, 0.125)));
         }
-        let required = holding(fixed, &shares.iter().map(|s| s.1).collect::<Vec<_>>());
-        let at = mem.bytes().unwrap_or(required).max(required);
-        parts.extend(shares.iter().map(|&(w, (cap, f))| Part {
-            what: w,
-            bytes: (cap as f64).min(f * at as f64) as usize,
-        }));
         let name = match what {
-            ResponseUse::Hessian => "hessian",
+            ResponseUse::Hessian => "hessian_response",
             ResponseUse::Polarizability => "polarizability",
         };
-        let mut need = PhaseNeed::new(name, parts);
-        need.required = required;
-        Ok(need)
+        Ok(self.with_shares(name, parts, &shares))
     }
 
     /// The needs of the phases of `req`, in the order they run.
@@ -874,12 +1157,15 @@ impl CalcContext {
             Request::Energy => {}
             Request::Gradient => out.push(self.gradient_need(purpose)?),
             Request::Hessian { dipole_derivatives } => {
-                out.push(self.response_need(ResponseUse::Hessian)?);
+                out.push(self.hessian_explicit_need(None)?);
+                out.push(self.response_need_with(ResponseUse::Hessian, None)?);
                 if dipole_derivatives {
-                    out.push(self.response_need(ResponseUse::Polarizability)?);
+                    out.push(self.response_need_with(ResponseUse::Polarizability, None)?);
                 }
             }
-            Request::Polarizability => out.push(self.response_need(ResponseUse::Polarizability)?),
+            Request::Polarizability => {
+                out.push(self.response_need_with(ResponseUse::Polarizability, None)?)
+            }
         }
         Ok(out)
     }
@@ -1016,26 +1302,27 @@ impl CalcContext {
     /// then taking the family ([`CalcContext::resolve`], the SCF's fit before the first
     /// iteration), except where that breaks the memory plan: a default J/K switched to the
     /// device's `jk: exact` is refused ([`CalcContext::switched_exact_refused`]), and `jk:
-    /// exact`'s J/K or gradient whose CPU engine ([`CalcContext::check_cpu_fallback`]) the memory
-    /// the calculation may hold does not hold is refused for its host memory.
+    /// exact`'s J/K or gradient, or a Hessian's density-fitted two-electron terms, whose CPU
+    /// engine ([`CalcContext::check_cpu_fallback`]) the memory the calculation may hold does not
+    /// hold is refused for its host memory.
     pub(crate) fn device_declined(&self, k: Family, why: String) -> Result<(), LinusError> {
         let exact =
             *self.plan.jk() == JkMethod::Exact && matches!(k, Family::Jk | Family::GradientJk);
         if exact && self.plan.jk_switch().is_some() {
             return Err(self.switched_exact_refused(&why));
         }
-        if exact {
+        if exact || (k == Family::HessianJk && matches!(self.plan.jk(), JkMethod::Df { .. })) {
             self.check_cpu_fallback(k, &why)?;
         }
         self.note_setup(k, Some(why));
         Ok(())
     }
 
-    /// `jk: exact`'s CPU engine of the family `k` (the SCF's J/K or the gradient's) in place of
-    /// the device's, which declined (`why`): its phase's need with the family on the CPU (the
-    /// threads' blocks) within `memory_gib`, else the machine's limit (during a run the memory
-    /// free counts the run's own), or a `host_memory` refusal. `jk: exact` has no auxiliary
-    /// basis, so the phase's purpose does not enter.
+    /// The CPU's engine of the family `k` (`jk: exact`'s SCF J/K or gradient, or a Hessian's
+    /// density-fitted two-electron terms) in place of the device's, which declined (`why`): its
+    /// phase's need with the family on the CPU (the threads' blocks; the Hessian's workspace and
+    /// H-bar blocks, `Self::hessian_jk_path`) within `memory_gib`, or a `host_memory` refusal.
+    /// `jk: exact` has no auxiliary basis, so the phase's purpose does not enter.
     fn check_cpu_fallback(&self, k: Family, why: &str) -> Result<(), LinusError> {
         let mem = self.plan.memory();
         let Some(limit) = mem.bytes() else {
@@ -1043,15 +1330,92 @@ impl CalcContext {
         };
         let need = match k {
             Family::GradientJk => self.gradient_need_with(Purpose::Gradient, false)?,
+            Family::HessianJk => self.hessian_explicit_need(Some(false))?,
             _ => self.scf_need_with(Purpose::Energy, JkAt::Cpu)?,
         };
         if need.required() <= limit {
             return Ok(());
         }
+        let what = if k == Family::HessianJk {
+            "the Hessian's density-fitted two-electron terms"
+        } else {
+            "jk exact's"
+        };
         Err(host_memory_refused(
             &format!(
-                "the device declined jk exact's {} ({why}), and with the CPU's in its place ",
+                "the device declined {what} {} ({why}), and with the CPU's in its place ",
                 k.name()
+            ),
+            &need,
+            (limit, mem.source()),
+            "",
+        ))
+    }
+
+    /// A device response J/K (of `what`) that declined at its setup (`why`, e.g. its tensor
+    /// fit neither the device nor the host memory the limit left it): the CPU's in its place
+    /// within the memory the calculation may hold (its response stage with the CPU's B and
+    /// exchange slots), or a `host_memory` refusal.
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    pub(crate) fn check_response_jk_cpu(
+        &self,
+        what: ResponseUse,
+        why: &str,
+    ) -> Result<(), LinusError> {
+        let mem = self.plan.memory();
+        let Some(limit) = mem.bytes() else {
+            return Ok(());
+        };
+        let need = self.response_need_with(what, Some(true))?;
+        if need.required() <= limit {
+            return Ok(());
+        }
+        Err(host_memory_refused(
+            &format!(
+                "the device declined the response J/K ({why}), and with the CPU's in its place "
+            ),
+            &need,
+            (limit, mem.source()),
+            "",
+        ))
+    }
+
+    /// Whether the memory plan has a Hessian's CPHF/CPKS subspace on the device (its response
+    /// J/K there, and the device's plan of it, [`crate::backend::Backend::response_jk_fit`]).
+    pub(crate) fn solver_planned_on_device(&self) -> Result<bool, LinusError> {
+        Ok(self
+            .response_jk_at(ResponseUse::Hessian, None)?
+            .is_some_and(|f| f.solver_on_device))
+    }
+
+    /// A Hessian's CPHF/CPKS solver whose subspace the device declined (`why`) where the plan
+    /// had it on the device: the host's algebra in its place within the memory the calculation
+    /// may hold (its response stage with the host's subspace), or a `host_memory` refusal.
+    pub(crate) fn check_host_solver(&self, why: &str) -> Result<(), LinusError> {
+        let mem = self.plan.memory();
+        let Some(limit) = mem.bytes() else {
+            return Ok(());
+        };
+        let mut need = self.response_need_with(ResponseUse::Hessian, None)?;
+        let (nch, occ) = self.nch_occ()?;
+        let n = self.basis.nbf;
+        let nr = 3 * self.mol.natom();
+        let len: usize = occ[..nch].iter().map(|&o| n.saturating_sub(o) * o).sum();
+        let elen = n * occ[..nch].iter().sum::<usize>();
+        let host = linus_scf::response::solver::host_bytes(len, nr, elen, true);
+        let mut extra = 0;
+        for p in need.parts.iter_mut().filter(|p| p.what == SUBSPACE) {
+            extra += host.saturating_sub(p.bytes);
+            p.bytes = p.bytes.max(host);
+        }
+        need.required += extra;
+        if need.required() <= limit {
+            return Ok(());
+        }
+        Err(host_memory_refused(
+            &format!(
+                "the device declined the CPHF/CPKS solver's subspace ({why}), and with the host's in \
+                 its place "
             ),
             &need,
             (limit, mem.source()),

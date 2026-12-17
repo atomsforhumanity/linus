@@ -1,0 +1,89 @@
+# The documentation site of linus (https://linus.docs.afh.org), built with the shared AFH docs tooling
+# (atomsforhumanity/afh-docs): `afh-docs build --strict` writes .afh-docs/ (the shared theme, palette and
+# Markdown extensions this file inherits) and the schemas, runs Zensical and checks that every page was built.
+INHERIT: .afh-docs/base.yml
+site_name: linus
+site_description: Hartree-Fock and DFT energies, gradients and Hessians on CPUs and NVIDIA GPUs
+site_url: !ENV [DOCS_SITE_URL, "https://linus.docs.afh.org/"]
+repo_url: https://github.com/atomsforhumanity/linus
+repo_name: atomsforhumanity/linus
+edit_uri: ""
+exclude_docs: |
+  internal/
+  qcdata-proposal.md
+
+nav:
+  - Home: index.md
+  - Guide:
+      - Recipes: usage.md
+      - Python: python.md
+      - Command line: cli.md
+      - Grids: grids.md
+      - Solvation: solvation.md
+      - GPU: gpu.md
+  - Reference:
+      - Settings: reference/settings.md
+      - Python API: reference/api.md
+      - Timings: timings.md
+      - Conventions: conventions.md
+  - For AI agents: agents.md
+  - Changelog: changelog.md
+
+markdown_extensions:
+  - toc:
+      permalink: true
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight
+
+plugins:
+  - search
+  - markdown-exec
+  - mkdocstrings:
+      handlers:
+        python:
+          options:
+            allow_inspection: true
+            docstring_style: google
+            show_source: false
+            show_signature_annotations: true
+            separate_signature: true
+            heading_level: 3
+            show_root_heading: true
+            show_root_full_path: false
+            filters: ["!^_"]
+            members_order: source
+  - llmstxt:
+      full_output: llms-full.txt
+      markdown_description: >-
+        linus is an open-source Hartree-Fock and Kohn-Sham DFT program (energies, analytic gradients and
+        Hessians) for CPUs and NVIDIA GPUs, with a Python interface that reads and writes qcdata objects.
+        Install with `pip install afh-linus` (or `afh-linus-cuda13` for GPUs). The settings' JSON Schema is at
+        schemas/Settings.json. Read the version of these docs that matches `linus.__version__`.
+      sections:
+        Start:
+          - index.md
+          - agents.md
+        Guide:
+          - usage.md
+          - python.md
+          - cli.md
+          - grids.md
+          - solvation.md
+          - gpu.md
+        Reference:
+          - reference/*.md
+          - timings.md
+          - conventions.md
+        Optional:
+          - changelog.md
+
+extra:
+  afh:
+    color: teal
+    schemas:
+      Settings: "linus:settings_schema"

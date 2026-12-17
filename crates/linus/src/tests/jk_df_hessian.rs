@@ -92,6 +92,7 @@ fn blocked_terms_match_dfderivjk() {
                         xop,
                         mem,
                         par,
+                        &linus_base::progress::Progress::off(),
                         &mut t,
                     );
                     let dh = max_diff(&old.hess, &new.hess);
@@ -119,6 +120,7 @@ fn blocked_terms_match_dfderivjk() {
                         }),
                         mem,
                         par,
+                        &linus_base::progress::Progress::off(),
                         &mut t,
                     );
                     let dh = max_diff(&old.hess, &new.hess);
@@ -192,7 +194,7 @@ fn range_separated_terms_match_finite_differences() {
             let p0 = PairSet::build(&b0, PairOptions::with_order(DerivOrder::Two));
             let occr: Vec<MatRef<'_, f64>> = occ.iter().map(|m| m.as_ref()).collect();
             let mut t = Timers::default();
-            let an = df_hessian_2e(&b0, &p0, &a0, &linus_jk::df::CoulombMetric::new(&a0, faer::Par::Seq).unwrap(), &occr, &f, Some(x), MemoryLimit::from_gib(None), par, &mut t);
+            let an = df_hessian_2e(&b0, &p0, &a0, &linus_jk::df::CoulombMetric::new(&a0, faer::Par::Seq).unwrap(), &occr, &f, Some(x), MemoryLimit::from_gib(None), par, &linus_base::progress::Progress::off(), &mut t);
             let natom = mol.natom();
             let n3 = 3 * natom;
             let h = 1e-3;
@@ -208,7 +210,7 @@ fn range_separated_terms_match_finite_differences() {
                         let mut tt = Timers::default();
                         let g = linus_jk::df::gradient::df_gradient(&b, &p, &a, &linus_jk::df::CoulombMetric::new(&a, faer::Par::Seq).unwrap(), &dt, &occ, restricted, x, par, &mut tt);
                         // F C_s = (J[D_t] - K_w[D_s]) C_s at fixed D
-                        let mut df = DfJk::new(&b, &p, &a, true, DfConfig { omega: Some(x.omega()), ..DfConfig::default() }, par);
+                        let mut df = DfJk::new(&b, &p, &a, true, DfConfig { exchange: Some(x), ..DfConfig::default() }, par);
                         assert!(df.set_exchange_operator(x));
                         let dts = linus_base::linalg::mat_from_rowmajor(n, n, &dt);
                         let jt = df.compute(&JkRequest::new(std::slice::from_ref(&dts), true, false), par).unwrap().j.remove(0);
@@ -292,6 +294,7 @@ fn range_separated_without_long_range_is_global_hybrid() {
             x,
             MemoryLimit::from_gib(None),
             par,
+            &linus_base::progress::Progress::off(),
             &mut t,
         );
         let gh = df_hessian_2e(
@@ -308,6 +311,7 @@ fn range_separated_without_long_range_is_global_hybrid() {
             }),
             MemoryLimit::from_gib(None),
             par,
+            &linus_base::progress::Progress::off(),
             &mut t,
         );
         let dh = max_diff(&wk.hess, &gh.hess);
@@ -340,7 +344,23 @@ fn hbar_passes_do_not_change_the_bits() {
             0.05 + 0.3 * d
         );
         for (charge, mult) in [(0, 1), (1, 2)] {
-            failures.extend(hbar_pass_differences(&xyz, charge, mult));
+            // a global hybrid, and at every other geometry a range-separated one (the robust
+            // long-range fit's erf metric term: H-bar and the cross term with V^-1 W V^-1;
+            // three calls, so half the geometries keep the test's time)
+            let global = Operator::Attenuated {
+                coulomb: 0.2,
+                long_range: 0.0,
+                omega: 0.0,
+            };
+            let rsh = Operator::from_libxc(1.0, -0.842294, 0.3);
+            let ops = if shift % 2 == 0 {
+                vec![global, rsh]
+            } else {
+                vec![global]
+            };
+            for xop in ops {
+                failures.extend(hbar_pass_differences(&xyz, charge, mult, xop));
+            }
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
@@ -348,7 +368,7 @@ fn hbar_passes_do_not_change_the_bits() {
 
 /// [`hbar_passes_do_not_change_the_bits`] for one molecule: the limits whose passes changed
 /// bits of the single pass.
-fn hbar_pass_differences(xyz: &str, charge: i32, mult: u32) -> Vec<String> {
+fn hbar_pass_differences(xyz: &str, charge: i32, mult: u32, xop: Operator) -> Vec<String> {
     let mol = Structure::from_xyz_str(xyz, charge, mult).unwrap();
     let o = CalcOptions {
         method: Some("b3lyp".into()),
@@ -379,11 +399,7 @@ fn hbar_pass_differences(xyz: &str, charge: i32, mult: u32) -> Vec<String> {
     } else {
         (vec![ca, cb], vec![1.0, 1.0])
     };
-    let xop = Some(Operator::Attenuated {
-        coulomb: 0.2,
-        long_range: 0.0,
-        omega: 0.0,
-    });
+    let xop = Some(xop);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(4)
         .build()
@@ -414,6 +430,7 @@ fn hbar_pass_differences(xyz: &str, charge: i32, mult: u32) -> Vec<String> {
                 xop,
                 mem,
                 Par::rayon(4),
+                &linus_base::progress::Progress::off(),
                 &mut t,
             )
         });
@@ -435,7 +452,7 @@ fn hbar_pass_differences(xyz: &str, charge: i32, mult: u32) -> Vec<String> {
                 let nd = v.iter().zip(s).filter(|(x, y)| x != y).count();
                 if nd > 0 {
                     out.push(format!(
-                        "mult {mult}, {xyz:?}: {passes} passes (limit {limit} B) changed {nd} of {} values",
+                        "mult {mult}, {xop:?}, {xyz:?}: {passes} passes (limit {limit} B) changed {nd} of {} values",
                         v.len()
                     ));
                 }

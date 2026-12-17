@@ -117,11 +117,14 @@ impl MethodInfo {
         self.functional.is_some()
     }
 
+    /// The exchange operator a/r + b erf(omega r)/r of a range-separated hybrid.
+    pub fn range_separated(&self) -> Option<linus_ints::operator::Operator> {
+        self.exchange.filter(|op| op.global_fraction().is_none())
+    }
+
     /// The range-separation parameter omega of a range-separated hybrid.
     pub fn omega(&self) -> Option<f64> {
-        self.exchange
-            .filter(|op| op.global_fraction().is_none())
-            .map(|op| op.omega())
+        self.range_separated().map(|op| op.omega())
     }
 }
 
@@ -189,10 +192,11 @@ pub(crate) struct CalcContext {
     /// What the session decided at run time (the device setups and their fallbacks, the SCF's
     /// probes) and the warnings of the current call ([`record::Recorder`]).
     pub(crate) record: record::Recorder,
-    /// Where the calculation's progress goes: the SCF's progress lines with `output.verbose`
-    /// (stderr, or collected for the caller: [`Session::collect_progress`],
-    /// [`Session::take_logs`]) and the events of a listener ([`Session::listen`]): the stages,
-    /// the SCF's and the responses' iterations.
+    /// Where the calculation's progress goes: the progress lines of the SCF and of a Hessian's
+    /// steps with `output.verbose` (stderr, or collected for the caller:
+    /// [`Session::collect_progress`], [`Session::take_logs`]) and the events of a listener
+    /// ([`Session::listen`]): the stages and a Hessian's steps, the SCF's and the responses'
+    /// iterations.
     pub(crate) progress: linus_base::progress::Progress,
     /// The kind of process the session runs in, for the baseline of every phase's memory need
     /// ([`Session::set_process`]).
@@ -643,6 +647,10 @@ impl Session {
         // with a device: the default J/K where density fitting cannot run (the device's exact
         // J/K), and jk exact's device memory
         cx.plan_jk()?;
+        // and a Hessian's density-fitted two-electron terms' device memory, then where the
+        // response J/K's host memory fits
+        cx.plan_hessian_jk()?;
+        cx.plan_response_jk()?;
         cx.dispersion(0)?;
         // a given setting that cannot take effect is an input error, before any work (D41)
         if check {
@@ -738,10 +746,14 @@ impl Session {
         self.cx.dipole_moment(d_a, d_b)
     }
 
-    /// The density-fitting options for exchange with range separation `omega` and the
-    /// tensors' budget `budget`.
-    pub fn df_config(&self, omega: Option<f64>, budget: usize) -> linus_jk::df::DfConfig {
-        self.cx.df_config(omega, budget)
+    /// The density-fitting options for the range-separated exchange operator `rsh` (None: no
+    /// range separation) and the tensors' budget `budget`.
+    pub fn df_config(
+        &self,
+        rsh: Option<linus_ints::operator::Operator>,
+        budget: usize,
+    ) -> linus_jk::df::DfConfig {
+        self.cx.df_config(rsh, budget)
     }
 
     /// What ran each family of kernels.
@@ -1025,7 +1037,9 @@ impl Session {
             g.release_reference();
         }
         // the device's kernel compiles at once, within the memory beside the needs of the phases
-        // this SCF is converged for (a Hessian's with the polarizability's: the larger)
+        // this SCF is converged for (a Hessian's with the polarizability's: the larger); its
+        // memory needs are timed as `checks`
+        let t_checks = std::time::Instant::now();
         {
             use crate::derivatives::capabilities::Request;
             self.cx.set_kernel_compiles(match purpose {
@@ -1036,6 +1050,7 @@ impl Session {
                 },
             });
         }
+        let checks = t_checks.elapsed().as_secs_f64();
         let mut start = self.take_start();
         let guess = start.guess.take();
         // a direct call's given guess starts the next SCF again if this one fails
@@ -1043,7 +1058,7 @@ impl Session {
             .then(|| guess.clone())
             .flatten();
         let progress = self.cx.progress.clone();
-        let out = progress.stage("scf", || self.run_scf_stage(purpose, guess, &start));
+        let out = progress.stage("scf", || self.run_scf_stage(purpose, guess, &start, checks));
         match &out {
             Ok(gs) => self.scf_converged(&start, &gs.scf),
             Err(_) => {
@@ -1056,13 +1071,17 @@ impl Session {
     }
 
     /// [`Self::scf_stage`] from the guess densities `guess` (None: the configured guess), with
-    /// the probes' rule and the record of `start`.
+    /// the probes' rule and the record of `start`; `checks`: the seconds of the stage's checks so
+    /// far (its timers start here).
     fn run_scf_stage(
         &mut self,
         purpose: Purpose,
         guess: Option<(Mat<f64>, Mat<f64>)>,
         start: &lineage::ScfStart,
+        checks: f64,
     ) -> Result<Arc<ground::GroundState>, LinusError> {
+        let mut timers = Timers::default();
+        let t_checks = std::time::Instant::now();
         let conv = self.cx.plan.convergence(purpose)?;
         if purpose == Purpose::Hessian {
             // an SCF for a response: what the method cannot do fails before it
@@ -1071,11 +1090,11 @@ impl Session {
                     dipole_derivatives: false,
                 })?;
         }
+        timers.add("checks", checks + t_checks.elapsed().as_secs_f64());
+        let t0 = std::time::Instant::now();
         // a new SCF: what the last one left on the device goes (this one's setups leave their
         // own)
         self.cx.backend.clear_session();
-        let mut timers = Timers::default();
-        let t0 = std::time::Instant::now();
         let par = self.par();
         // what the SCF is set up with (its purpose, grid and memory)
         let setup = self.cx.scf_setup(purpose)?;

@@ -7,7 +7,10 @@
 //! Every search runs per irreducible representation of the converged state's point group
 //! ([`symmetry`]): one Davidson per irrep from its lowest-gap pair, its products projected onto
 //! the irrep ([`Starts`]), so a negative mode of any irrep with a low pair is found whatever the
-//! rounding does. Without symmetry it is the single search from the lowest pair. Where a start's
+//! rounding does. At a spin-symmetric state (an UHF/UKS determinant at a restricted solution) the
+//! exchange of alpha and beta is one more symmetry: each irrep is searched in its internal and its
+//! external block, so the external (broken-symmetry) instability of a stretched bond is found from
+//! any start. Without symmetry it is the single search from the lowest pair. Where a start's
 //! pair is between degenerate orbitals ([`DEGENERATE`]) it is the subspace of the pairs between
 //! their degenerate sets (per irrep: its share), which does not depend on the basis the eigensolver
 //! chose within them. A search of [`WIDE_START_PRODUCTS`] or more products starts wide instead:
@@ -69,7 +72,13 @@ pub struct IrrepRecord {
     /// The irrep of the reported Ritz value's search and its index.
     pub irrep: &'static str,
     pub irrep_index: usize,
-    /// Irreps searched.
+    /// At a spin-symmetric state (an UHF/UKS determinant at a restricted solution, the
+    /// closed-shell probe's reference), the spin block of that search within the irrep:
+    /// `internal` (alpha and beta rotating in the same sense) or `external` (opposite senses,
+    /// towards a broken-symmetry solution).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spin_block: Option<ProbeKind>,
+    /// Searches run: one per irrep, and at a spin-symmetric state per spin block of an irrep.
     pub irreps_searched: usize,
 }
 
@@ -189,8 +198,9 @@ pub(super) fn degenerate_pairs(
 }
 
 /// Where the searches at a converged point start ([`symmetry`]): one start per irrep of the
-/// state's abelian point group that has a pair, in the order of their gaps; without symmetry (no
-/// geometry, or a C1 state) none, and the searches start from the single lowest pair (or its
+/// state's abelian point group that has a pair (at a spin-symmetric state per spin block of an
+/// irrep, also in C1), in the order of their gaps; without symmetry (no geometry, or a C1 state
+/// that is not spin-symmetric) none, and the searches start from the single lowest pair (or its
 /// degenerate block). With the
 /// orbital energies (per spin), the searches' preconditioner.
 pub struct Starts {
@@ -220,14 +230,17 @@ impl Starts {
         group: Option<&AoGroup>,
         s: MatRef<'_, f64>,
     ) -> Starts {
-        let Some(g) = group.filter(|g| !g.group.trivial()) else {
+        let nocc = rot.nocc();
+        // a state of a C1 structure has symmetry only as a closed shell (the spin swap)
+        let Some(g) = group.filter(|g| !g.group.trivial() || nocc[0] == nocc[1]) else {
             return Starts::without_symmetry(eps);
         };
-        let nocc = rot.nocc();
         let c: Vec<Mat<f64>> = (0..nocc.len()).map(|sp| rot.orbitals(sp)).collect();
         let cr: Vec<MatRef<'_, f64>> = c.iter().map(|m| m.as_ref()).collect();
+        // the spatial group the state keeps, and the spin swap at a spin-symmetric state (also
+        // in C1)
         let sym = PairSymmetry::at(g, &cr, &nocc, s);
-        if sym.group().trivial() {
+        if sym.order() == 1 {
             return Starts::without_symmetry(eps);
         }
         let irreps = sym.starts(&cr, eps);
@@ -246,14 +259,20 @@ impl Starts {
 
     /// The record of a search over these starts that reported irrep `b` after `searched`.
     pub fn record(&self, b: usize, searched: usize) -> IrrepRecord {
-        let (symmetry, irrep) = match &self.sym {
-            Some(sym) => (sym.group().name, sym.group().irrep_name(b)),
-            None => ("C1", "A"),
+        let (symmetry, irrep, irrep_index, spin_block) = match &self.sym {
+            Some(sym) => (
+                sym.group().name,
+                sym.group().irrep_name(sym.spatial(b)),
+                sym.spatial(b),
+                sym.spin_block(b),
+            ),
+            None => ("C1", "A", b, None),
         };
         IrrepRecord {
             symmetry,
             irrep,
-            irrep_index: b,
+            irrep_index,
+            spin_block,
             irreps_searched: searched,
         }
     }
@@ -394,8 +413,13 @@ fn search_irreps<R: RotatedGradient + ?Sized>(
     if search.guess_first {
         order.extend(weighted.iter().map(|(_, b, gb)| (*b, Some(gb.clone()))));
     }
+    // (the closed-shell probe: at its spin-symmetric reference the external blocks alone)
+    let internal = |b: usize| sym.spin_block(b) == Some(ProbeKind::Internal);
     for st in starts.irreps.iter().take(starts.gated) {
-        if search.irrep.is_none_or(|b| b == st.irrep) && order.iter().all(|o| o.0 != st.irrep) {
+        if search.irrep.is_none_or(|b| b == st.irrep)
+            && order.iter().all(|o| o.0 != st.irrep)
+            && !(external && internal(st.irrep))
+        {
             let gb = weighted
                 .iter()
                 .find(|w| w.1 == st.irrep)
@@ -419,7 +443,9 @@ fn search_irreps<R: RotatedGradient + ?Sized>(
         } else {
             st.vectors.clone()
         };
-        if external {
+        // the closed-shell probe's start is the external rotation of its alpha part (an external
+        // block's start already is one)
+        if external && sym.spin_block(b).is_none() {
             for v in start.iter_mut() {
                 let half = v.len() / 2;
                 for k in 0..half {

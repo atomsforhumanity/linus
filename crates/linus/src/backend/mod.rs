@@ -194,6 +194,37 @@ pub(crate) trait Backend: Any + Send + Sync {
         None
     }
 
+    /// The device's plan for a Hessian's density-fitted two-electron terms (family
+    /// `hessian_jk`) with the auxiliary basis `name` (`aux`) in the device memory plan `memory`, before any
+    /// setup: the workspace its calls draw and the host memory of a split store's rows of H
+    /// (sized from bounds of the engine's sizes, within the limit less the other engines' reserve
+    /// and the terms' setup), or why not even the split store fits (the plan then puts the family
+    /// on the CPU); None without a device.
+    fn hessian_jk_fit(
+        &self,
+        _cx: &CalcContext,
+        _name: &str,
+        _aux: &linus_ints::BasisSet,
+        _memory: crate::driver::memory::DeviceMemoryPlan,
+    ) -> Option<Result<crate::driver::memory::HessJkFit, String>> {
+        None
+    }
+
+    /// The device's plan for a response J/K's host memory (`purpose`: a Hessian's or a
+    /// polarizability's) with the auxiliary basis `name` (`aux`) in the device memory plan
+    /// `memory`, before any setup ([`crate::driver::memory::ResponseJkFit`]); None without a
+    /// device.
+    fn response_jk_fit(
+        &self,
+        _cx: &CalcContext,
+        _name: &str,
+        _aux: &linus_ints::BasisSet,
+        _purpose: crate::two_electron::ResponseUse,
+        _memory: crate::driver::memory::DeviceMemoryPlan,
+    ) -> Option<crate::driver::memory::ResponseJkFit> {
+        None
+    }
+
     /// The device memory of the SCF's device loop for this session's settings (bytes: its state,
     /// DIIS store, end and workspaces, `linus_gpu::scf::loop_bytes`; the lowest iterate's
     /// orbitals counted), for the plan's device estimate; None without a device.
@@ -212,14 +243,16 @@ pub(crate) trait Backend: Any + Send + Sync {
         Ok(None)
     }
 
-    /// The host bytes of the SCF's density-fitting data the device session keeps for an SCF
-    /// converged for `purpose` with its J/K on the device (the layout's rows and pair expansions,
-    /// the packed three-center records of the integrals and of the derivatives the session packs
-    /// for it, the metric, and their page-locked copies), sized from the kept pairs and the
-    /// records' layout before any work; None without a device.
+    /// The host bytes of the SCF's density-fitting data (the auxiliary basis set `name`, `aux`
+    /// on the atoms) the device session keeps for an SCF converged for `purpose` with its J/K on
+    /// the device (the layout's rows and pair expansions, the packed three-center records of the
+    /// integrals and of the derivatives the session packs for it, the metric, and their
+    /// page-locked copies), sized from the kept pairs and the records' layout before any work;
+    /// None without a device.
     fn df_host_bytes(
         &self,
         _cx: &CalcContext,
+        _name: &str,
         _aux: &linus_ints::BasisSet,
         _purpose: crate::driver::Purpose,
     ) -> Option<usize> {
@@ -315,15 +348,16 @@ pub(crate) trait Backend: Any + Send + Sync {
 
     /// The two-electron method's explicit Hessian terms and their F^x C_s (family
     /// `hessian_jk`) at the ground state of `inputs`, with the exact exchange `xop`; `pairs` are
-    /// the geometry's shell pairs of derivative order two.
+    /// the geometry's shell pairs of derivative order two (an engine that reads them keeps its
+    /// own reference until it is dropped).
     fn hessian_jk<'a>(
         &self,
         cx: &'a CalcContext,
         inputs: &TermInputs<'_>,
         xop: Option<Operator>,
-        pairs: &'a PairSet,
+        pairs: &Arc<PairSet>,
         timers: &mut Timers,
-    ) -> Result<Setup<Box<dyn HessianTerm + 'a>>, LinusError>;
+    ) -> Result<Setup<Box<dyn HessianTerm + Send + 'a>>, LinusError>;
 
     /// The XC engine's semilocal explicit Hessian terms (family `hessian_xc`) on the integrator
     /// `xc`, for the densities and orbitals of `input`.
@@ -492,22 +526,31 @@ impl CalcContext {
     /// The device's CPHF/CPKS solver for the response `purpose` of `shape` where its products
     /// (the response J/K) run on the device, recorded (`response[].solver`: `gpu`, or `cpu` with
     /// the reason the device declined); None where the host's solver runs (without a device
-    /// response J/K nothing is recorded).
+    /// response J/K nothing is recorded). A subspace the device declines where the memory plan
+    /// had it there is checked against the limit before the host's algebra takes it
+    /// ([`CalcContext::check_host_solver`]).
     pub(crate) fn response_solver(
         &self,
         purpose: ResponseUse,
         shape: SolverShape,
-    ) -> Option<Box<dyn SubspaceSolver>> {
-        let device = self.backend.provider()?;
+    ) -> Result<Option<Box<dyn SubspaceSolver>>, LinusError> {
+        let Some(device) = self.backend.provider() else {
+            return Ok(None);
+        };
         if self.ran(Family::ResponseJk) != Some(Placement::Device) {
-            return None;
+            return Ok(None);
         }
         let (solver, at) = match device.response_solver(self, purpose, shape) {
             Setup::Ready(s) => (Some(s), PlaceRecord::gpu()),
-            Setup::Declined(why) => (None, PlaceRecord::cpu(why)),
+            Setup::Declined(why) => {
+                if purpose == ResponseUse::Hessian && self.solver_planned_on_device()? {
+                    self.check_host_solver(&why)?;
+                }
+                (None, PlaceRecord::cpu(why))
+            }
         };
         self.backend.responses().set_solver(purpose.name(), at);
-        solver
+        Ok(solver)
     }
 }
 

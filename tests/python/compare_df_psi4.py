@@ -1,6 +1,9 @@
 """Compare linus RI (DfJk) SCF energies with Psi4 1.11 DF-SCF, including range-separated exact
-exchange (Psi4's wK: Coulomb 3-center integrals on one side, erf-attenuated on the other,
-Coulomb metric).
+exchange. Psi4 fits the long-range exchange with the mixed wK formula, 1/2 [(fit|erf|exact) +
+(exact|erf|fit)] (first order in the fitting residual); linus with the robust one,
+(fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit), the same Coulomb-metric coefficients: the
+range-separated cases differ by the mixed fit's first-order error (water/def2-SVP,
+def2-universal-jkfit: 2.3e-5 to 2.6e-5 Eh), the full-range one (rhf) agrees to ~4e-12 Eh.
 
 Run with the reference environment's python (Psi4):
   .refenv/bin/python tests/python/compare_df_psi4.py <molecule.xyz> [basis] [aux] [threads] [charge] [mult]

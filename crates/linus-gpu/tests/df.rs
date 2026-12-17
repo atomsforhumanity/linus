@@ -879,7 +879,18 @@ fn fitted(basis: &BasisSet, aux: &BasisSet, omega: f64) -> (DfLayout, Vec<f64>) 
         let slab = &mut a[x0 * naux..(x0 + p.nab()) * naux];
         pair_block(p, &chunks, slab, naux, 1e-16, &op, &mut w);
     }
-    let v = metric(&aux3, 0.0, &Operator::Coulomb);
+    let l = metric_factor(&aux3);
+    for x in 0..nx {
+        lower_solve(&l, &mut a[x * naux..(x + 1) * naux]);
+    }
+    (lay, a)
+}
+
+/// The Coulomb metric's lower Cholesky factor L (row-major naux x naux).
+fn metric_factor(aux3: &Aux3c) -> Vec<f64> {
+    use linus_gpu::cpu::Operator;
+    let naux = aux3.naux;
+    let v = metric(aux3, 0.0, &Operator::Coulomb);
     let mut l = vec![0.0; naux * naux];
     for i in 0..naux {
         for j in 0..=i {
@@ -894,21 +905,59 @@ fn fitted(basis: &BasisSet, aux: &BasisSet, omega: f64) -> (DfLayout, Vec<f64>) 
             };
         }
     }
-    for x in 0..nx {
-        let r = &mut a[x * naux..(x + 1) * naux];
-        for i in 0..naux {
-            let mut s = r[i];
-            for k in 0..i {
-                s -= l[i * naux + k] * r[k];
-            }
-            r[i] = s / l[i * naux + i];
-        }
-    }
-    (lay, a)
+    l
 }
 
-/// The wK exchange of the operator full/r + erf erf(omega r)/r for D = C C^T, densely:
-/// sum_P [full Z_P Z_P^T + erf/2 (Z_P Zw_P^T + Zw_P Z_P^T)], Z_P = B_P C, Zw_P = Bw_P C.
+/// r <- L^-1 r for the row-major lower factor `l`.
+fn lower_solve(l: &[f64], r: &mut [f64]) {
+    let naux = r.len();
+    for i in 0..naux {
+        let mut s = r[i];
+        for k in 0..i {
+            s -= l[i * naux + k] * r[k];
+        }
+        r[i] = s / l[i * naux + i];
+    }
+}
+
+/// The robust long-range tensor 2 B^omega - B Omega (Omega = L^-1 (P|erf|Q) L^-T) of the fitted
+/// B and B^omega ([`fitted`]), as the CPU `DfJk` builds it.
+fn robust_long_range(aux: &BasisSet, omega: f64, b: &[f64], bw: &[f64]) -> Vec<f64> {
+    use linus_gpu::cpu::Operator;
+    let aux3 = Aux3c::new(aux);
+    let naux = aux3.naux;
+    let l = metric_factor(&aux3);
+    let w = metric(&aux3, 0.0, &Operator::LongRange { omega });
+    // X = L^-1 W (columns), then Omega = L^-1 X^T
+    let mut xt = vec![0.0; naux * naux]; // row q of xt: column q of X
+    for q in 0..naux {
+        let mut col: Vec<f64> = (0..naux).map(|p| w[p * naux + q]).collect();
+        lower_solve(&l, &mut col);
+        xt[q * naux..(q + 1) * naux].copy_from_slice(&col);
+    }
+    let mut om = vec![0.0; naux * naux]; // column p of Omega at om[p naux..]
+    for p in 0..naux {
+        let mut col: Vec<f64> = (0..naux).map(|q| xt[q * naux + p]).collect();
+        lower_solve(&l, &mut col);
+        om[p * naux..(p + 1) * naux].copy_from_slice(&col);
+    }
+    let nx = b.len() / naux;
+    let mut out = vec![0.0; nx * naux];
+    for x in 0..nx {
+        let (br, bwr) = (&b[x * naux..(x + 1) * naux], &bw[x * naux..(x + 1) * naux]);
+        for p in 0..naux {
+            let ob: f64 = (0..naux)
+                .map(|q| 0.5 * (om[q * naux + p] + om[p * naux + q]) * br[q])
+                .sum();
+            out[x * naux + p] = 2.0 * bwr[p] - ob;
+        }
+    }
+    out
+}
+
+/// The exchange of the operator full/r + erf erf(omega r)/r for D = C C^T with the robust
+/// long-range fit, densely: sum_P [full Z_P Z_P^T + erf/2 (Z_P Zw_P^T + Zw_P Z_P^T)],
+/// Z_P = B_P C, Zw_P = B~w_P C with the robust tensor B~w = 2 B^omega - B Omega.
 fn reference_wk(
     basis: &BasisSet,
     aux: &BasisSet,
@@ -919,6 +968,7 @@ fn reference_wk(
 ) -> Vec<Vec<f64>> {
     let (lay, b) = fitted(basis, aux, 0.0);
     let (_, bw) = fitted(basis, aux, omega);
+    let bw = robust_long_range(aux, omega, &b, &bw);
     let (nbf, naux, nx) = (lay.nbf, lay.naux, lay.nx);
     let (rm, rn, rk) = (&lay.row_m, &lay.row_n, &lay.row_kind);
     let plane = |t: &[f64], p: usize, out: &mut [f64]| {

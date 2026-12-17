@@ -144,11 +144,11 @@ fn promolecular_electron_count() {
                 5e-3,
             ));
         }
-        for l in 1..=4u8 {
+        for l in 1..=5u8 {
             presets.push((
                 format!("linus({l})"),
                 GridSpec::linus(l),
-                [3e-3, 1e-3, 5e-4, 1e-4][l as usize - 1],
+                [3e-3, 1e-3, 5e-4, 1e-4, 1e-6][l as usize - 1],
             ));
         }
         for (name, spec, tol) in presets {
@@ -168,6 +168,79 @@ fn promolecular_electron_count() {
     }
     println!("{report}");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The linus levels' sizes and point counts. Level 5 is level 4's scheme (SSF, the five
+/// pruning regions, Treutler size adjustment, weight cutoff) with 20 more radial shells for H-He
+/// and 30 more for the other rows, 770 (H-He) or 974 points in the valence shells, and the region
+/// sets 146/590/770/974/770: the grid of the study behind it (docs/grids.md). Every level's point
+/// counts are pinned: isolated atoms of each row (H, C, Cl, Fe, I) and the CH3SO2Cl and benzene
+/// grids after partitioning and the weight cutoff.
+#[test]
+fn linus_levels_sizes_and_point_counts() {
+    let l4 = GridSpec::linus(4);
+    let Pruning::Regions {
+        radii, alphas, cap, ..
+    } = l4.pruning.clone()
+    else {
+        panic!("linus(4) prunes by regions")
+    };
+    assert_eq!(
+        GridSpec::linus(5),
+        GridSpec {
+            sizes: AtomSizes::PerRow(vec![
+                (80, 770),
+                (110, 974),
+                (120, 974),
+                (130, 974),
+                (135, 974),
+                (140, 974),
+                (140, 974),
+            ]),
+            pruning: Pruning::Regions {
+                radii,
+                alphas,
+                grids: [146, 590, 770, 974, 770],
+                cap,
+            },
+            ..l4
+        }
+    );
+    for (row, (&(n5, a5), &(n4, _))) in presets::LINUS_SIZES[4]
+        .iter()
+        .zip(&presets::LINUS_SIZES[3])
+        .enumerate()
+    {
+        assert_eq!(n5, n4 + if row == 0 { 20 } else { 30 });
+        assert_eq!(a5, if row == 0 { 770 } else { 974 });
+    }
+    // isolated atoms H, C, Cl, Fe, I by level 1..=5
+    let atoms: [(u32, [usize; 5]); 5] = [
+        (1, [2710, 5420, 10192, 19116, 45544]),
+        (6, [3788, 7936, 14902, 28324, 67504]),
+        (17, [4062, 8414, 15344, 31092, 72672]),
+        (26, [4970, 9682, 17272, 33956, 77300]),
+        (53, [5436, 10424, 18170, 35454, 79746]),
+    ];
+    for (z, want) in atoms {
+        for l in 1..=5u8 {
+            let n = atomic_grid(&GridSpec::linus(l), z).unwrap().npoints();
+            assert_eq!(n, want[l as usize - 1], "Z {z} linus({l})");
+        }
+    }
+    for (name, (z, xyz), want) in [
+        (
+            "CH3SO2Cl",
+            ch3so2cl(),
+            [24263, 49607, 91237, 178997, 422519],
+        ),
+        ("benzene", benzene(), [33216, 67648, 124800, 241168, 573316]),
+    ] {
+        for l in 1..=5u8 {
+            let g = MolecularGrid::build(&z, &xyz, &GridSpec::linus(l)).unwrap();
+            assert_eq!(g.len(), want[l as usize - 1], "{name} linus({l})");
+        }
+    }
 }
 
 #[test]

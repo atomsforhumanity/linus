@@ -475,6 +475,42 @@ mod device {
             )
         }
 
+        /// The subspace collapsed to V W and A V W (`w`: m x k, column-major, orthonormal
+        /// columns; k at most nr): their first k columns, through the new directions' buffer
+        /// (no memory beyond the space's own). The coefficients are the caller's to set again
+        /// ([`Self::residuals`]).
+        pub fn restart(&mut self, w: &[f64], m: usize, k: usize) -> Result<(), GpuError> {
+            let (gpu, len) = (self.gpu, self.len);
+            if w.len() != m * k || k > self.nr || m > self.cap {
+                return Err(GpuError::Contract(format!(
+                    "KrylovSpace: a restart of {m} columns to {k} (capacity {}, {} right-hand \
+                     sides, {} coefficients)",
+                    self.cap,
+                    self.nr,
+                    w.len()
+                )));
+            }
+            gpu.upload_into(&mut self.cd, 0, w)?;
+            self.m = 0;
+            let it = self.it.as_mut().ok_or_else(after_end)?;
+            for avm in [false, true] {
+                let src = if avm { &it.avm } else { &it.vm };
+                gemm(
+                    &self.gemm,
+                    Op::N,
+                    Op::N,
+                    (len, k, m),
+                    (1.0, 0.0),
+                    (src, 0, len),
+                    (&self.cd, 0, m),
+                    (&mut it.zm, 0, len),
+                )?;
+                let dst = if avm { &mut it.avm } else { &mut it.vm };
+                gpu.copy_range(&it.zm, 0, dst, 0, len * k)?;
+            }
+            Ok(())
+        }
+
         /// X = V c of the last coefficients (len x nr, column-major; zeros for an empty
         /// subspace).
         pub fn solution(&mut self) -> Result<Vec<f64>, GpuError> {

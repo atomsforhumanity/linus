@@ -70,7 +70,7 @@ Model:
 
 Approximations:
   --jk K                      [jk] df (default), exact, incore or rij_snk (synonyms ri, rijcosx, ...)
-  --grid G                    [grid.xc] auto, N or pyscf:N (0-9), linus:N (1-4), orca:N (1-3), psi4
+  --grid G                    [grid.xc] auto, N or pyscf:N (0-9), linus:N (1-5), orca:N (1-3), psi4
   --precision P               [precision] the GPU's arithmetic: auto, fp64 (FP64 throughout), emulated (FP64
                               emulation of the exchange GEMMs) or mixed (opt-in FP32 products; docs/gpu.md)
 
@@ -870,7 +870,8 @@ mod tests {
             (Fp64Mode::Native, Fp32Mode::Off)
         );
         assert_eq!(o.device_memory_gib(), Auto::Value(20.0));
-        assert!(opts_of("--grid linus:9").unwrap_err().contains("1-4"));
+        assert!(opts_of("--grid linus:6").unwrap_err().contains("1-5"));
+        assert!(opts_of("--grid linus:5").is_ok());
         assert!(opts_of("--set scf.sosfc=true")
             .unwrap_err()
             .contains("soscf"));

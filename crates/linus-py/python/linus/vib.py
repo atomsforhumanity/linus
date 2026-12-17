@@ -5,10 +5,12 @@ A ``hessian`` request carries its analysis (the settings group ``freq``; there i
 frequencies calculation): ``frame.results.vibrational_analysis`` and
 ``frame.results.thermochemistry``. These functions analyse a Hessian from anywhere:
 
+```pycon
 >>> va = linus.vib.harmonic_analysis(numbers, positions, hessian)               # any program's Hessian
 >>> va.frequencies, va.n_imaginary(), va.normal_modes_cartesian.shape          # cm^-1, (nmodes, natoms, 3)
 >>> th = linus.vib.thermochemistry(va, energy, multiplicity=1, temperature=[298.15, 310.15])
 >>> th[0].zero_point_energy, th[0].total.gibbs, th[0].gibbs_correction          # Eh
+```
 
 Units: Eh, bohr, u, cm^-1 (frequencies, rotational constants), mdyn/Å (force constants),
 km/mol (IR intensities), K, Pa, Eh/K (entropies, heat capacities). Conventions: the Rust module
@@ -41,6 +43,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 from qcdata import Thermochemistry, VibrationalAnalysis
 
 from . import _linus
@@ -71,7 +74,7 @@ def _freq_json(freq: Mapping[str, Any]) -> str:
     return json.dumps({k: _jsonable(v) for k, v in freq.items() if v is not None})
 
 
-def analysis_model(d: Mapping[str, Any], dipole_derivatives: Any = None) -> VibrationalAnalysis:
+def analysis_model(d: Mapping[str, Any], dipole_derivatives: npt.ArrayLike | None = None) -> VibrationalAnalysis:
     """linus's harmonic analysis (the library's dict; its field names are qcdata's where qcdata
     has the field) as qcdata's model, with the dipole derivatives (3N x 3) of an IR run."""
     n, nm = int(d["natoms"]), len(d["frequencies"])
@@ -103,8 +106,8 @@ def thermochemistry_record(t: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in t.items() if k not in _THERMO}
 
 
-def harmonic_analysis(numbers: Sequence[int | str], positions_bohr: Any, hessian: Any,
-                      dipole_derivatives: Any = None, **freq: Any) -> VibrationalAnalysis:
+def harmonic_analysis(numbers: Sequence[int | str], positions_bohr: npt.ArrayLike, hessian: npt.ArrayLike,
+                      dipole_derivatives: npt.ArrayLike | None = None, **freq: Any) -> VibrationalAnalysis:
     """Harmonic analysis of a Cartesian Hessian ((3N, 3N) or (N, N, 3, 3) as PySCF's, Eh/bohr²)
     of atoms `numbers` (atomic numbers or symbols) at `positions_bohr` (N x 3), as qcdata's
     `VibrationalAnalysis`. `dipole_derivatives` (3N x 3) add IR intensities. Keyword arguments:
@@ -131,10 +134,10 @@ def thermochemistry(analysis: VibrationalAnalysis, energy: float, multiplicity: 
     (``temperature`` may be a list). Keyword arguments: the thermochemistry's ``freq`` settings
     (see the module docs); ``codata`` names the constants (default CODATA 2022)."""
     codata = freq.pop("codata", "codata2022")
-    missing = [k for k in ("rotor_type", "moments_of_inertia", "symmetry_number") if getattr(analysis, k) is None]
-    if missing:
+    if analysis.rotor_type is None or analysis.moments_of_inertia is None or analysis.symmetry_number is None:
         from .errors import InputError
 
+        missing = [k for k in ("rotor_type", "moments_of_inertia", "symmetry_number") if getattr(analysis, k) is None]
         raise InputError(f"thermochemistry needs the analysis's {', '.join(missing)}")
     nm, n = len(analysis.frequencies), len(analysis.masses)
     flags = list(analysis.external) or [False] * nm

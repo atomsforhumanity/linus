@@ -198,6 +198,15 @@ impl CalcContext {
                 &[],
             );
         }
+        if calctypes.hessian && on(Family::HessianJk) {
+            add(
+                "where the Hessian's two-electron terms keep H",
+                "all of it on the device when their workspace fits the device memory free at their \
+                 setup, else the rows of H the device does not hold in host memory (the same bits; \
+                 resources.hess_df_host_gib), within what the memory limit leaves the Hessian",
+                &[],
+            );
+        }
         if on(Family::ScfLoop) {
             add(
                 "backend.scf_loop",

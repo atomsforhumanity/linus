@@ -1,0 +1,7 @@
+[
+ {"name": "gpu.u1an39.b3lyp.tz.h.t8", "xyz": "u1an39.xyz", "charge": -1, "method": "b3lyp", "basis": "def2-tzvp", "calctype": "hessian", "threads": 8, "memory_gib": "plan", "opts": {"backend": "gpu"}},
+ {"name": "gpu.u1an39.b3lyp.tz.h.t8.cap12", "xyz": "u1an39.xyz", "charge": -1, "method": "b3lyp", "basis": "def2-tzvp", "calctype": "hessian", "threads": 8, "memory_gib": "plan", "opts": {"backend": "gpu", "device_memory_gib": 12}},
+ {"name": "gpu.u1an39.b3lyp.tz.h.t8.cap13", "xyz": "u1an39.xyz", "charge": -1, "method": "b3lyp", "basis": "def2-tzvp", "calctype": "hessian", "threads": 8, "memory_gib": "plan", "opts": {"backend": "gpu", "device_memory_gib": 13}},
+ {"name": "gpu.u1an39.b3lyp.tz.h.t8.cap18", "xyz": "u1an39.xyz", "charge": -1, "method": "b3lyp", "basis": "def2-tzvp", "calctype": "hessian", "threads": 8, "memory_gib": "plan", "opts": {"backend": "gpu", "device_memory_gib": 18}},
+ {"name": "gpu.u1an39.wb97x.svp.h.t8", "xyz": "u1an39.xyz", "charge": -1, "method": "wb97x-d3bj", "basis": "def2-svp", "calctype": "hessian", "threads": 8, "memory_gib": "plan", "opts": {"backend": "gpu"}}
+]

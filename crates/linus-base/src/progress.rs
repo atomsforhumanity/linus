@@ -141,6 +141,34 @@ pub enum Event<'a> {
         trigger: &'a str,
         from_iteration: usize,
     },
+    /// `stage_step`: a step of the stage `stage` ended after `seconds`: the Hessian's
+    /// `one_electron`, `two_electron` (its explicit two-electron terms), `response_jk` (the
+    /// response J/K's setup), `solvent`, `xc`, `response_kernel`, `response` (the CPHF/CPKS
+    /// solve) and `assembly`, as each ends (the steps of the device's two-electron terms run
+    /// beside the one-electron terms), so that a run stopped midway shows where its time went.
+    StageStep {
+        stage: &'a str,
+        step: &'a str,
+        seconds: f64,
+    },
+    /// `stage_part`: a part of a long step ended after `seconds`: of the step `step` of the
+    /// stage `stage` (the Hessian's `two_electron` where the CPU's density-fitted terms run,
+    /// which take hours for large molecules), the part `part` of the call `call` (`j`: the
+    /// call with the Coulomb terms, a global hybrid's exchange with them; `k`, `km`: the
+    /// exchange alone with a positive or a negative fraction),
+    /// `index` of `count` such parts: `mo` (the three-center MO pass), `fit`, `setup` (the
+    /// metric's derivatives and the derivative blocks), `hbar_pass` (one pass of the
+    /// derivative integrals over a block of atoms' H-bar; `count` passes), `fock` (F^x C),
+    /// `cross` and `second_derivatives`.
+    StagePart {
+        stage: &'a str,
+        step: &'a str,
+        call: &'a str,
+        part: &'a str,
+        index: usize,
+        count: usize,
+        seconds: f64,
+    },
     /// `response_iteration`: an iteration of a response solve (CPHF/CPKS) of `solve`
     /// (`hessian`, `polarizability`): the largest residual left, and the right-hand sides not yet
     /// converged (`unconverged`) of `total`.
@@ -171,6 +199,8 @@ impl<'a> Event<'a> {
             Event::StageEnd { .. } => "stage_end",
             Event::ScfIteration { .. } => "scf_iteration",
             Event::ScfEscalation { .. } => "scf_escalation",
+            Event::StageStep { .. } => "stage_step",
+            Event::StagePart { .. } => "stage_part",
             Event::ResponseIteration { .. } => "response_iteration",
         }
     }
@@ -208,6 +238,32 @@ impl<'a> Event<'a> {
                 ("iteration", Int(iteration)),
                 ("trigger", Str(trigger)),
                 ("from_iteration", Int(from_iteration)),
+            ],
+            Event::StageStep {
+                stage,
+                step,
+                seconds,
+            } => vec![
+                ("stage", Str(stage)),
+                ("step", Str(step)),
+                ("seconds", Float(seconds)),
+            ],
+            Event::StagePart {
+                stage,
+                step,
+                call,
+                part,
+                index,
+                count,
+                seconds,
+            } => vec![
+                ("stage", Str(stage)),
+                ("step", Str(step)),
+                ("call", Str(call)),
+                ("part", Str(part)),
+                ("index", Int(index)),
+                ("count", Int(count)),
+                ("seconds", Float(seconds)),
             ],
             Event::ResponseIteration {
                 solve,
@@ -307,6 +363,48 @@ impl Progress {
     pub fn event(&self, event: Event<'_>) {
         if let Some(listener) = &self.events {
             listener(event);
+        }
+    }
+
+    /// The end of a step of `stage` after `seconds` ([`Event::StageStep`]): its event to the
+    /// listener and its line where lines are written.
+    pub fn step(&self, stage: &str, step: &str, seconds: f64) {
+        self.event(Event::StageStep {
+            stage,
+            step,
+            seconds,
+        });
+        self.line(format_args!("{stage}: {step} done in {seconds:.2} s"));
+    }
+
+    /// The end of a part of a long step ([`Event::StagePart`]): its event to the listener and
+    /// its line where lines are written ("hessian: two_electron k hbar_pass 3 of 5 done in
+    /// 412.31 s").
+    pub fn part(
+        &self,
+        (stage, step): (&str, &str),
+        call: &str,
+        part: &str,
+        (index, count): (usize, usize),
+        seconds: f64,
+    ) {
+        self.event(Event::StagePart {
+            stage,
+            step,
+            call,
+            part,
+            index,
+            count,
+            seconds,
+        });
+        if count > 1 {
+            self.line(format_args!(
+                "{stage}: {step} {call} {part} {index} of {count} done in {seconds:.2} s"
+            ));
+        } else {
+            self.line(format_args!(
+                "{stage}: {step} {call} {part} done in {seconds:.2} s"
+            ));
         }
     }
 

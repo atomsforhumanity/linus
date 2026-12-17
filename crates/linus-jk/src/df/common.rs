@@ -69,6 +69,36 @@ pub(crate) fn tensor_operator(omega: f64) -> Operator {
     }
 }
 
+/// The long-range metric W = (P|erf(omega r)/r|Q) of the auxiliary basis, row-major naux x naux
+/// (symmetric): the robust fit's (fit|erf|fit) term (module docs of [`crate::df`]).
+pub(crate) fn erf_metric(aux: &Aux3c, omega: f64) -> Vec<f64> {
+    eri3c::metric(aux, 0.0, &Operator::LongRange { omega })
+}
+
+/// L^-1 M for the lower factor `l` and the columns of `m` (naux x w), in place: fixed column
+/// blocks, each solved sequentially, so every column has the same bits at any thread count.
+pub(crate) fn solve_lower_cols(l: MatRef<'_, f64>, m: MatMut<'_, f64>) {
+    let w = m.ncols();
+    let cw = w.div_ceil(64).max(16);
+    m.par_col_chunks_mut(cw)
+        .for_each(|mut c| solve_lower_in_place(l, c.as_mut(), Par::Seq));
+}
+
+/// Omega = L^-1 W L^-T for the Cholesky factor L of the Coulomb metric (V = L L^T) and the erf
+/// metric `w` ([`erf_metric`]): the erf operator in the Coulomb-orthonormal auxiliary basis
+/// (symmetric, eigenvalues in [0, 1]), symmetrized. With B = (mn|P) L^-T and the long-range
+/// tensor B^omega = (mn|erf|P) L^-T, the robust long-range tensor is 2 B^omega - B Omega.
+pub(crate) fn omega_matrix(l: MatRef<'_, f64>, w: &[f64]) -> Mat<f64> {
+    let naux = l.nrows();
+    let mut x = Mat::from_fn(naux, naux, |i, j| w[i * naux + j]);
+    solve_lower_cols(l, x.as_mut());
+    // (L^-1 W)^T = W L^-T; L^-1 of it is Omega
+    let mut y = x.transpose().to_owned();
+    drop(x);
+    solve_lower_cols(l, y.as_mut());
+    Mat::from_fn(naux, naux, |i, j| 0.5 * (y[(i, j)] + y[(j, i)]))
+}
+
 /// The triangular solves of [`solve_metric_mmajor`] with the metric's Cholesky factor L.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MetricSolve {

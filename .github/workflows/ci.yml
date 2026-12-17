@@ -1,6 +1,6 @@
 # Per-push and per-pull-request checks, three jobs at once on GitHub's standard runners: lints,
 # the Rust tests, and pytest against the installed wheel (with the CLI its command-line tests
-# use). CPU only: the GPU backend's tests need an NVIDIA GPU, and tests/python,
+# use) with the Python package's type check (stubtest, mypy). CPU only: the GPU backend's tests need an NVIDIA GPU, and tests/python,
 # reference/validate.py and the benchmarks need the reference programs (CONTRIBUTING.md). The
 # slow tests are skipped. The jobs build against the checkout and leave LINUS_DIST unset.
 # Actions are pinned to full commit SHAs (the tag in the comment), and the runner to an Ubuntu
@@ -119,3 +119,11 @@ jobs:
           python -m venv .venv-ci
           .venv-ci/bin/pip install dist/*.whl pytest jsonschema qcdata==0.24.0 qccompute==0.23.0 qcinf==0.6.0 pyscf==2.15.0
           .venv-ci/bin/pytest crates/linus-py/tests -q -m "not slow"
+      # the type stub of the compiled module (python/linus/_linus.pyi) against the installed
+      # wheel's binary, so that it cannot drift from the Rust side; then the package's types
+      # with that stub (strict: crates/linus-py/pyproject.toml, [tool.mypy])
+      - name: stubtest and mypy
+        run: |
+          .venv-ci/bin/pip install mypy==2.4.1
+          .venv-ci/bin/python -m mypy.stubtest linus._linus
+          cd crates/linus-py && ../../.venv-ci/bin/python -m mypy

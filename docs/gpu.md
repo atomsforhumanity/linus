@@ -126,7 +126,7 @@ the same in every front end:
   diagonalization). `host`: the CPU drives the device's Fock builds, and the matrices cross
   PCIe once per iteration. `device`: the whole loop on the GPU, with orbitals, densities, Fock
   matrices and the DIIS subspace on the device (CLI: `--set backend.scf_loop=device`). `auto`
-  (the default): `device`, closed and open shells, on every card (decisions D27 and D31).
+  (the default): `device`, closed and open shells, on every card.
 - `df_j` (expert): the engine of the SCF's density-fitted J. `stored`: the DF engine's tensor (on
   the device or streamed from host memory). `direct`: no stored tensor, J recomputed in every
   build (J-engine contractions on FP64-rich cards, three-center integrals elsewhere), where J
@@ -154,7 +154,7 @@ the same in every front end:
   functional's direct DF-J no family on the device emulates, and `auto` is `native`;
   `resolved.settings.precision.fp64` says what ran (as `resolved.record.backend.precision` does)
   and `resolved.reasons["precision.fp64"]` why. `native` is valid wherever a device runs;
-  `emulated` set where no family on the device can emulate is an input error (decision D41).
+  `emulated` set where no family on the device can emulate is an input error.
 - `fp32`: where FP32 may run outside the SCF loop. `off`: nowhere, FP64 throughout (VV10's pair
   sums in FP64 too, and `precision.response: auto` FP64). `auto` (the default): linus's validated
   uses: the single-precision response exchange of large RI Hessians (CPU and GPU), the GPU's CPKS
@@ -191,7 +191,7 @@ CPU gradient's screening (the CPU's quartets), for global and range-separated hy
 attenuated operator) with or without an implicit solvent (the PCM's gradient terms on the device
 beside it) and s, p, d and f shells. `jk: "rij_snk"`, and the Hessians and responses of `jk:
 "exact"`, stay on the CPU, and only the XC terms move. The exchange's f-shell kernels take the geometry
-of the card's class (decision D27: 256-thread blocks with register tiles on FP64-rich cards such
+of the card's class (256-thread blocks with register tiles on FP64-rich cards such
 as the H200, 128-thread blocks on the others), with the same K bit for bit;
 `resolved.record.backend.jk_kernels` reports which and why.
 
@@ -206,12 +206,12 @@ the fit with the metric's factor.
 
 | part | on the GPU | on the CPU |
 |---|---|---|
-| SCF J/K (`jk`) | `jk: "df"`: HF, pure, global and range-separated hybrids (the long-range exchange in Psi4's wK scheme, as the CPU; a pure functional's J without a stored tensor where it would not fit, `backend.df_j`); `jk: "rij_cgk"`: the density-fitted J and the compensated grid-based K's builds; `jk: "exact"`: HF, pure, global and range-separated hybrids with s, p, d, f shells, with or without an implicit solvent (the J-engine and screened quartets, incremental builds as the CPU's; the PCM's exact SCF terms beside them) | `jk: "rij_snk"`; `jk: "exact"` with `jk.exact_storage: "incore"`, g and higher shells or Cartesian d and f; `solvent.df: true` (the density-fitted PCM's terms ride on the CPU's density-fitted J) |
+| SCF J/K (`jk`) | `jk: "df"`: HF, pure, global and range-separated hybrids (the long-range exchange in the CPU's robust fit; a pure functional's J without a stored tensor where it would not fit, `backend.df_j`); `jk: "rij_cgk"`: the density-fitted J and the compensated grid-based K's builds; `jk: "exact"`: HF, pure, global and range-separated hybrids with s, p, d, f shells, with or without an implicit solvent (the J-engine and screened quartets, incremental builds as the CPU's; the PCM's exact SCF terms beside them) | `jk: "rij_snk"`; `jk: "exact"` with `jk.exact_storage: "incore"`, g and higher shells or Cartesian d and f; `solvent.df: true` (the density-fitted PCM's terms ride on the CPU's density-fitted J) |
 | SCF XC (`xc`) | LDA, GGA, meta-GGA, closed and open shells | - |
 | VV10 nonlocal correlation of -V functionals (`vv10`): its energy, SCF potential and gradient (grid response included), on the NLC grid | always (ωB97M-V, ωB97X-V, B97M-V) | - |
 | gradient, two-electron term (`gradient_jk`) | `jk: "df"`, range-separated hybrids included; `jk: "exact"` where its SCF runs on the device (HF, pure, global and range-separated hybrids, with or without an implicit solvent, s, p, d, f shells) | `jk: "rij_snk"`, `jk: "rij_cgk"`; `jk: "exact"` where its SCF's J/K stays on the CPU |
 | gradient, XC term (`gradient_xc`) | always (grid response included) | - |
-| Hessian, explicit two-electron terms (`hessian_jk`): the second derivatives at fixed orbitals (three- and two-center integrals, the RI cross terms) and the derivative Fock matrices of the CPHF right-hand sides | `jk: "df"`, range-separated hybrids included (the two-center second derivatives' contraction on the host) | `jk: "exact"` |
+| Hessian, explicit two-electron terms (`hessian_jk`): the second derivatives at fixed orbitals (three- and two-center integrals, the RI cross terms) and the derivative Fock matrices of the CPHF right-hand sides | `jk: "df"`, range-separated hybrids included (the two-center second derivatives' contraction on the host) | `jk: "exact"`; with `jk: "df"`, a range-separated hybrid's term of the robust long-range fit (the erf metric between the fitted pairs; the device takes the rest) |
 | Hessian, explicit XC terms (`hessian_xc`): the XC potential's derivatives, the XC energy's second derivative, the grid response | LDA, GGA and meta-GGA functionals (hybrids and range-separated hybrids included), closed and open shells; the grid response on any partition (the weight derivatives from linus-grid, as the CPU) | - |
 | CPHF/CPKS J/K of Hessians and polarizabilities (`response_jk`) | `jk: "df"`, range-separated hybrids included | `jk: "exact"` |
 | CPKS XC kernel (`response_xc`) | always | - |
@@ -222,7 +222,7 @@ the fit with the metric's factor.
 | one-electron integrals (overlap, kinetic energy; the nuclear attraction of smaller molecules) and their derivatives (the nuclear attraction's of smaller molecules), ECPs, the cavity and SMD's CDS term (`solvent`), the PCM's Hessian terms (`solvent`), dispersion | - | always |
 
 The SCF loop itself (DIIS, diagonalization) runs on the GPU by default, closed and open shells
-(`backend.scf_loop: "auto"`, decisions D27 and D31); `"host"` keeps it on the CPU, the matrices
+(`backend.scf_loop: "auto"`); `"host"` keeps it on the CPU, the matrices
 going to the device and back once per iteration. The device loop runs when its Fock terms do
 (the SCF's J/K on the device: `jk: "df"`, `"exact"` or `"rij_cgk"`; VV10 included) and the algorithm is the default one (no `scf.adiis`,
 `scf.soscf` or `scf.damping`); otherwise the host loop runs, with the reason (`scf_loop` in
@@ -285,7 +285,7 @@ runs on the CPU: <reason>`): a GPU job that quietly becomes a CPU job is easy to
 The density-fitting tensor sets up on the cheapest rung that fits the device memory the engine
 may hold, each counting the tensor, a build's workspace and the exchange arithmetic's (the Ozaki
 scheme's slices where it is the arithmetic). First on the device with the automatic K block (the
-auxiliary functions per exchange block). Then, by their costs per J/K build (decision D11): on the
+auxiliary functions per exchange block). Then, by their costs per J/K build: on the
 device with the K block shrunk to fit (a multiple of 8, at least 32), and streamed from
 page-locked host memory with the automatic block; the device-resident tensor goes first unless
 even its smallest block would cost more than streaming. Then streamed with the block shrunk; then
@@ -322,7 +322,7 @@ limit (`device_memory_gib`, else 95 % of the card's memory) and `memory_gib` (el
 memory); one input gets one method on a busy card and an idle one. It switches only where the exact
 J/K can take the calculation: its kernels cover the basis, it fits the card's limit as above, every
 given setting still takes effect with it (`precision.response`, `response.iteration_aux`,
-`backend.df_j` do not; decision D41) and `solvent.scf_terms` is not `predicted` (which needs
+`backend.df_j` do not) and `solvent.scf_terms` is not `predicted` (which needs
 density-fitted J). Otherwise the calculation is refused for its memory as before, and the refusal says
 why the exact J/K could not take it. A switched calculation the device does not hold after all (its
 limit when it opened, 95 % of the memory free then; its setup; its fit before the first iteration)
@@ -334,10 +334,38 @@ Hessian or polarizability (the exact integrals' second derivatives and response 
 gradient whose basis the device's gradient kernels do not cover. Set `jk: "exact"` explicitly to run
 those on the CPU. An explicit `jk: "df"` is never switched.
 
+A Hessian's density-fitted two-electron terms (`hessian_jk`) are planned before any work, in the
+session's device memory less the other engines' reserve: where the whole set of their stored
+intermediates does not fit, they keep the rows of H (the derivative integrals' half-transform,
+3 n o n_aux values per spin, the largest of them) that the device cannot hold in host memory and
+stream them back as they are needed, and form two other intermediates again instead of keeping
+them; the result is the same, bit for bit (`resources.hess_df_host_gib` gives the host memory
+it took, 0 when all of H stayed on the device). The plan's `memory.required_gib` counts that
+host memory. Only where not even this fits do the terms run on the CPU, with the reason in the
+plan's placement and in the fallbacks, after the one-electron terms rather than beside them;
+the memory plan then counts the CPU's terms.
+
 Two cases fall back at setup time instead of by rule: a density-fitting tensor that fits
 neither the device on any rung nor, streamed from page-locked host memory, 75 % of `memory_gib`
-(the CPU's own storage plans take over), and a range-separated response whose tensor does not
-fit the device. Any other device error, and every error after a setup, stops the calculation: out
+(the SCF's; a response's may stream what the memory limit leaves its response beside the rest of
+its need) (the CPU's own storage plans take over), and a range-separated response whose tensor
+does not fit the device. A response J/K whose device setup declines is checked against the
+memory limit before the CPU's takes over (a `host_memory` error where it does not fit), and so is
+a Hessian's CPHF/CPKS solver whose subspace the device declines where the plan had it there.
+
+A response's memory is planned before any work as a stage of its own (`hessian_response`, after
+the Hessian's explicit terms, `hessian`, whose engines and stored intermediates are gone by
+then): where the device response J/K's tensor will not stay on the device beside the projected
+orbitals and the exchange's workspace, the plan counts it streamed from host memory
+(`response J/K's tensor streamed (host)`), and it counts the CPHF/CPKS subspace the host keeps
+(`CPHF/CPKS subspace (host)`: the extras of every direction, and with the host's algebra the
+subspace itself, at its cap of 8 full iterations of every right-hand side and at least 128
+columns, which a solve never passes, and an iteration's directions
+and products on their way through the host). The explicit terms' freed memory goes back to the
+system before the response starts (glibc keeps freed blocks otherwise). Where streaming the tensor
+would not fit the memory limit and the CPU's response J/K would, the plan puts the response J/K
+on the CPU with the reason. Whether the tensor stays on the device or streams follows the
+memory, as the SCF's does (`resolved.record.df.rung` and the response's record say which). Any other device error, and every error after a setup, stops the calculation: out
 of device memory with error kind `resource` and code `device_memory` (page-locked host memory that
 cannot be pinned: `host_memory`; Python `linus.ResourceError`), a driver fault with kind `backend`
 (Python `linus.BackendError`): a calculation never continues on the CPU midway, so its result does
@@ -392,7 +420,7 @@ where FP32 may run outside the SCF loop (`off`, linus's validated uses at `auto`
 - FP64 accuracy by default, everywhere (VV10's pair sums in double-float on FP64-poor cards,
   below).
   `precision.fp64: "auto"` (the default) picks the card's faster FP64-quality arithmetic from its
-  compute capability (decision D27), a fixed rule, so a card's results do not depend on a
+  compute capability, a fixed rule, so a card's results do not depend on a
   timing:
   - `native` where native FP64 is faster: cards whose INT8 tensor cores run at most about 32x
     their FP64 rate (A100: 8.0, H100/H200: 9.0) or that have none (V100, P100). On an H200
@@ -406,7 +434,7 @@ where FP32 may run outside the SCF loop (`off`, linus's validated uses at `auto`
     emulation on INT8 tensor cores is faster than native FP64 here, at FP64 accuracy)"`.
     `native` set explicitly is used on every card, `emulated` on every card where a family that
     can emulate runs on the device (the density-fitted exchange and fit; elsewhere it is an input
-    error, D41), and `auto` resolves to `native` where none ran there. Energies of
+    error), and `auto` resolves to `native` where none ran there. Energies of
     `emulated` stay within about 3e-12 Eh of `native` with the same iterations, so the defaults
     of two cards agree to round-off.
 - **VV10's pair sums** (-V functionals) follow the card class, as the exchange does
@@ -509,8 +537,9 @@ where FP32 may run outside the SCF loop (`off`, linus's validated uses at `auto`
   fallback): 750 -> 145 ms per field iteration's exchange for the 39-atom anion. It is stored in chunks
   of whole orbitals (1 GiB): as many as fit beside the other engines stay on the device, and
   with `precision.response: "fp64"` (or where `auto` finds the streamed operator the cheaper
-  path, below) the rest go to page-locked host memory (at most 60% of
-  `memory_gib`, else of the machine's or the container's memory) and are copied back to the
+  path, below) the rest go to page-locked host memory (at most what the memory limit,
+  `memory_gib`, else the machine's or the container's memory, leaves the response beside the
+  rest of its need) and are copied back to the
   device in every product on a second stream, behind the products of the chunks before them.
   A 61-atom molecule with def2-TZVP (1343 functions) needs 167 GiB, 115 GiB of them in host
   memory on a 96 GB card: its products take 12.9 s (all 183 perturbations) whether 113 or all
@@ -533,7 +562,7 @@ where FP32 may run outside the SCF loop (`off`, linus's validated uses at `auto`
     la18-size molecules and up), the GPU runs the CPKS XC kernel in FP32 (its frequency errors,
     at most 5.8e-5 cm⁻¹ in the precision study, are far below the grid's).
     Its exchange takes, on cards with little FP64 throughput, **the path a cost model estimates
-    cheaper** (decision D37): the stored operator in FP64 (its setup in cuBLAS's emulation under
+    cheaper**: the stored operator in FP64 (its setup in cuBLAS's emulation under
     the card's `precision.fp64` default, emulated; on the device, or streamed from host memory as
     far as it does not fit) or FP32 through the tensor in every product. Both are far more
     accurate than the response needs: against the operator, the FP32 exchange moves Hessians by
@@ -628,8 +657,9 @@ its open-shell cation's two spins) and the explicit terms' exchange 12.6 GB, so 
 (29.8 GiB; 44 GB, 41.0 GiB, for the open shell) keeps both on the device as without a cap. Under
 less the response's exchange runs on the operator streamed from host memory or through the
 tensor in FP32 (`precision.response: auto`, by its cost model; with `fp64` the operator streams)
-and, under 8 GB (7.45 GiB), the explicit terms on the CPU (`hessian_jk` in the fallbacks), 2x
-slower, the Hessian within 3e-8 au.
+and, under 8 GB (7.45 GiB), the explicit terms on the CPU (`hessian_jk` in the fallbacks: the plan
+places them there before any work, where not even their stored intermediates in host memory
+leave room on the device), 2x slower, the Hessian within 3e-8 au.
 
 ## Reproducibility
 
@@ -811,6 +841,15 @@ SCF loop; the Hessians one run each; the `mixed` column with the exchange in nat
   the response converged further: 1.7e-4 cm⁻¹, IR 2.8e-6); r2SCAN's frequencies move by up to
   several cm⁻¹ between the default grid and a converged one.
 - Small molecules (water, la18 energies) do not gain: kernel launches and transfers dominate.
+- The default grid's partition runs on the host. The device computes Becke's partition of
+  PySCF's grids (`pyscf:N`) and its weight derivatives, not the screened partition of linus's
+  grids (`linus:N`, the default `linus:3`), whose weights (in the grid's build) and weight
+  derivatives (a gradient's grid response) the host computes as on the CPU. On small molecules
+  that is a visible part of a gradient: L-lactide B3LYP/def2-SVP gradient steps in one session
+  (8 host threads, medians of three runs) take 0.47 s on the default grid against 0.36 s with
+  `grid: "pyscf:3"`: the grid 0.094 against 0.018 s (partly beside the device's J/K setup), the
+  grid response 0.079 against 0.011 s, and the XC of the SCF iterations 0.12 against 0.14 s on
+  `linus:3`'s fewer points. `linus:3`'s gradients are the more accurate ([grids.md](grids.md)).
 
 **-V functionals** (ωB97M-V; VV10 on the device since this release, before on 8 CPU cores beside
 the GPU; the same settings, medians of 2-3 runs after a warm-up, the two builds interleaved):

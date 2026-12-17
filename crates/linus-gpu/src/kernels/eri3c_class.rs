@@ -103,21 +103,53 @@ fn transform_pattern(l: usize) -> Vec<Vec<usize>> {
         .collect()
 }
 
+/// The structural nonzeros (t', mn) of a pattern being collected: a mark per Hermite index t'
+/// (up to the pattern's degree) and orbital product mn, read out in (t', mn) order. Patterns are
+/// sized on every call of a memory estimate and of a records build, so a dense mark array (one
+/// byte per entry) rather than an ordered set: the same pairs in the same order.
+struct Marks {
+    tuv: &'static [[u8; 3]],
+    nmn: usize,
+    on: Vec<bool>,
+}
+
+impl Marks {
+    fn new(deg: usize, nmn: usize) -> Marks {
+        let tuv = &herm_tuv()[..nherm(deg)];
+        Marks {
+            tuv,
+            nmn,
+            on: vec![false; tuv.len() * nmn],
+        }
+    }
+
+    /// Marks every t' <= `mx` (componentwise) for the product `mn`.
+    fn add(&mut self, mx: [usize; 3], mn: usize) {
+        for (r, t) in self.tuv.iter().enumerate() {
+            if (t[0] as usize) <= mx[0] && (t[1] as usize) <= mx[1] && (t[2] as usize) <= mx[2] {
+                self.on[r * self.nmn + mn] = true;
+            }
+        }
+    }
+
+    /// The marked (t', mn), sorted.
+    fn sorted(&self) -> Vec<(usize, usize)> {
+        self.on
+            .iter()
+            .enumerate()
+            .filter(|&(_, &m)| m)
+            .map(|(i, _)| (i / self.nmn, i % self.nmn))
+            .collect()
+    }
+}
+
 /// Structural nonzeros (t', mn) of the Hermite expansion of a pair (la, lb), or of its derivative
 /// d/dX_k (X the centre of a for `deriv = Some((0, k))`, of b for `Some((1, k))`), sorted.
 pub fn e_pattern(la: usize, lb: usize, deriv: Option<(usize, usize)>) -> Vec<(usize, usize)> {
     let (ca, cb) = (cart_components(la), cart_components(lb));
     let (ta, tb) = (transform_pattern(la), transform_pattern(lb));
     let deg = la + lb + deriv.is_some() as usize;
-    let tuv = &herm_tuv()[..nherm(deg)];
-    let mut nz = std::collections::BTreeSet::new();
-    let mut add = |mx: [usize; 3], mn: usize| {
-        for (r, t) in tuv.iter().enumerate() {
-            if (t[0] as usize) <= mx[0] && (t[1] as usize) <= mx[1] && (t[2] as usize) <= mx[2] {
-                nz.insert((r, mn));
-            }
-        }
-    };
+    let mut nz = Marks::new(deg, ta.len() * tb.len());
     for (mu, ra) in ta.iter().enumerate() {
         for (nu, rb) in tb.iter().enumerate() {
             let mn = mu * tb.len() + nu;
@@ -126,16 +158,16 @@ pub fn e_pattern(la: usize, lb: usize, deriv: Option<(usize, usize)>) -> Vec<(us
                     let mut a = ca[ia];
                     let mut b = cb[ib];
                     match deriv {
-                        None => add([a[0] + b[0], a[1] + b[1], a[2] + b[2]], mn),
+                        None => nz.add([a[0] + b[0], a[1] + b[1], a[2] + b[2]], mn),
                         Some((c, k)) => {
                             let d = if c == 0 { &mut a } else { &mut b };
                             d[k] += 1;
-                            add([a[0] + b[0], a[1] + b[1], a[2] + b[2]], mn);
+                            nz.add([a[0] + b[0], a[1] + b[1], a[2] + b[2]], mn);
                             let d = if c == 0 { &mut a } else { &mut b };
                             d[k] -= 1;
                             if d[k] > 0 {
                                 d[k] -= 1;
-                                add([a[0] + b[0], a[1] + b[1], a[2] + b[2]], mn);
+                                nz.add([a[0] + b[0], a[1] + b[1], a[2] + b[2]], mn);
                             }
                         }
                     }
@@ -143,7 +175,7 @@ pub fn e_pattern(la: usize, lb: usize, deriv: Option<(usize, usize)>) -> Vec<(us
             }
         }
     }
-    nz.into_iter().collect()
+    nz.sorted()
 }
 
 /// Structural nonzeros (t', mn) of the Hermite expansion of d^2/dA_k dA_l of a pair (la, lb)
@@ -153,8 +185,7 @@ pub fn e_pattern(la: usize, lb: usize, deriv: Option<(usize, usize)>) -> Vec<(us
 pub fn e_pattern_deriv2(la: usize, lb: usize, k: usize, l: usize) -> Vec<(usize, usize)> {
     let (ca, cb) = (cart_components(la), cart_components(lb));
     let (ta, tb) = (transform_pattern(la), transform_pattern(lb));
-    let tuv = &herm_tuv()[..nherm(la + lb + 2)];
-    let mut nz = std::collections::BTreeSet::new();
+    let mut nz = Marks::new(la + lb + 2, ta.len() * tb.len());
     for (mu, ra) in ta.iter().enumerate() {
         for (nu, rb) in tb.iter().enumerate() {
             let mn = mu * tb.len() + nu;
@@ -173,22 +204,14 @@ pub fn e_pattern_deriv2(la: usize, lb: usize, k: usize, l: usize) -> Vec<(usize,
                             if a2[l] < 0 {
                                 continue;
                             }
-                            let mx = [0, 1, 2].map(|q| a2[q] as usize + b[q]);
-                            for (r, t) in tuv.iter().enumerate() {
-                                if (t[0] as usize) <= mx[0]
-                                    && (t[1] as usize) <= mx[1]
-                                    && (t[2] as usize) <= mx[2]
-                                {
-                                    nz.insert((r, mn));
-                                }
-                            }
+                            nz.add([0, 1, 2].map(|q| a2[q] as usize + b[q]), mn);
                         }
                     }
                 }
             }
         }
     }
-    nz.into_iter().collect()
+    nz.sorted()
 }
 
 /// Second-derivative components (k, l), k <= l, in linus-ints' order (`D2_COMPS`).
@@ -338,6 +361,32 @@ impl ClassShape {
             tp_used,
             r_targets: rt.into_iter().collect(),
         }
+    }
+
+    /// The record length `rec` of [`ClassShape::new`]`(la, lb, lk, kind)` (any `lk`: it does not
+    /// depend on the auxiliary shell), from a table of the classes up to g shells built once per
+    /// process: the memory estimates size the records of every class on every call.
+    pub fn record_len(la: usize, lb: usize, kind: Eri3cKind) -> usize {
+        use std::sync::OnceLock;
+        const L: usize = 4;
+        static RECS: [OnceLock<Vec<usize>>; 3] =
+            [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+        if la > L {
+            return ClassShape::new(la, lb, 0, kind).rec;
+        }
+        assert!(la >= lb);
+        let slot = match kind {
+            Eri3cKind::Integrals => 0,
+            Eri3cKind::Derivatives => 1,
+            Eri3cKind::Hessian => 2,
+        };
+        let recs = RECS[slot].get_or_init(|| {
+            (0..=L)
+                .flat_map(|a| (0..=a).map(move |b| (a, b)))
+                .map(|(a, b)| ClassShape::new(a, b, 0, kind).rec)
+                .collect()
+        });
+        recs[la * (la + 1) / 2 + lb]
     }
 
     pub fn nr(&self) -> usize {
@@ -525,6 +574,112 @@ mod tests {
         // check the counts recorded there
         for (la, lb, nnz) in [(1, 0, 6), (2, 2, 391), (3, 3, 2143), (4, 4, 7649)] {
             assert_eq!(e_pattern(la, lb, None).len(), nnz);
+        }
+    }
+
+    /// The patterns as an ordered set of (t', mn) collects them (the form before the marks):
+    /// every t' <= the summed Cartesian powers of each (component of a, component of b).
+    fn pattern_by_set(
+        la: usize,
+        lb: usize,
+        powers: impl Fn([usize; 3], [usize; 3]) -> Vec<[usize; 3]>,
+    ) -> Vec<(usize, usize)> {
+        let (ca, cb) = (cart_components(la), cart_components(lb));
+        let (ta, tb) = (transform_pattern(la), transform_pattern(lb));
+        let tuv = herm_tuv();
+        let mut nz = std::collections::BTreeSet::new();
+        for (mu, ra) in ta.iter().enumerate() {
+            for (nu, rb) in tb.iter().enumerate() {
+                for &ia in ra {
+                    for &ib in rb {
+                        for mx in powers(ca[ia], cb[ib]) {
+                            for (r, t) in tuv.iter().enumerate().take(nherm(mx.iter().sum())) {
+                                if (0..3).all(|q| t[q] as usize <= mx[q]) {
+                                    nz.insert((r, mu * tb.len() + nu));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        nz.into_iter().collect()
+    }
+
+    #[test]
+    fn patterns_are_the_ordered_sets() {
+        let add = |a: [usize; 3], b: [usize; 3]| [0, 1, 2].map(|q| a[q] + b[q]);
+        for la in 0..=4 {
+            for lb in 0..=la {
+                assert_eq!(
+                    e_pattern(la, lb, None),
+                    pattern_by_set(la, lb, |a, b| vec![add(a, b)])
+                );
+                for c in 0..2 {
+                    for k in 0..3 {
+                        let want = pattern_by_set(la, lb, |mut a, mut b| {
+                            let d = if c == 0 { &mut a } else { &mut b };
+                            let mut v = vec![];
+                            d[k] += 1;
+                            v.push(add(a, b));
+                            let d = if c == 0 { &mut a } else { &mut b };
+                            if d[k] > 1 {
+                                d[k] -= 2;
+                                v.push(add(a, b));
+                            }
+                            v
+                        });
+                        assert_eq!(e_pattern(la, lb, Some((c, k))), want, "({la} {lb}) d{c}{k}");
+                    }
+                }
+                for &(k, l) in &D2_COMPS {
+                    let want = pattern_by_set(la, lb, |a, b| {
+                        let mut v = vec![];
+                        for s1 in [1i64, -1] {
+                            for s2 in [1i64, -1] {
+                                let mut a2 = a.map(|x| x as i64);
+                                a2[k] += s1;
+                                if a2[k] < 0 {
+                                    continue;
+                                }
+                                a2[l] += s2;
+                                if a2[l] < 0 {
+                                    continue;
+                                }
+                                v.push([0, 1, 2].map(|q| a2[q] as usize + b[q]));
+                            }
+                        }
+                        v
+                    });
+                    assert_eq!(
+                        e_pattern_deriv2(la, lb, k, l),
+                        want,
+                        "({la} {lb}) d2 {k}{l}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn record_lengths_are_the_shapes() {
+        for kind in [
+            Eri3cKind::Integrals,
+            Eri3cKind::Derivatives,
+            Eri3cKind::Hessian,
+        ] {
+            for la in 0..=4 {
+                for lb in 0..=la {
+                    for lk in [0, 3] {
+                        let want = ClassShape::new(la, lb, lk, kind).rec;
+                        assert_eq!(
+                            ClassShape::record_len(la, lb, kind),
+                            want,
+                            "{kind:?} ({la} {lb} | {lk})"
+                        );
+                    }
+                }
+            }
         }
     }
 

@@ -11,8 +11,8 @@ Optionally (--stability) PySCF's internal stability analysis of the state it rea
 Model: linus `pyscf:N` grids are PySCF's level-N grids (small_rho_cutoff 0); jk exact (PySCF
 direct, 1e-14 screening) or df (def2-universal-jkfit for both); wB97X-D3BJ = libxc
 HYB_GGA_XC_WB97X_V without VV10 (PySCF xc wb97x-v, nlc off) plus D3BJ, which is compared as the
-SCF energy without dispersion. With jk df, linus fits the long-range exchange in Psi4's wK form and
-PySCF with its own long-range fit, so range-separated DF energies differ by ~1e-7 Eh by
+SCF energy without dispersion. With jk df, linus fits the long-range exchange in its robust form and
+PySCF in the erf metric, so range-separated DF energies differ by up to ~1e-6 Eh by
 construction (crates/linus-py/tests/test_pyscf.py); compare those with exact J/K.
 
 usage: .refenv/bin/python bench/openshell_pyscf.py --linus BIN --out FILE --cases mol:method:basis:jk:thresholds[,...]

@@ -6,11 +6,11 @@ qcdata, outside the source checkout (so that `import linus` finds the installed 
     python -I tools/smoke_test_package.py
 
 It checks that the package reads only its own basis sets (a release build carries no path of
-the machine that built it, crates/linus-ints/build.rs), that the basis sets are inside, that
-the Hartree-Fock energy and gradient of water agree with linus 0.1.4's on x86-64 Linux within
-round-off (other platforms and instruction sets differ in the last digits), and that on Linux
-and macOS linus knows the machine's memory (the limit of an unset `memory_gib`). Exit status 0
-if so.
+the machine that built it, crates/linus-ints/build.rs), that the basis sets and the type
+information (py.typed, the stub of the compiled module) are inside, that the Hartree-Fock
+energy and gradient of water agree with linus 0.1.4's on x86-64 Linux within round-off (other
+platforms and instruction sets differ in the last digits), and that on Linux and macOS linus
+knows the machine's memory (the limit of an unset `memory_gib`). Exit status 0 if so.
 """
 
 import pathlib
@@ -34,6 +34,8 @@ def main() -> int:
     path = linus.basis_search_path()
     assert path == [package / "basis"], f"basis search path {path}: a build path is compiled in"
     assert "6-311+g(2d,p)" in linus.available_basis_sets(), "the basis sets are missing"
+    for f in ("py.typed", "_linus.pyi"):
+        assert (package / f).is_file(), f"the type information {f} is missing"
 
     water = qcdata.Structure(
         symbols=["O", "H", "H"],

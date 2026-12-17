@@ -45,7 +45,7 @@ qcdata `keywords`). Three apply to every recipe:
   qccompute runner, the runner's grant decides ([python.md](python.md#many-calculations-qccompute)).
 - **`memory_gib`** (CLI `--memory GIB`): the memory of the whole process: its peak resident
   memory stays within it. Every budget derives from it: the SCF's DF tensors up to 0.75 of it
-  (less the PCM's matrices), the H-bar blocks of RI Hessians a quarter, the XC-kernel and response
+  (less the PCM's matrices), the H-bar blocks of RI Hessians on the CPU a quarter, the XC-kernel and response
   buffers an eighth (at most 1 GiB each). A calculation whose phases do not fit fails before any
   work with a `host_memory` error giving the `memory_gib` that holds it; the plan states it first
   (`memory.required_gib`, [Memory and storage modes](#memory-and-storage-modes)).
@@ -104,13 +104,13 @@ against PySCF, Psi4 and ORCA: [solvation.md](solvation.md).
 ## 2. A gradient
 
 ```bash
-linus mol.xyz --method b3lyp --dispersion d3bj --basis def2-svp --jk df --grad --threads 8 --json
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --jk df --grad --threads 8 --json
 # JSON: "calctype": "gradient"
 ```
 
 ```python
 inp = ProgramInput(program="linus", calctype="gradient", structure=s,
-                   model={"method": "b3lyp-d3bj", "basis": "def2-svp"}, keywords={"jk": "df", "threads": 8})
+                   model={"method": "wb97x-d3bj", "basis": "def2-tzvp"}, keywords={"jk": "df", "threads": 8})
 out = linus.compute(inp)
 out.results.energy, out.results.gradient          # gradient: (natoms, 3), Eh/bohr
 ```
@@ -132,13 +132,13 @@ Head-Gordon's quasi-RRHO enthalpy (`freq.thermo = qrrho-hg`, cutoff 100 cm⁻¹)
 intensities.
 
 ```bash
-linus mol.xyz --method b3lyp --basis def2-svp --jk df --thermo qrrho-hg --ir --temperature 298.15 --threads 8 --json
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --jk df --thermo qrrho-hg --ir --temperature 298.15 --threads 8 --json
 # JSON: "calctype": "hessian", "freq": {"thermo": "qrrho-hg", "ir": true, "temperature": 298.15}
 ```
 
 ```python
 inp = ProgramInput(program="linus", calctype="hessian", structure=s,
-                   model={"method": "b3lyp", "basis": "def2-svp"},
+                   model={"method": "wb97x-d3bj", "basis": "def2-tzvp"},
                    keywords={"jk": "df", "threads": 8, "freq": {"thermo": "qrrho-hg", "ir": True, "temperature": 298.15}})
 res = linus.compute(inp).results
 va, th = res.vibrational_analysis, res.thermochemistry[0]           # one thermochemistry per temperature
@@ -178,7 +178,7 @@ changing it. Nothing linus-specific to pass:
 ```python
 import qcopt
 
-lin = {"program": "linus", "model": {"method": "b3lyp-d3bj", "basis": "def2-svp"}, "keywords": {"jk": "df", "threads": 8}}
+lin = {"program": "linus", "model": {"method": "wb97x-d3bj", "basis": "def2-tzvp"}, "keywords": {"jk": "df", "threads": 8}}
 sub = [{**lin, "calctype": "gradient"}, {**lin, "calctype": "hessian"}]   # linus's analytic Hessians
 ts = qcopt.compute(ProgramInput(program="qcopt", calctype="transition_state", structure=guess,
                                 keywords={"freq": {"check": True}}, subprograms=sub))
@@ -203,12 +203,12 @@ automatically, for energies, gradients and Hessians, closed and open shells, wit
 Nothing to set:
 
 ```bash
-linus pdcl2.xyz --method b3lyp --basis def2-svp --jk df --grad --threads 8 --json
+linus pdcl2.xyz --method wb97x-d3bj --basis def2-tzvp --jk df --grad --threads 8 --json
 ```
 
 ```python
 out = linus.compute(ProgramInput(program="linus", calctype="gradient", structure=s,
-                                 model={"method": "b3lyp", "basis": "def2-svp"}, keywords={"jk": "df", "threads": 8}))
+                                 model={"method": "wb97x-d3bj", "basis": "def2-tzvp"}, keywords={"jk": "df", "threads": 8}))
 out.results.wavefunction.orbitals.core_electrons   # core electrons an ECP replaces, per atom
 ```
 
@@ -262,6 +262,23 @@ in energies and gradients is a third to a sixth of cc-pVTZ-jkfit's
 ([grids.md](grids.md#why-one-default)); in the lactide frequencies it is 0.61-0.78 cm⁻¹ against
 cc-pVTZ-jkfit's 0.18-0.26, which `jk.aux: "cc-pvtz-jkfit|def2-universal-jkfit"` gives.
 
+Range-separated hybrids with `df` fit the long-range exchange, erf(ωr)/r, in the robust form
+(fit|erf|exact) + (exact|erf|fit) − (fit|erf|fit), with the fit coefficients of the Coulomb
+metric. Its error is second order in the fitting residual, as is the error of the Coulomb and
+full-range exchange fits, so it stays small and largely cancels in energy differences. Before
+0.1.7 linus used the mixed form of Psi4's wK scheme, ½[(fit|erf|exact) + (exact|erf|fit)], whose
+error is first order: about ten times larger for third- and fourth-row atoms and smaller where
+neighboring atoms add auxiliary functions, so weak complexes of heavier atoms came out too
+strongly bound. With ωB97M-V/def2-QZVP (def2-universal-jkfit, PySCF's level-3 grid for XC and
+VV10, rare-gas geometries of GMTKN55's RG18) linus's energies of Ne, Ne2, Ar, Ar2, Ar3, Kr and
+Kr2 are 0.01-1.4 µEh from PySCF's density fitting (which fits in the erf metric), against 8-382
+µEh with the mixed form, and the binding energies of Ne2, Ar2, Ar3 and Kr2 agree with PySCF's to
+0.0008 kcal/mol (mixed form: Ar2 +0.150, Ar3 +0.314, Kr2 +0.093). PySCF changed to the robust
+form gives linus's energies to 4e-12 Eh. The cost is at the SCF's setup: one product of the
+3-index tensor with an naux × naux matrix, about as much work again as fitting B and B^ω (39-atom
+anion, ωB97X-D3BJ/def2-TZVP, 8 threads: `setup_jk` 6.7 s → 12.6 s of a 56 s energy); each
+Fock build costs what it did.
+
 The 3-index storage follows the memory budget
 ([Memory and storage modes](#memory-and-storage-modes)) and the `jk` settings: `jk.df_storage`
 (`auto`: `f64`; the compressed `f48`, `f40`, `f32` only when set) and `jk.df_long_range` for range-separated hybrids (`auto`, `stored`, `one_sided`).
@@ -273,7 +290,8 @@ three-center integrals were computed, `integrals`). For example
 |---|---|
 | `auto` (default) | `linus:3` for energies, gradients and Hessians alike |
 | `linus:2` | fewer points than `linus:3`, faster XC at a larger error ([grids.md](grids.md)): screening, relative energies |
-| `linus:4` | tight geometry optimizations and references (smallest grid errors) |
+| `linus:4` | tighter geometry optimizations; meta-GGAs on transition-metal complexes |
+| `linus:5` | tight geometry optimizations (gradient thresholds below about 2e-5 Eh/bohr) and references: the linus grid with the smallest errors, at about 3 times `linus:3`'s time ([grids.md](grids.md#when-to-switch-to-linus4-or-linus5-for-accuracy)) |
 | `pyscf:N`, `psi4`, `orca:N` | the same points as PySCF, Psi4 or ORCA (DefGrid1-3), to compare with those programs |
 
 Do not use `orca:2` for Hessians: it is too coarse for the lowest modes (off by more than
@@ -285,13 +303,18 @@ Do not use `orca:2` for Hessians: it is too coarse for the lowest modes (off by 
 Hessian, the polarizability of IR intensities) holds the process itself (0.03 GiB for the
 command line, 0.09 GiB for a Python process, 0.6 GiB more with a GPU), the large arrays and
 workspaces its engines size from the problem alone (the DF tensors and the exchange's blocks,
-the DF gradient's blocks, a response's arrays), its shares of the limit (the H-bar blocks, the
+the DF gradient's blocks, a response's arrays, the host memory of a GPU Hessian's two-electron
+terms where they run on the device, their workspace where they run on the CPU), its shares of
+the limit (the H-bar blocks, the
 response and XC-kernel buffers) and a measured allowance for the matrices, the XC buffers, each
 thread's buffers and the allocator. The block sizes never follow the limit, so neither do the
 results (only the DF storage below does, at round-off, and `resolved.record.df` says which). The
 plan (`linus --plan`, Python's `Session.plan`, qccompute's plan) gives `memory.required_gib`, the
 smallest `memory_gib` that runs the calculation (with f64 DF storage), and `memory.phases`, what
-each phase holds at the limit (`parts`: `what`, `gib`) and needs (`required_gib`); below it the
+each phase holds at the limit (`parts`: `what`, `gib`) and needs (`required_gib`: a Hessian's
+explicit terms, `hessian`, and its CPHF/CPKS, `hessian_response`, are phases of their own, the
+second with the subspace the host keeps and a GPU response J/K's tensor streamed from host memory
+where it does not stay on the device); below it the
 run fails before any work with a `host_memory` error whose `required_gib` is that number. Measured
 on the command line at one thread under a cgroup limit equal to `memory_gib`, ωB97X-D3BJ/def2-TZVP
 (def2-universal-jkfit, grid `linus:2`): water 0.2 GiB, caffeine 1.8 GiB for the energy and
@@ -315,10 +338,10 @@ hybrid takes its one-sided storage instead of risking an out-of-memory kill, and
 stderr. The tensors live only during the SCF; the budgets of gradients and Hessians start after
 them.
 
-The storage (`jk.df_storage` `auto`) is always f64: B (and B^ω) when they fit; for
-range-separated hybrids beyond that, the fitted coefficients with the long-range side's integrals
-computed per build (`coef`, one-sided, f64); without exchange (pure functionals) the raw RI-J
-integrals, else integral-direct J. With `memory_gib` a storage is taken only if, with its
+The storage (`jk.df_storage` `auto`) is always f64: B (and the long-range tensor B̃^ω) when they
+fit; for range-separated hybrids beyond that, the exchange operator's fitted coefficients with the
+other side's Coulomb integrals computed per build and J integral-direct (`coef`, one-sided, f64);
+without exchange (pure functionals) the raw RI-J integrals, else integral-direct J. With `memory_gib` a storage is taken only if, with its
 exchange workspace, it also fits what the rest of the process leaves it. A budget, a runner's
 memory grant included, never selects a compressed tensor: when no f64 storage of the exchange
 tensor fits, the calculation fails with a resource error of code `host_memory` whose message gives
@@ -342,7 +365,9 @@ with the same SCF iterations in every mode:
 The Hessians' differences come through the single-precision response exchange of RI Hessians,
 which carries any round-off of the SCF to its own level. For scale, linus and PySCF agree to
 1e-12-3e-12 Eh and 4e-11-4e-10 Eh/bohr on the global-hybrid DF validation cases: the one-sided f64
-storage differs from B by less, F48 by about as much.
+storage differs from B by less, F48 by about as much. The `coef` row is 0.1.6's one-sided storage;
+0.1.7's (the exchange operator's coefficients) agrees with B to 3e-12 Eh at the 39-atom anion
+(ωB97X-D3BJ/def2-TZVP) and to 1e-13 Eh/bohr in an H2S gradient (ωB97X-D3BJ/def2-SVP).
 
 The compressed rows apply only where `jk.df_storage` sets them. Under `auto` the memory can choose
 only between B (and B^ω) and the one-sided coefficients of a range-separated hybrid, which agree
@@ -353,10 +378,14 @@ results then differ at that level. For the same storage, and the same bits, on e
 
 What the memory buys: at the 113-atom TS (ωB97X-D3BJ/def2-TZVP RI-JK, 2155 basis functions) B
 and B^ω take 102 GiB, the one-sided coefficients 51 GiB, and the energies agree to 1.3e-11 Eh. In
-a 160 GiB pod the default now keeps B and B^ω: with 32 threads (Xeon 8470) a J/K build takes 30 s
-against 52-58 s one-sided, the energy 577 s against 857-950 s. With 8 threads (Zen 5) the gain is
+a 160 GiB pod the default keeps B and B^ω: with 32 threads (Xeon 8470) a J/K build took 30 s
+against 52-58 s one-sided, the energy 577 s against 857-950 s. With 8 threads (Zen 5) the gain was
 small (41-43 s against 48-49 s per build): the one-sided exchange's integrals per build are what
 stop scaling with threads.
+These are 0.1.6's times; since 0.1.7 the one-sided storage holds the exchange operator's
+coefficients, so J is integral-direct there: at the 39-atom anion (ωB97X-D3BJ/def2-TZVP, 8
+threads) a build takes 3.3 s one-sided against 2.3 s stored (J 0.43 s against 0.19 s), the setup
+15.8 s against 12.6 s.
 
 ## 8. A hard SCF
 
@@ -366,7 +395,7 @@ longer, damp the first iterations, switch to second-order steps near convergence
 more iterations; for UHF/UKS, check stability:
 
 ```bash
-linus mol.xyz --method b3lyp --basis def2-svp --charge 1 --mult 2 --max-iter 300 --guess core \
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --charge 1 --mult 2 --max-iter 300 --guess core \
     --set scf.level_shift=0.5 --set scf.level_shift_until=1e-4 --set scf.damping=0.5 --set scf.damping_until=1e-2 \
     --set scf.soscf=true --set scf.stability=always --json
 # or --options scf.json with {"scf": {"level_shift": 0.5, ...}}, or the same keys in a JSON request
@@ -396,8 +425,13 @@ irreducible representations: atoms, linear molecules, symmetric tops and complex
 starts from all of the irrep's pairs between the two degenerate sets, and so does a search that
 starts from the lowest few pairs (the full analysis, the Hessian's zero-mode check) for each such
 set among them, so that no choice of basis within a degenerate set decides what it finds; each
-vector of such a start beyond the first costs one more product (a Fock build); each record says
-which group, irrep and how many irreps (`symmetry`, `irrep`, `irrep_index`, `irreps_searched`);
+vector of such a start beyond the first costs one more product (a Fock build); at a restricted
+solution of an unrestricted calculation (alpha and beta orbitals the same, as for a closed shell
+with `reference: "unrestricted"`), each irrep is searched twice: its external rotations (alpha and
+beta turning in opposite senses, towards a broken-symmetry solution: a stretched bond's
+instability) first, then its internal ones (the same sense, towards another restricted solution);
+each record says which group, irrep, spin block and how many searches (`symmetry`, `irrep`,
+`irrep_index`, `spin_block`, `irreps_searched`);
 `resolved.record.scf.stability_probe`; the GPU's device SCF loop, `backend.scf_loop: "device"`, runs
 it on the device), `stability_closed_probe` and `stability_closed_gap` (a closed-shell RKS solution can
 lie above a broken-symmetry UKS one: stretched bonds, singlet diradicals, some transition-metal
@@ -449,12 +483,12 @@ XC and PCM terms and the response equations of Hessians on an NVIDIA GPU; the re
 reason in `resolved.record.backend`:
 
 ```bash
-linus mol.xyz --method b3lyp --basis def2-tzvp --jk df --backend gpu --threads 8 --hess --json
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --jk df --backend gpu --threads 8 --hess --json
 ```
 
 ```python
 out = linus.compute(ProgramInput(program="linus", calctype="gradient", structure=s,
-                                 model={"method": "b3lyp", "basis": "def2-tzvp"},
+                                 model={"method": "wb97x-d3bj", "basis": "def2-tzvp"},
                                  keywords={"jk": "df", "backend": "gpu", "threads": 8}))
 out.results.gradient, out.record["backend"]["fallbacks"]     # where each part ran, and why on the CPU
 ```
@@ -551,10 +585,10 @@ it does not cover. A session request's own `accuracy` (an object, or a number fo
 highest derivative) replaces the input's for that request; qcopt sends them.
 
 ```python
-out = linus.compute(ProgramInput(..., calctype="gradient", keywords={"accuracy": {"gradient": 1e-5}}))
+out = linus.compute(ProgramInput(..., calctype="gradient", keywords={"accuracy": {"gradient": 1e-4}}))
 out.record["accuracy"]
-# {"target": {"gradient": 1e-05}, "thresholds": {"scf.e_tol": 1.5e-11, "scf.g_tol": 2.8e-07},
-#  "estimate": {"gradient": 7.8e-07}, "met": true}         (water B3LYP/def2-SVP: 9 iterations, 10 by default)
+# {"target": {"gradient": 0.0001}, "thresholds": {"scf.e_tol": 1.5e-09, "scf.g_tol": 2.8e-06},
+#  "estimate": {"gradient": 1.3e-06}, "met": true}         (water ωB97X-D3(BJ)/def2-TZVP: 10 iterations, 11 by default)
 with linus.Session(inp) as s:
     f = s.compute(x, accuracy=1e-3)          # a loose gradient for an early optimization step
 ```
@@ -586,7 +620,7 @@ factor 3 of margin:
   target of a calctype the input cannot run is an error (`not_applicable`), like any setting.
 - Given `scf.e_tol`, `scf.g_tol`, `scf.convergence` and `response.tol` are floors: a target
   tightens them, never loosens them. A target replaces linus's defaults, so a loose one runs a
-  cheaper SCF (water B3LYP/def2-SVP: 9 iterations for a gradient target of 1e-5, 10 by default).
+  cheaper SCF (water ωB97X-D3(BJ)/def2-TZVP: 10 iterations for a gradient target of 1e-4, 11 by default).
 - `record.accuracy` holds the `target`, the `thresholds` used, the `estimate` of each targeted
   error from the final orbital gradient (the bounds in gn, which do not grow with the molecule)
   and response residual, and `met`: every estimate within its target. `resolved.settings` has

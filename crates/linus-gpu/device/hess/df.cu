@@ -109,26 +109,40 @@ extern "C" __global__ void hd_ztrans(long long nbf, int o, int naux, const doubl
     zp[t] = z[(m * o + i) * naux + P];
 }
 
-// h[((k nbf + a) o + i) naux + p0 + q] = hs[((k nbf + a) nq + q) o + i]
-extern "C" __global__ void hd_scatter_h(int nq, long long nbf, int o, int naux, int p0,
+// h[(ka o + i) naux + p0 + q] = hs[(ka nq + q) o + i] for the nka rows ka = k nbf + a (3 nbf:
+// all of them; fewer: the leading rows of a store split between the device and the host)
+extern "C" __global__ void hd_scatter_h(int nq, long long nka, int o, int naux, int p0,
     const double *__restrict__ hs, double *__restrict__ h)
 {
     const long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
-    if (t >= 3 * nbf * nq * o) return;
+    if (t >= nka * nq * o) return;
     const long long ka = t / ((long long)nq * o), rem = t - ka * nq * o;
     const long long q = rem / o, i = rem - q * o;
     h[(ka * o + i) * naux + p0 + q] = hs[t];
 }
 
-// hq[((k nbf + a) ns + q) o + i] = h[((k nbf + a) o + i) naux + p0 + q]
-extern "C" __global__ void hd_gather_h(int ns, long long nbf, int o, int naux, int p0,
+// hq[(ka ns + q) o + i] = h[(ka o + i) naux + p0 + q] for the nka rows ka = k nbf + a (as
+// hd_scatter_h)
+extern "C" __global__ void hd_gather_h(int ns, long long nka, int o, int naux, int p0,
     const double *__restrict__ h, double *__restrict__ hq)
 {
     const long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
-    if (t >= 3 * nbf * ns * o) return;
+    if (t >= nka * ns * o) return;
     const long long ka = t / ((long long)ns * o), rem = t - ka * ns * o;
     const long long q = rem / o, i = rem - q * o;
     hq[t] = h[(ka * o + i) * naux + p0 + q];
+}
+
+// dst[(ka ns + q) o + i] = src[((ka0 + ka) sq + q0 + q) o + i] for ka < nka, q < ns: rows
+// q0..q0 + ns of the rows ka0.. of a block [ka][q][i] of sq rows q, packed
+extern "C" __global__ void hd_copy_rows(long long nka, int ns, int o, int sq, int q0,
+    long long ka0, const double *__restrict__ src, double *__restrict__ dst)
+{
+    const long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= nka * ns * o) return;
+    const long long ka = t / ((long long)ns * o), rem = t - ka * ns * o;
+    const long long q = rem / o, i = rem - q * o;
+    dst[t] = src[((ka0 + ka) * sq + q0 + q) * o + i];
 }
 
 // Packed symmetric parts of C_A^T H^k[A rows] for outputs y (direction yk[y], AO rows

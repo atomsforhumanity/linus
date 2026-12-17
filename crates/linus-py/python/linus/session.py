@@ -9,6 +9,7 @@ state (they run at a lineage's first SCF and again only when the HOMO-LUMO gap f
 result is a `qcdata.Frame`; its record says where the SCF started (``warm_start``,
 ``scf.guess``) and which probes ran.
 
+```pycon
 >>> import qcdata, linus
 >>> inp = qcdata.ProgramInput(program="linus", calctype="gradient", structure=water,
 ...                           model={"method": "b3lyp-d3bj", "basis": "def2-svp"},
@@ -19,6 +20,7 @@ result is a `qcdata.Frame`; its record says where the SCF started (``warm_start`
 ...     f = s.compute(x2)                           # warm start from the last step
 ...     h = s.compute(x2, calctype="hessian")       # with frequencies and thermochemistry
 ...     b = s.compute(y, lineage=("irc", "forward"), seed=[None])   # a chain of its own
+```
 
 These two are linus's whole Python interface for calculations (decision 7). A failed calculation
 raises a `LinusError`, a `qcdata.ProgramError` with its partial results (decision 9). Under a
@@ -37,6 +39,7 @@ from types import TracebackType
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 from qcdata import (
     Accuracy,
     AOConvention,
@@ -44,8 +47,11 @@ from qcdata import (
     CalcType,
     Ecp,
     EcpTerm,
+    ErrorInfo,
     ExecutionInfo,
     Frame,
+    Lineage,
+    Model,
     ProgramError,
     ProgramErrors,
     ProgramInput,
@@ -54,6 +60,7 @@ from qcdata import (
     Request,
     Shell,
     SinglePointData,
+    Structure,
     Wavefunction,
     lineage_key,
 )
@@ -223,9 +230,8 @@ class Session:
                  ctx: Any = None) -> None:
         if not isinstance(inp, ProgramInput):
             raise TypeError(f"a Session opens from a qcdata ProgramInput, not {type(inp).__name__}")
-        self._engine: Any = None
+        self._engine: _linus.Session | None = None
         self._inp = inp
-        self._structure = inp.structure
         declared = _declared(calctypes)
         if inp.program.lower() != PROGRAM:
             raise InputError(f"this input is for {inp.program!r}, not linus")
@@ -249,7 +255,8 @@ class Session:
         settings = apply_grant(settings, ctx, self._warnings)
         settings = {"method": inp.model.method, "basis": inp.model.basis, **settings}
         s = inp.structure
-        self._structure = s
+        self._structure: Structure = s
+        self._model: Model = inp.model
         self._positions = np.ascontiguousarray(np.asarray(s.geometry, dtype=np.float64).reshape(-1, 3))
         self._engine = _linus.Session(list(s.atomic_numbers), self._positions, charge=int(s.charge),
                                       multiplicity=int(s.multiplicity), options=json.dumps(settings),
@@ -289,9 +296,9 @@ class Session:
 
     # -- requests ---------------------------------------------------------------------
 
-    def compute(self, positions: Any = None, calctype: CalcType | str | None = None, *,
-                accuracy: Accuracy | float | None = None, lineage: Any = None,
-                outputs: Iterable[str] = (), seed: Iterable[Any] = (), commit: bool = True) -> Frame:
+    def compute(self, positions: npt.ArrayLike | None = None, calctype: CalcType | str | None = None, *,
+                accuracy: Accuracy | float | None = None, lineage: Lineage = None,
+                outputs: Iterable[str] = (), seed: Iterable[Lineage] = (), commit: bool = True) -> Frame:
         """Evaluate one geometry.
 
         Args:
@@ -312,8 +319,10 @@ class Session:
             LinusError: The request failed (a `qcdata.ProgramError`; `frame` has the partial
                 results and the record). The session and every lineage stay as they were.
         """
-        frame = self._step(Request(positions=positions, calctype=calctype, accuracy=accuracy, lineage=lineage,
-                                   outputs=frozenset(outputs), seed=list(seed), commit=commit))
+        # validated as a mapping: qcdata's Request reads array-likes and calctype names
+        frame = self._step(Request.model_validate({"positions": positions, "calctype": calctype, "accuracy": accuracy,
+                                                   "lineage": lineage, "outputs": frozenset(outputs),
+                                                   "seed": list(seed), "commit": commit}))
         if not frame.success:
             raise _error_of(frame)
         return frame
@@ -339,15 +348,13 @@ class Session:
             raise ProgramErrors(f"{len(failed)} of {len(frames)} failed", failed, frames)
         return frames
 
-    def reset(self, lineage: Any = ...) -> None:
+    def reset(self, lineage: Lineage = ...) -> None:
         """Forget a lineage's state (None: the default lineage); omitted: every lineage."""
-        self._open()
-        self._engine.reset(None if lineage is ... else lineage_key(lineage))
+        self._open().reset(None if lineage is ... else lineage_key(lineage))
 
-    def lineages(self) -> list[Any]:
+    def lineages(self) -> list[Lineage]:
         """The lineages with a state (their JSON values)."""
-        self._open()
-        return [json.loads(k) for k in self._engine.lineages()]
+        return [json.loads(k) for k in self._open().lineages()]
 
     def plan(self, calctype: CalcType | str | None = None) -> dict[str, Any]:
         """What a request will do, decided before it runs (qccompute's Plan, as a plain dict).
@@ -367,12 +374,12 @@ class Session:
         Args:
             calctype: The request's calctype; None: the session's highest.
         """
-        self._open()
+        engine = self._open()
         top = max(self.calctypes, key=_RANK.__getitem__) if calctype is None else _calctype(calctype)
         if top not in self.calctypes:
             raise InputError(f"this session was opened for {sorted(c.value for c in self.calctypes)}, not "
                              f"{top.value}", code="not_applicable")
-        p = self._engine.plan(top.value)
+        p = engine.plan(top.value)
         record = {k: v for k, v in p.items() if k not in ("settings", "reasons", "deferred")}
         return {"resolved": {"settings": _frames.keywords(p.get("settings", {})), "reasons": p.get("reasons", {}),
                              "deferred": list(p.get("deferred", []))},
@@ -398,17 +405,19 @@ class Session:
         self.close()
 
     def __repr__(self) -> str:
-        m = self._inp.model
+        m = self._model
         state = ", closed" if self.closed else ""
         return (f"linus.Session(method={m.method!r}, basis={m.basis!r}, atoms={len(self._structure.symbols)}, "
                 f"calctypes={sorted(c.value for c in self.calctypes)}{state})")
 
     # -- internals --------------------------------------------------------------------
 
-    def _open(self) -> None:
-        if self.closed:
+    def _open(self) -> _linus.Session:
+        """The engine, or `InputError` when the session is closed."""
+        if self._engine is None or self._engine.closed:
             raise InputError("this session is closed (by close(), or after an internal error); open a new one",
                              code="session_closed")
+        return self._engine
 
     def _start_from_given(self, given: SinglePointData) -> None:
         """Start the default lineage from the given orbitals (record ``scf.guess.source``
@@ -418,11 +427,12 @@ class Session:
         if wfn is None or wfn.basis is None or wfn.orbitals.coefficients_a is None:
             raise InputError("given results without orbital coefficients (given.wavefunction.orbitals, with the "
                              "request output orbitals): nothing linus can start an SCF from", code="not_applicable")
-        c_a, c_b, restricted = _guess_orbitals(wfn, self._shells, self._nalpha_nbeta())
-        self._engine.set_guess_orbitals(c_a, c_b, restricted)
+        c_a, c_b, restricted = _guess_orbitals(wfn, wfn.basis, self._shells, self._nalpha_nbeta())
+        self._open().set_guess_orbitals(c_a, c_b, restricted)
 
     def _nalpha_nbeta(self) -> tuple[int, int]:
-        z = sum(self._engine.numbers) - sum(self._engine.ecp_core_electrons)
+        engine = self._open()
+        z = sum(engine.numbers) - sum(engine.ecp_core_electrons)
         n = z - int(self._structure.charge)
         unpaired = int(self._structure.multiplicity) - 1
         return (n + unpaired) // 2, (n - unpaired) // 2
@@ -431,13 +441,14 @@ class Session:
         """The basis set as placed on the atoms, in linus's AO order (qcdata's default
         convention), with the ECPs in qcdata's layout (the power of r: Basis Set Exchange's
         n - 2)."""
-        def terms(ts: Any) -> list[EcpTerm]:
+        def terms(ts: Iterable[tuple[int, float, float]]) -> list[EcpTerm]:
             return [EcpTerm(power=p, exponent=z, coefficient=c) for p, z, c in ts]
 
         return BasisSet(
-            name=self._inp.model.basis,
-            shells=[Shell(center=sh["atom"], angular_momentum=sh["l"], pure=sh["pure"], exponents=sh["exponents"],
-                          coefficients=sh["coefficients"]) for sh in self._shells],
+            name=self._model.basis,
+            shells=[Shell(center=sh["atom"], angular_momentum=sh["l"], pure=sh["pure"],
+                          exponents=np.asarray(sh["exponents"], dtype=np.float64),
+                          coefficients=np.asarray(sh["coefficients"], dtype=np.float64)) for sh in self._shells],
             ecp=[Ecp(center=e["atom"], core_electrons=int(e["core_electrons"]), local=terms(e["local"]),
                      semilocal=[terms(ch) for ch in e["semilocal"]]) for e in self._ecp])
 
@@ -453,7 +464,7 @@ class Session:
         outputs = set(r.outputs)
         peak = _resources.PeakMemory()
         try:
-            self._open()
+            engine = self._open()
             calctype = _calctype(self._inp.calctype if r.calctype is None else r.calctype)
             if calctype not in self.calctypes:
                 raise InputError(f"this session was opened for {sorted(c.value for c in self.calctypes)}, not "
@@ -478,15 +489,15 @@ class Session:
             if ir:
                 request["freq"] = {"ir": True}
             with peak:
-                report = self._engine.compute(None if r.positions is None else positions, calctype.value,
-                                              json.dumps(request))
+                report = engine.compute(None if r.positions is None else positions, calctype.value,
+                                        json.dumps(request))
         except ProgramError as e:
             return self._failed(structure, e, t0, peak.gib), None
         frame = _frames.frame(structure, report, outputs, self._threads, time.perf_counter() - t0,
                               list(self._warnings), self._basis, peak.gib)
         return frame, report
 
-    def _failed(self, structure: Any, e: ProgramError, t0: float, peak_gib: float | None = None) -> Frame:
+    def _failed(self, structure: Structure, e: ProgramError, t0: float, peak_gib: float | None = None) -> Frame:
         """The failed frame of a request: the error, the results the calculation reached (an
         SCF that did not converge: its last iterate) and its record."""
         report = getattr(e, "result", None)
@@ -503,28 +514,35 @@ class Session:
                                                  ran=report or {}))
 
 
+def _frame_error(frame: Frame) -> ErrorInfo:
+    """The error of a failed frame of linus's, which always carries one (`Session._failed`)."""
+    assert frame.error is not None, "a failed frame without its error"
+    return frame.error
+
+
 def _error_of(frame: Frame) -> LinusError:
     """The exception of a failed frame: linus's class of its kind, carrying the frame."""
     from . import errors
 
+    error = _frame_error(frame)
     by_kind = {"input": errors.InputError, "unsupported": errors.UnsupportedError,
                "resource": errors.ResourceError, "convergence": errors.ConvergenceError,
                "numerical": errors.NumericalError, "backend": errors.BackendError}
-    cls = by_kind.get(frame.error.kind.value, errors.LinusError)
-    kind = "basis" if frame.error.code == "basis_set" else frame.error.kind.value
-    return cls(frame.error.message, kind=kind, code=frame.error.code, details=dict(frame.error.details), frame=frame)
+    cls = by_kind.get(error.kind.value, errors.LinusError)
+    kind = "basis" if error.code == "basis_set" else error.kind.value
+    return cls(error.message, kind=kind, code=error.code, details=dict(error.details), frame=frame)
 
 
-def _guess_orbitals(wfn: Wavefunction, shells: Sequence[Mapping[str, Any]],
+def _guess_orbitals(wfn: Wavefunction, basis: BasisSet, shells: Sequence[Mapping[str, Any]],
                     nab: tuple[int, int]) -> tuple[np.ndarray, np.ndarray, bool]:
-    """The occupied orbitals of a given wavefunction (with coefficients) in linus's AO order,
-    checked against the session's basis set `shells` (the same shells on the same atoms: else
-    ``not_applicable``)."""
-    if wfn.basis.ao_convention != AOConvention():
-        # the orbitals alone: the given AO matrices are not used
-        wfn = Wavefunction(orbitals=wfn.orbitals, basis=wfn.basis).with_convention(AOConvention())
+    """The occupied orbitals of a given wavefunction (with coefficients; `basis`, its basis set)
+    in linus's AO order, checked against the session's basis set `shells` (the same shells on the
+    same atoms: else ``not_applicable``)."""
     orbitals = wfn.orbitals
-    given = wfn.basis.shells
+    if basis.ao_convention != AOConvention():
+        # the orbitals alone: the given AO matrices are not used
+        orbitals = Wavefunction(orbitals=orbitals, basis=basis).with_convention(AOConvention()).orbitals
+    given = basis.shells
     same = len(given) == len(shells) and all(
         g.center == s["atom"] and g.angular_momentum == s["l"] and bool(g.pure) == bool(s["pure"])
         and np.allclose(g.exponents, s["exponents"], rtol=1e-12, atol=0.0)
@@ -551,7 +569,7 @@ def _guess_orbitals(wfn: Wavefunction, shells: Sequence[Mapping[str, Any]],
     return c_a, c_b, restricted and na == nb
 
 
-def compute(inp: ProgramInput, ctx: Any = None) -> ProgramOutput:
+def compute(inp: ProgramInput, ctx: Any = None) -> ProgramOutput[ProgramInput, SinglePointData]:
     """One calculation: a `qcdata.ProgramInput` (program ``linus``) in this process, as a
     `qcdata.ProgramOutput`. The input's calctype is the only one declared, so a setting of
     another calctype is an error (D41), as in the CLI.
@@ -581,12 +599,12 @@ def compute(inp: ProgramInput, ctx: Any = None) -> ProgramOutput:
         raise
     with session:
         frame, report = session._run(Request(calctype=inp.calctype))
-    if not frame.success:
-        e = _error_of(frame)
-        e.output = ProgramOutput.failure(inp, frame.error, results=frame.results, traceback=frame.traceback,
-                                         warnings=frame.warnings, record=frame.record, execution=frame.execution,
-                                         logs=frame.logs)
-        raise e
+    if not frame.success or report is None:  # a failed request has no report
+        err = _error_of(frame)
+        err.output = ProgramOutput.failure(inp, _frame_error(frame), results=frame.results, traceback=frame.traceback,
+                                           warnings=frame.warnings, record=frame.record, execution=frame.execution,
+                                           logs=frame.logs)
+        raise err
     return ProgramOutput(input_data=inp, results=frame.results, success=True, warnings=frame.warnings,
                          record=frame.record, resolved=_frames.resolved(report), execution=frame.execution,
                          logs=frame.logs)

@@ -32,7 +32,7 @@ def cases(which):
         for m, meth, model in itertools.product(small, ["hf", "b3lyp"], ["cpcm", "iefpcm"]):
             out.append(dict(mol=m, method=meth, model=model, eps=78.36, df=False, grad=True))
         # wB97X-D3BJ (range-separated hybrid), exact and DF (DF: energies only; PySCF's DF gradient
-        # is not the derivative of the wK energy compare_pcm_pyscf.py builds)
+        # is not the derivative of the robust-fit energy compare_pcm_pyscf.py builds)
         for m, model, df in itertools.product(["water", "acetate", "ch3sh+"], ["cpcm", "iefpcm"], [False, True]):
             out.append(dict(mol=m, method="wb97x-d3bj", model=model, eps=7.4257, df=df, grad=not df))
         # DF J/K

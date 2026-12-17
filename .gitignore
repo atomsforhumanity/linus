@@ -20,3 +20,8 @@ dist/
 .ruff_cache/
 .pytest_cache/
 .DS_Store
+
+# the documentation site (afh-docs writes .afh-docs/ and docs/schemas/ before each build)
+.afh-docs/
+docs/schemas/
+site/

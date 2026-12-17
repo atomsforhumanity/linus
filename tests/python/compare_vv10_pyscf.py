@@ -11,7 +11,7 @@ level (default 1 here, set in both programs; PySCF 2.15's own default is 3; linu
 --no-grid-response (then PySCF's default gradient, and linus grid_response = false).
 
 --df: J and K fitted with one auxiliary basis; for range-separated functionals PySCF's DF get_jk
-is replaced by the wK scheme linus uses (compare_rsh_pyscf.wk_get_jk). Gradients with --df are
+is replaced by the robust long-range fit linus uses (common.robust_get_jk). Gradients with --df are
 compared only for functionals without exact exchange (B97M-V), where PySCF's DF gradient is
 plain RI-J.
 
@@ -25,7 +25,7 @@ import numpy as np
 from pyscf import dft, lib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from common import EXAMPLES, cached, elements, mol_key, pyscf_basis, pyscf_mol, wk_get_jk  # noqa: E402
+from common import EXAMPLES, cached, elements, mol_key, pyscf_basis, pyscf_mol, robust_get_jk  # noqa: E402
 
 
 def main():
@@ -65,7 +65,7 @@ def main():
         if a.df:
             mf = mf.density_fit(auxbasis=auxbasis)
             if hybrid:
-                mf = wk_get_jk(mf, auxbasis)
+                mf = robust_get_jk(mf, auxbasis)
         t0 = time.perf_counter()
         e = mf.kernel()
         assert mf.converged
@@ -81,7 +81,8 @@ def main():
 
     # LINUS_PYSCF_CACHE=<dir>: reuse a stored PySCF reference (pyscf_ref_cache.py)
     ref, hit = cached(__file__, dict(mol=mol_key(mol), xc=a.method, grid=a.grid, nlc_level=a.nlc_level, gconv=a.pyscf_gconv, df=a.df,
-                                     aux=auxbasis, grad=want_grad, grid_response=not a.no_grid_response), pyscf_ref)
+                                     aux=auxbasis, grad=want_grad, grid_response=not a.no_grid_response,
+                                     lr_fit="robust" if a.df and hybrid else None), pyscf_ref)
     e, enlc = ref["e"], ref["enlc"]
     res = {"xyz": pathlib.Path(a.xyz).name, "basis": a.basis, "method": a.method, "mult": a.mult, "charge": a.charge,
            "jk": "df" if a.df else "exact", "grid": a.grid, "nlc_level": a.nlc_level, "grid_response": not a.no_grid_response,

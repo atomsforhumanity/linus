@@ -49,7 +49,7 @@ fnmatch patterns on case ids (`--cases`); deep checks are the per-feature script
 `tests/python/` (run with `.refenv/bin/python`) and `reference/checks/`; Rust tests run with
 `cargo test --release --workspace`. Commits are the last ones that touched the results file
 (short hashes on main). "Matrix" means the PySCF/Psi4/ORCA matrix of this directory, which is
-regenerated at the definitive commit; the per-merge `--quick` subset reruns linus on 22 of its
+regenerated at the definitive commit; the per-merge `--quick` subset reruns linus on 24 of its
 cases against the stored references.
 
 | feature | `validate.py` cases | deep checks | Rust tests | benchmarks, studies | latest results (commit) | status |
@@ -59,7 +59,7 @@ cases against the stored references.
 | RI-JK (`jk df`) | `*.df` | `compare_df_pyscf.py`, `compare_df_psi4.py`, `compare_hess_pyscf.py ... df` | `two_electron/df/gradient.rs`, `two_electron/df/hessian.rs` | the benchmark matrix (bench/README.md), `bench/ri_hess_scaling.py` |  | matrix (PySCF exact; Psi4 DF gradients explained) |
 | RIJ + COSX (`jk rij_snk`) | none (the programs' seminumerical K grids differ) | | `crates/linus/tests/cosx_scf.rs`, `two_electron/cosx/gradient.rs`, `two_electron/cosx/rij_cosx.rs`, `crates/linus/tests/solvent_combinations.rs` (with PCM) | `bench/cosx_scf_bench.py` |  | finite differences and RI-JK agreement; ORCA RIJCOSX comparison in the bench results |
 | range-separated hybrids, exact (wB97X, wB97X-D3BJ, CAM-B3LYP, wB97M) | `*.wb97x.*.exact*` `*.wb97x-d3bj.*.exact` `*.cam-b3lyp.*.exact` `nh3+.wb97x.*` | `compare_rsh_pyscf.py`, `compare_hess_pyscf.py` | `crates/linus/tests/range_separated.rs`, `derivatives/hessian.rs` `range_separated_matches_finite_differences` | `bench/rsh_bench.py`, `bench/rsh_hess_bench.sh` |  | vs PySCF exact and in the matrix; PySCF-only `nh3+.wb97x` |
-| range-separated hybrids, RI (wK long-range fit) | `ch3sh.wb97x.def2-svp.df.wk`; `*.wb97x*.df` `*.cam-b3lyp.*.df` (other fits: `rsh-ri-fitting`) | `compare_rsh_pyscf.py --df` | `two_electron/df/hessian.rs` `range_separated_terms_match_finite_differences`, `crates/linus/tests/range_separated.rs` | `bench/rsh_hess_bench.sh` |  | exact vs PySCF patched to wK (PySCF-only case); other programs' fits differ by design |
+| range-separated hybrids, RI (robust long-range fit) | `ch3sh.wb97x.def2-svp.df.robust`; `*.wb97x*.df` `*.cam-b3lyp.*.df` (other fits: `rsh-ri-fitting`) | `compare_rsh_pyscf.py --df`, `fd_grad_linus.py`, `fd_hess_linus.py` | `two_electron/df/hessian.rs` `range_separated_terms_match_finite_differences`, `linus-jk` `df::tests::robust_long_range_fit`, `crates/linus/tests/range_separated.rs` | `bench/rsh_hess_bench.sh` |  | exact vs PySCF patched to the robust fit (PySCF-only case); other programs' fits differ by design |
 | VV10 (wB97M-V, wB97X-V, B97M-V) | `*.wb97m-v.*` | `compare_vv10_pyscf.py`, `compare_vv10_psi4.py`, `reference/checks/pyscf_vv10_grad_fd.py` | `xc/vv10.rs`, `crates/linus/tests/solvent_combinations.rs` (with PCM) | `bench/vv10_bench.py` |  | energies and gradients vs PySCF and Psi4 (PySCF-only matrix cases); RKS Hessians vs PySCF (water wB97M-V, B97M-V: PySCF's VV10 Fock derivative patched to the fixed grid of its other terms, `run_ref.pyscf_vv10_hessian_fixed_grid`; PySCF has no UKS NLC Hessian); the CPKS kernel and Hessian terms against finite differences in `xc/vv10_resp.rs` |
 | effective core potentials (def2, Rb-Rn) | `hi.*` `ch3i.*` `ch2i.*` `agcl.*` `ptcl4--.*` `au2*` `cscl.*` `pdcl2ph3.*` | `ecp_pyscf_check.py`, `ecp_psi4_check.py`, `ecp_scf_check.py`, `ecp_fd_grad.py` | `linus-ints` ECP tests, `crates/linus/tests/ecp_derivatives.rs` (RI and open-shell Hessians) | the benchmark matrix (pdcl2pme2ph2; bench/README.md) |  | matrix (Psi4 and ORCA ECP integral accuracy explained); RI Hessian vs PySCF (`ch3i.hf.def2-svp.df`) |
 | PCM: C-PCM, IEF-PCM, COSMO, SS(V)PE (`pyscf` and `orca` presets) | `*.cpcm-*` `*.iefpcm-*` | `compare_pcm_pyscf.py` (all four models, `--grad`, `--hess`, `--df`), `compare_pcm_ecp_pyscf.py` | `solvent` unit tests, `crates/linus/tests/solvent_combinations.rs` | `bench/pcm_validate.py`, `bench/pcm_orca_compare.py`, `bench/pcm_psi4_compare.py`, `bench/pcm_bench.py` |  | vs PySCF exact (all models; COSMO and SS(V)PE in the deep checks only); `orca` preset vs ORCA 3e-8 Eh; Psi4 at the model level |
@@ -100,7 +100,7 @@ Each case is run at its highest derivative: Hessians and harmonic frequencies fo
 gradient for the def2-TZVP DFT cases other than CH3SH B3LYP, ClCNH+ with dispersion, r2SCAN
 CH3SH and the la18 DFT cases (the reference DFT Hessians are the expensive part). Open-shell
 (UHF/UKS) Hessians and frequencies are compared like the closed-shell ones. The case id is
-`<molecule>.<method>[-<disp>].<basis>[-cart].<exact|df>[.<pcm model>-<solvent>][.wk]`.
+`<molecule>.<method>[-<disp>].<basis>[-cart].<exact|df>[.<pcm model>-<solvent>][.robust]`.
 
 **PySCF-only cases** (`refs="pyscf"` in `validate.py`; Psi4 and ORCA cells read `n/a`): features
 whose Psi4 and ORCA counterparts this harness does not set up, and feature combinations. Every
@@ -115,7 +115,7 @@ cell is linus vs PySCF on the same grid at the exact tolerances.
 | `ch3i.hf.def2-svp.exact.cpcm-water` | C-PCM with an ECP atom (I, ECP28MWB), gradient |
 | `nh3.wb97m-v.def2-svp.exact`, `nh3+.wb97m-v.def2-svp.exact` | VV10 (wB97M-V), RKS and UKS, gradients with grid response; VV10 on PySCF's level-3 `nlcgrids` in both |
 | `nh3+.wb97x.def2-svp.exact` | range-separated UKS Hessian and frequencies |
-| `ch3sh.wb97x.def2-svp.df.wk` | RI range-separated exchange against PySCF patched to the wK fit linus uses (`run_ref.py --wk`; energy and dipole: PySCF's DF gradient fits the long-range exchange with the erf metric) |
+| `ch3sh.wb97x.def2-svp.df.robust` | RI range-separated exchange against PySCF patched to the robust long-range fit linus uses (`run_ref.py --robust`; energy and dipole: PySCF's DF gradient fits the long-range exchange with the erf metric) |
 | `ch3i.hf.def2-svp.df` | ECP with an RI Hessian (PySCF's DF Hessian with full auxiliary-basis response) |
 
 Implicit solvent is linus's `pyscf` PCM preset against PySCF's `pyscf.solvent.pcm`/`smd` (modified
@@ -398,10 +398,16 @@ None of them is a linus difference.
     and Psi4 gradients agree to 6e-11 at the reference and at displaced geometries; Psi4
     displaces along mass-weighted SALCs, linus-fd along Cartesians, so the FD Hessians differ
     by 6-9e-4.
-12. **Range-separated hybrids with RI-JK** (`rsh-ri-fitting`): the three programs fit the
-    long-range exchange differently with the same auxiliary basis. CAM-B3LYP CH3SH/def2-SVP:
+12. **Range-separated hybrids with RI-JK** (`rsh-ri-fitting`): linus and the three programs fit
+    the long-range exchange differently with the same auxiliary basis. linus uses the robust fit
+    (fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit) with Coulomb-metric coefficients (error
+    second order in the fitting residual), PySCF the erf metric, Psi4 the mixed wK fit
+    1/2 [(fit|erf|exact) + (exact|erf|fit)] (first order), ORCA its own RIJK. wB97X CH3SH/def2-SVP
+    on matched grids: linus-PySCF 3.9e-7 Eh, linus-Psi4 7.7e-6, PySCF-Psi4 8.1e-6 (before 0.1.7,
+    when linus used the mixed fit: linus-PySCF 8.1e-6, linus-Psi4 9.5e-9). CAM-B3LYP:
     PySCF-Psi4 1.9e-6 Eh on the same unpruned grid (exact integrals: 6e-10), PySCF-ORCA 3.6e-6,
-    Psi4-ORCA 1.7e-6 (exact: 2e-9, 4e-9). A linus RI result can match one program's fit at most.
+    Psi4-ORCA 1.7e-6 (exact: 2e-9, 4e-9). PySCF patched to the robust fit
+    (`ch3sh.wb97x.def2-svp.df.robust`, in `--quick`) gives linus's energy to 2e-12 Eh.
     ORCA 6.0.0 also refuses range-separated RIJK gradients (energy and `NumGrad` instead).
 13. **Psi4's ECP integrals** (`psi4-ecp-integrals`): Psi4 1.11 (libecpint) is less accurate
     than libcint (PySCF) and linus, which agree with each other to ~1e-14 relative. The
@@ -487,7 +493,7 @@ linus, PySCF level-9 grid:
 ## How to add a row
 
 1. Add a `Case(...)` to `_cases()` in `validate.py` (molecule from `MOLECULES`, method from
-   `run_ref.FUNCTIONALS`, basis, `calc`, `jk`, `cart`, `disp`, `solvent`, `wk`, `refs`;
+   `run_ref.FUNCTIONALS`, basis, `calc`, `jk`, `cart`, `disp`, `solvent`, `robust`, `refs`;
    `quick=True` puts it in the per-merge subset). A new molecule goes into `MOLECULES` (xyz path, charge, multiplicity).
    A new functional needs its PySCF / Psi4 / ORCA names in `run_ref.FUNCTIONALS`, and a
    check that they mean the same functional (compare the references with each other first).
@@ -506,13 +512,13 @@ the other cases keep their spec hashes.
 D3(BJ) gradient through `NumGrad`) and the open-shell Hessian rows (NH3+ UHF/UKS: PySCF analytic,
 Psi4 analytic HF/LDA or FD, ORCA analytic and `NumFreq`) ran their references before linus had
 these features; linus now computes them, and the committed `results.json` (2026-11-08) compares
-them. Psi4's wK carries ~1e-9 Eh of fitting round-off and libcint's erfc integrals a
-~1e-12 floor, so expect L-S near 1e-9 Eh for the range-separated rows; wB97X's grid sensitivity
+them. With `jk: "df"` linus's robust long-range fit differs from Psi4's wK by ~1e-5 Eh
+(explained `rsh-ri-fitting`); with exact integrals libcint's erfc integrals set a ~1e-12 floor; wB97X's grid sensitivity
 (explanation 5) only affects the cross-grid columns. `run_linus` still falls back to the gradient
 when linus answers "not implemented" for a Hessian.
 
 **Per-merge regression check:** `.refenv/bin/python reference/validate.py --quick
-[--linus-bin PATH]` reruns linus on the quick cases (22, every feature, ECPs and C-PCM included) against the
+[--linus-bin PATH]` reruns linus on the quick cases (24, every feature, ECPs, C-PCM and the RI range-separated fit included) against the
 stored references (`--refs none` is implied), writes its linus runs and the quick cases'
 `results.json` to `reference/out/validation/quick/` (git-ignored; nothing tracked changes, so it
 is safe in any checkout), prints the matrix and exits 1 if any cell fails without explanation:

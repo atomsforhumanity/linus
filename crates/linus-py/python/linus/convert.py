@@ -27,6 +27,7 @@ from collections.abc import Sequence
 from typing import Any, NamedTuple
 
 import numpy as np
+import numpy.typing as npt
 from qcdata import (
     PYSCF_CONVENTION,
     BasisSet,
@@ -180,7 +181,7 @@ def to_pyscf(structure: Structure, wavefunction: Wavefunction) -> PyscfOrbitals:
 
     if orbitals.restricted:
         return PyscfOrbitals(mol, conv(ca), ea, oa + ob)
-    e = None if ea is None else np.stack([ea, eb])
+    e = None if ea is None or eb is None else np.stack([ea, eb])
     return PyscfOrbitals(mol, np.stack([conv(ca), conv(cb)]), e, np.stack([oa, ob]))
 
 
@@ -221,7 +222,7 @@ def from_pyscf_mol(mol: Any, name: str | None = None) -> tuple[Structure, BasisS
     return structure, basis
 
 
-def from_pyscf(mol: Any, mo_coeff: Any, mo_energy: Any, mo_occ: Any,
+def from_pyscf(mol: Any, mo_coeff: npt.ArrayLike, mo_energy: npt.ArrayLike, mo_occ: npt.ArrayLike,
                name: str | None = None) -> tuple[Structure, Wavefunction]:
     """Structure and wavefunction (canonical orbitals with their basis set) from PySCF's `mol`,
     `mo_coeff`, `mo_energy`, `mo_occ` (restricted: 2-D `mo_coeff`; unrestricted: a pair).

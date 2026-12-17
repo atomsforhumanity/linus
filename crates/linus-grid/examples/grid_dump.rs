@@ -1,7 +1,7 @@
 //! Dump a molecular grid to a raw binary file for external checks.
 //!
 //! usage: grid_dump <molecule.xyz (Angstrom)> <preset> <out.bin>
-//!   preset: pyscf:<0-9> | psi4 | orca:<1-3> | orca-guess:<1-3> | linus:<1-4> | json:<spec.json>
+//!   preset: pyscf:<0-9> | psi4 | orca:<1-3> | orca-guess:<1-3> | linus:<1-5> | json:<spec.json>
 //! Output: little-endian f64 array of shape (npoints, 6): x, y, z, w, atom, w_atomic (bohr).
 //! Coordinates are converted with PySCF's Bohr radius (linus-core's `BOHR_ANGSTROM_PYSCF`).
 

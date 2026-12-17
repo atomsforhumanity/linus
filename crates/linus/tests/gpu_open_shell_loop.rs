@@ -282,7 +282,7 @@ fn negative_probe_continues_on_the_host_loop() {
     );
 }
 
-/// Triplet O3, B3LYP/def2-SVP at the default settings on the device loop, from the SAD guess as
+/// Triplet O3, B3LYP/def2-SVP on PySCF's grid level 3 (the CPU test's settings) on the device loop, from the SAD guess as
 /// it is and from four last-bit flips of it (tests/scf_robustness.rs,
 /// `o3_reaches_the_minimum_whatever_the_last_bits`, on the CPU): the device's probe searches every
 /// irrep of the C2v saddle, so every SCF ends at the symmetry-broken minimum whatever the device's
@@ -297,7 +297,8 @@ fn o3_device_loop_reaches_the_minimum_whatever_the_last_bits() {
         3,
     )
     .unwrap();
-    let opts = json!({"method": "b3lyp", "basis": "def2-svp"});
+    // the CPU test's grid: its expected energy is the minimum on that grid (the default changed in 0.1.6)
+    let opts = json!({"method": "b3lyp", "basis": "def2-svp", "grid": "pyscf:3"});
     for seed in 0..=4u64 {
         let Some(mut c) = calc(&o3, &opts, "device") else {
             return;

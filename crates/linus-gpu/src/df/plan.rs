@@ -150,6 +150,17 @@ pub fn setup_bytes(sizes: &DfSizes) -> usize {
     8 * (naux * naux + batch_rows(naux, sizes.rows.max_pair_rows) * naux)
 }
 
+/// Columns per product of the robust long-range correction with host-stored B (its rows
+/// staged on the device).
+pub const LR_CHUNK: usize = 1024;
+
+/// Device bytes the robust long-range fit's correction holds during a B^omega build beside the
+/// build's own: Omega (and, with the Ozaki fit, its slices, at most 8 bytes an element) and the
+/// staging of host-stored B rows.
+pub fn lr_fix_bytes(naux: usize) -> usize {
+    16 * naux * naux + 8 * naux * LR_CHUNK + (1 << 20)
+}
+
 /// The seconds per build a device-resident DF tensor with K blocks of `nq` auxiliary functions
 /// costs beyond the automatic block `nq_auto` (`naux` auxiliary functions).
 pub fn shrunk_seconds(naux: usize, nq_auto: usize, nq: usize) -> f64 {

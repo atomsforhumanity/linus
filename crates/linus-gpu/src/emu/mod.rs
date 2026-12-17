@@ -57,6 +57,29 @@ pub fn diagonal(g: usize, sa: usize, sb: usize) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// The most columns of a product whose neighbouring diagonals run in pairs (`Ozaki::pair_max_n`'s
+/// default).
+pub const PAIR_MAX_N: usize = 192;
+
+/// Device bytes of the workspace `Ozaki::dgemm_at` holds for an (m x k) by (k x n) product in
+/// `slices` slices: both operands sliced, the partial products (one INT32 m x n per group of a
+/// diagonal) and, for at most [`PAIR_MAX_N`] columns, the paired diagonals' window. It is held
+/// in its own allocations (not a grant's), so an engine's plan leaves it free.
+pub fn dgemm_work_bytes(m: usize, n: usize, k: usize, slices: usize) -> usize {
+    let pad = |r: usize| r.div_ceil(ROW_ALIGN).max(1) * ROW_ALIGN;
+    let kp = k.div_ceil(K_ALIGN).max(1) * K_ALIGN;
+    let sliced = |r: usize| pad(r) * (slices * kp + 4);
+    let np: usize = (0..slices)
+        .map(|g| groups(&diagonal(g, slices, slices), k).len())
+        .sum();
+    let window = if n <= PAIR_MAX_N {
+        2 * n * slices * kp
+    } else {
+        0
+    };
+    sliced(m) + sliced(n) + 4 * np * pad(m) * n + window + 8 * m.max(n) + 4 * np
+}
+
 /// Groups of products of a diagonal that one INT32 accumulator holds exactly for an inner
 /// dimension `k`: at most `INT32_TERMS / k` products each (at least one; `k` itself must not
 /// exceed `INT32_TERMS`).
@@ -323,7 +346,7 @@ mod device {
             let src = MODULE.source();
             let k = |e: &str| gpu.kernel(MODULE.name, &src, e);
             Ok(Ozaki {
-                pair_max_n: 192,
+                pair_max_n: PAIR_MAX_N,
                 blas: Blas::new(gpu)?,
                 kernels: Kernels {
                     window: k("emu_window")?,

@@ -10,12 +10,13 @@ linus -> PySCF functional: wb97x -> wb97x; cam-b3lyp -> cam-b3lyp; HYB_GGA_XC_LC
 HYB_GGA_XC_LC_WPBE; wb97x-d3bj -> wb97x-v with nlc off (linus's dispersion energy and
 gradient are removed before comparing); wb97m-d3bj -> wb97m-v with nlc off.
 
---df: PySCF's own DF fits K_LR with the erf metric (P|erf|Q); linus uses Psi4's wK scheme
-(Coulomb metric, K_LR = sym[(ml|P) V^-1 (P|erf|ns)] D_ls). The reference therefore replaces
-PySCF's DF get_jk for omega requests by wK built from PySCF integrals (int3c2e with and
-without mol.with_range_coulomb, int2c2e). Gradients are compared only for exact integrals
-(PySCF's DF gradient is the erf-metric scheme); the DF energy line also reports PySCF's
-native erf-metric energy for information.
+--df: PySCF's own DF fits K_LR with the erf metric (P|erf|Q); linus uses the robust fit with
+the Coulomb-metric coefficients, (fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit). The
+reference therefore replaces PySCF's DF get_jk for omega requests by that fit built from PySCF
+integrals (common.robust_get_jk: int3c2e and int2c2e with and without mol.with_range_coulomb).
+Gradients are compared only for exact integrals (PySCF's DF gradient is the erf-metric
+scheme); the DF energy line also reports PySCF's native erf-metric energy for information
+(both fits are second order in the fitting residual: they differ by ~1e-6 Eh at most).
 PySCF results are cached with LINUS_PYSCF_CACHE=<dir> (common.cached, pyscf_ref_cache.py).
 Prints one JSON line.
 """
@@ -25,7 +26,7 @@ import numpy as np
 from pyscf import dft, lib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from common import EXAMPLES, cached, elements, mol_key, pyscf_basis, pyscf_mol, pyscf_xc, wk_get_jk  # noqa: E402,F401  (wk_get_jk: imported from here by others)
+from common import EXAMPLES, cached, elements, mol_key, pyscf_basis, pyscf_mol, pyscf_xc, robust_get_jk  # noqa: E402
 
 
 def main():
@@ -60,7 +61,7 @@ def main():
         if a.df:
             mf = mf.density_fit(auxbasis=auxbasis)
             if not native_df:
-                mf = wk_get_jk(mf, auxbasis)
+                mf = robust_get_jk(mf, auxbasis)
         return mf
 
     def pyscf_ref():
@@ -77,10 +78,10 @@ def main():
 
     # LINUS_PYSCF_CACHE=<dir>: reuse a stored PySCF reference (pyscf_ref_cache.py)
     ref, hit = cached(__file__, dict(mol=mol_key(mol), pxc=pxc, no_nlc=no_nlc, grid=3, gconv=a.pyscf_gconv, df=a.df, aux=auxbasis,
-                                     energy_only=a.energy_only), pyscf_ref)
+                                     energy_only=a.energy_only, lr_fit="robust" if a.df else None), pyscf_ref)
     e = ref["e"]
     res = {"xyz": pathlib.Path(a.xyz).name, "basis": a.basis, "method": a.method, "pyscf_xc": pxc, "mult": a.mult,
-           "jk": "df-wK" if a.df else "exact", "e_pyscf": e}
+           "jk": "df-robust" if a.df else "exact", "e_pyscf": e}
     if a.df:
         res["e_pyscf_native_df_erf_metric"] = ref["e_native_df"]
     grad = ref.get("grad")

@@ -173,15 +173,12 @@ impl CalcContext {
 /// the metric (naux^2 values), and for a derivative's hand-off the page-locked copies of the
 /// records and the metric. The kept pairs are the layout's (`linus_ints::eri3c::df_kept_pairs`
 /// at the density-fitting pair threshold).
-pub(crate) fn df_host_bytes(cx: &CalcContext, aux: &BasisSet, purpose: Purpose) -> usize {
-    use linus_gpu::kernels::eri3c_class::ClassShape;
-    use linus_ints::core::hermite::nherm;
-    use linus_ints::DerivOrder;
-    let qmax = linus_ints::eri3c::Aux3c::new(aux).qmax;
-    let cut = linus_ints::eri3c::DfThresholds::default().pair;
-    let pairs = cx.integrals.pairs(&cx.basis, DerivOrder::Zero);
-    let kept = linus_ints::eri3c::df_kept_pairs(&pairs, qmax, cut);
-    let rows = linus_ints::eri3c::DfRows::new(&cx.basis, &pairs, &kept);
+pub(crate) fn df_host_bytes(
+    cx: &CalcContext,
+    name: &str,
+    aux: &BasisSet,
+    purpose: Purpose,
+) -> usize {
     let on = |k| cx.placement(k) == Some(crate::driver::backend::Placement::Device);
     let mut kinds = vec![Eri3cKind::Integrals];
     if CalcContext::keeps_handoff(purpose) && on(Family::GradientJk) {
@@ -193,19 +190,50 @@ pub(crate) fn df_host_bytes(cx: &CalcContext, aux: &BasisSet, purpose: Purpose) 
         }
         kinds.push(Eri3cKind::Hessian);
     }
+    let r = df_records(cx, name, aux, &kinds);
+    let metric = 8 * aux.nbf * aux.nbf;
+    let packed: usize = r.records.iter().sum();
+    let staged = if kinds.len() > 1 { packed + metric } else { 0 };
+    12 * r.rows.nx + r.expansions + packed + metric + staged
+}
+
+/// The sizes of the SCF's density-fitting data for the auxiliary basis `aux` ([`df_host_bytes`]'s
+/// counts): the kept pairs' rows, their Hermite expansions and primitive data, and the packed
+/// records of each of `kinds` (bytes).
+pub(crate) struct DfRecords {
+    pub rows: linus_ints::eri3c::DfRows,
+    pub expansions: usize,
+    pub records: Vec<usize>,
+}
+
+/// [`DfRecords`] of the kept pairs of the auxiliary basis `name` (`aux`; the context's
+/// `df_kept`: `linus_ints::eri3c::df_kept_pairs` at the density-fitting pair threshold) for
+/// `kinds`.
+pub(crate) fn df_records(
+    cx: &CalcContext,
+    name: &str,
+    aux: &BasisSet,
+    kinds: &[Eri3cKind],
+) -> DfRecords {
+    use linus_gpu::kernels::eri3c_class::ClassShape;
+    use linus_ints::core::hermite::nherm;
+    use linus_ints::DerivOrder;
+    let pairs = cx.integrals.pairs(&cx.basis, DerivOrder::Zero);
+    let df_kept = cx.integrals.df_kept(name, &cx.basis, aux);
+    let (kept, rows) = (&df_kept.kept, df_kept.rows);
     // each kind's record length per primitive, by class (la >= lb)
     let rec: Vec<Vec<usize>> = kinds
         .iter()
         .map(|&k| {
             (0..=4)
                 .flat_map(|la| (0..=la).map(move |lb| (la, lb)))
-                .map(|(la, lb)| ClassShape::new(la, lb, 0, k).rec)
+                .map(|(la, lb)| ClassShape::record_len(la, lb, k))
                 .collect()
         })
         .collect();
     let cidx = |la: usize, lb: usize| la * (la + 1) / 2 + lb;
     let (mut expansions, mut records) = (0usize, vec![0usize; kinds.len()]);
-    for &i in &kept {
+    for &i in kept {
         let p = pairs.pair(i);
         let (la, lb) = (cx.basis.shells[p.sa].l, cx.basis.shells[p.sb].l);
         let (l1, l2) = (la.max(lb), la.min(lb));
@@ -219,8 +247,9 @@ pub(crate) fn df_host_bytes(cx: &CalcContext, aux: &BasisSet, purpose: Purpose) 
             *r += 8 * p.nprim * k[cidx(l1, l2)] + 4 + 32 + 8;
         }
     }
-    let metric = 8 * aux.nbf * aux.nbf;
-    let packed: usize = records.iter().sum();
-    let staged = if kinds.len() > 1 { packed + metric } else { 0 };
-    12 * rows.nx + expansions + packed + metric + staged
+    DfRecords {
+        rows,
+        expansions,
+        records,
+    }
 }

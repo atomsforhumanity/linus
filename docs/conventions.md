@@ -2,7 +2,7 @@
 
 The names, units and layouts linus uses everywhere: in the command line and its JSON, the
 Python package, qcdata results and the Rust code. [cli.md](cli.md) lists the settings and the
-result keys; [ARCHITECTURE.md](../ARCHITECTURE.md) maps the concepts onto the code.
+result keys; [ARCHITECTURE.md](https://github.com/atomsforhumanity/linus/blob/main/ARCHITECTURE.md) maps the concepts onto the code.
 
 ## Units
 
@@ -156,7 +156,7 @@ One name per concept, in the Rust code, Python, the JSON and the documentation.
 | vibrations | the `hessian` calctype carries the analysis (no separate frequencies calctype); the settings group `freq`, `FrequencyOptions`, `VibrationalAnalysis`, `Thermochemistry` (a result's `thermochemistry` is a list, one per temperature); result fields as qcdata's (`normal_modes_cartesian`, `point_group`, `zero_point_energy`) | a `frequencies` calctype, `FrequencyResult`, `FreqOptions`, `FreqResult`, `VibAnalysis`, `zpe`, `modes_cartesian` |
 | one SCF at one geometry, handed to its derivatives | `GroundState` (Rust; with `ScfSetup`: what the SCF was set up with) | "the last SCF" as session state |
 | the state carried from one SCF of a task to the next | `Lineage` (the warm start, the probes' state) | |
-| the symmetry the stability searches run in | the converged state's abelian point group (D2h and its subgroups; `symmetry` in the records) and its irreps (`irrep`: the Mulliken symbol, `irrep_index`): linus-base's `symmetry::abelian::AbelianGroup` and `symmetry::ao::AoGroup` (the group on a basis set's functions), linus-scf's `stability::PairSymmetry` (the group on a converged state's orbital rotations) and `stability::Starts` (one start per irrep) | "symmetry block", "point group" for the abelian subgroup |
+| the symmetry the stability searches run in | the converged state's abelian point group (D2h and its subgroups; `symmetry` in the records) and its irreps (`irrep`: the Mulliken symbol, `irrep_index`), and at a restricted solution of an unrestricted calculation the exchange of alpha and beta (`spin_block`: `internal` or `external` within an irrep): linus-base's `symmetry::abelian::AbelianGroup` and `symmetry::ao::AoGroup` (the group on a basis set's functions), linus-scf's `stability::PairSymmetry` (the group on a converged state's orbital rotations) and `stability::Starts` (one start per irrep) | "symmetry block", "point group" for the abelian subgroup |
 | the setups of one geometry shared by its phases | `IntegralContext` (pair sets, S, XC integrators, auxiliary basis sets, Coulomb metrics) | per-phase rebuilds |
 | the device state the phases of one geometry hand on | `DeviceSession` (the GPU provider's, `backend::gpu::session`) | "hand-off" for the whole of it |
 | a session (Rust): one molecule, model and settings at many geometries | `Session` (its engine, the lineages, the request running; `linus::Session`, Python's `linus.Session` over it) | `Calculator` |

@@ -91,12 +91,12 @@ job that saves depends on how much of it is XC (most on small molecules and def2
 large def2-TZVP RI-JK jobs, where exchange dominates). The price is a larger grid error,
 above all in gradients (113-atom TS: 1.1e-3 Eh/bohr against 1.0e-4 for `linus:3`). Use it
 when throughput matters more than the last few hundredths of a kcal/mol: screening many
-conformers, single points that only feed relative energies, or loose optimizations; prefer
-`linus:4` for tight geometry optimizations and references.
+conformers, single points that only feed relative energies, or loose optimizations; for tight
+geometry optimizations use `linus:4` or `linus:5` ([below](#when-to-switch-to-linus4-or-linus5-for-accuracy)).
 
 ```
-linus mol.xyz --method b3lyp --basis def2-tzvp --grid linus:2          # CLI
-ProgramInput(..., model={"method": "b3lyp", "basis": "def2-tzvp"}, keywords={"grid": "linus:2"})   # Python
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --grid linus:2          # CLI
+ProgramInput(..., model={"method": "wb97x-d3bj", "basis": "def2-tzvp"}, keywords={"grid": "linus:2"})   # Python
 ```
 
 **Earlier measurements** (2026-11-07), L-lactide (18 atoms), error against PySCF level 7, B3LYP:
@@ -109,6 +109,71 @@ ProgramInput(..., model={"method": "b3lyp", "basis": "def2-tzvp"}, keywords={"gr
 | `linus:4` | 362k | +0.5 / +0.1 | 6.3e-6 / 1.1e-5 |
 | Psi4 default (`psi4`) | — | −5.4 / +2.9 | 4.1e-5 / 4.6e-5 |
 | `orca:2` (ORCA 6.0.0 DefGrid2) | 86k | +3.9 / +10.9 | — |
+
+## When to switch to `linus:4` or `linus:5` for accuracy
+
+A geometry optimization stops when the largest gradient component falls below its threshold,
+so the grid's gradient error has to stay well below that threshold. The errors of the default
+`linus:3`, about 1e-4 Eh/bohr (table below), suit the usual default thresholds (4.5e-4 Eh/bohr in
+Gaussian and geomeTRIC, 3e-4 in ORCA). Tighter work needs more points:
+
+- **`linus:5` for tight geometry optimizations whose gradient threshold is below about 2e-5
+  Eh/bohr** (for example 1.5e-5, the tight criteria of Gaussian and geomeTRIC). Its worst error in
+  the table is 4.7e-6 Eh/bohr with B3LYP and 2.0e-5 with r2SCAN, where `linus:4` reaches 2.5e-5
+  and 4.0e-5. It costs about 2.8 times `linus:3`'s time with B3LYP and 3.4 times with r2SCAN.
+- **`linus:4` or finer for meta-GGAs on transition-metal complexes.** r2SCAN's errors are larger
+  than B3LYP's on every grid of the table, and most on the Fe complex: 2.7e-4 Eh/bohr on `linus:3`
+  against B3LYP's 3.7e-5. `linus:4` brings it to 1.8e-5; it costs about 1.7 times `linus:3`'s
+  time with r2SCAN.
+- **The default stays `linus:3`.** Hessians and frequencies were tuned on it (above), it serves
+  the usual optimization thresholds, and `linus:5` costs about three times as much.
+
+```
+linus mol.xyz --method r2scan-d4 --basis def2-svp --grid linus:5 --grad    # CLI
+ProgramInput(..., calctype="gradient", model={"method": "r2scan-d4", "basis": "def2-svp"}, keywords={"grid": "linus:5"})   # Python
+```
+
+**Accuracy.** The largest per-atom gradient error of each molecule (the norm of g − g_ref on
+its worst atom), median and worst over 8 molecules of 11 to 27 atoms: four transition states of
+organic reactions, an Fe complex, a Pd complex (an anion), an organoiodine thioether and a
+drug-like molecule; def2-SVP, `scf.convergence: "extreme"`. Time is the gradient job's wall time
+relative to `linus:3` (8 threads on one 8-core CCD of a Zen 5 workstation, median over the
+molecules; the `linus:3` jobs took 1.1 to 26 s).
+The references are gradients on unpruned 250 × 2702 Becke grids (250 radial shells and 2702
+Lebedev points on every atom, Becke partitioning), checked against unpruned 200 × 2030 grids, with
+which they agree within 4e-7 Eh/bohr with B3LYP and 6.3e-6 with r2SCAN.
+
+| Grid | B3LYP-D3BJ median / worst (Eh/bohr) | time | r2SCAN-D4 median / worst (Eh/bohr) | time |
+|---|---|---|---|---|
+| `linus:3` (default) | 8.1e-05 / 1.1e-04 | 1.0× | 1.1e-04 / 2.7e-04 | 1.0× |
+| `linus:4` | 1.3e-05 / 2.5e-05 | 1.5× | 2.7e-05 / 4.0e-05 | 1.7× |
+| `linus:5` | 2.9e-06 / 4.7e-06 | 2.8× | 8.3e-06 / 2.0e-05 | 3.4× |
+| `pyscf:6` | 3.2e-06 / 1.7e-05 | 2.5× | 1.1e-05 / 1.3e-04 | 3.3× |
+| `pyscf:7` | 1.5e-06 / 1.9e-05 | 3.2× | 6.1e-06 / 1.3e-04 | 4.4× |
+
+PySCF's levels 6 and 7 match `linus:5` on most molecules, and level 6 costs a little less (2.5
+against 2.8 times `linus:3` with B3LYP), but not on the Fe complex: there their errors (1.7e-5 to
+1.9e-5 with B3LYP, 1.3e-4 with r2SCAN) are those of level 5 (1.7e-5 and 1.5e-4), an error of
+their NWChem pruning that higher levels do not remove. `linus:5` is therefore `linus:4`'s scheme
+with more points, whose worst case shrinks with its median. With r2SCAN its worst error is still
+2.0e-5 (on the drug-like molecule), so for meta-GGAs a threshold much below that is within the
+grid's noise even on `linus:5`.
+
+**The linus presets.** All five share one scheme: Treutler–Ahlrichs radial grids, five pruning
+regions bounded at NWChem's fractions of the Bragg radius, SSF partitioning with Treutler's size
+adjustment (at `linus:3` only for the pairs of H with an atom beyond neon), and weights below
+1e-15 dropped. They differ in their sizes: the radial shells per row of the periodic table, the
+Lebedev set of the valence region (H–He / the other elements), the Lebedev sets of the five
+regions from the nucleus outward (capped at the element's valence set), and so the points on
+L-lactide (18 atoms):
+
+| Preset | radial shells H–He / Li–Ne / Na–Ar / K–Kr / Rb–Xe / Cs– | valence Lebedev set | regions | L-lactide points |
+|---|---|---|---|---|
+| `linus:1` | 35 / 40 / 45 / 55 / 60 / 65 | 110 / 194 | 14, 50, 110, 194, 110 | 49,650 |
+| `linus:2` | 40 / 50 / 55 / 65 / 70 / 75 | 194 / 302 | 26, 86, 194, 302, 194 | 101,234 |
+| `linus:3` | 50 / 65 / 70 / 80 / 85 / 90 | 302 / 434 | 26, 110, 302, 434, 302 | 186,367 |
+| `linus:4` | 60 / 80 / 90 / 100 / 105 / 110 | 434 / 590 | 86, 302, 434, 590, 434 | 361,643 |
+| `linus:5` | 80 / 110 / 120 / 130 / 135 / 140 | 770 / 974 | 146, 590, 770, 974, 770 | 858,345 |
 
 ## VV10 (nonlocal correlation) grids
 
@@ -157,7 +222,8 @@ points.
 
 - `pyscf:N` (N = 0–9): PySCF 2.15's `dft.Grids` levels, reproduced point for point.
 - `psi4`: Psi4's default grid.
-- `linus:N` (N = 1–4): linus's own grids (SSF partitioning, Treutler–Ahlrichs radial grids).
+- `linus:N` (N = 1–5): linus's own grids (SSF partitioning, Treutler–Ahlrichs radial grids; sizes
+  in [the linus presets](#when-to-switch-to-linus4-or-linus5-for-accuracy)).
 - `orca:N`: ORCA 6.0.0's DefGrid1–3, reproduced from ORCA's printed output (same points; B3LYP
   energies within 2e-7 Eh of ORCA 6.0.0's B3LYP/G single points with def2-SVP and def2-TZVP,
   VeryTightSCF, on the same bohr geometries), apart from ORCA's
@@ -165,7 +231,7 @@ points.
   2026-11-07 `orca:N` was a guessed ORCA-like grid (old L-lactide row: 90k points, +8.8 / −206.5
   µEh, gradients 1.8e-4 / 1.7e-4 Eh/bohr; up to 1.9e-3 Eh off on molecules with K, P or Cl).
   The DefGrid tables and the ORCA comparisons here are included with permission of FAccTs GmbH
-  ([THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md#orca-faccts-gmbh)).
+  ([THIRD_PARTY_NOTICES.md](https://github.com/atomsforhumanity/linus/blob/main/THIRD_PARTY_NOTICES.md#orca-faccts-gmbh)).
 - COSX grids (`cosx:N`, `gridx:A,B,C`) apply to seminumerical exchange (`jk.k_grid`), not to XC.
 
 See `crates/linus-grid/README.md` for how each preset is built and validated.

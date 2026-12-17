@@ -1,0 +1,20 @@
+# The documentation site only (https://linus.docs.afh.org): `uv run --group docs afh-docs build`. The linus package
+# itself is built from crates/linus-py (maturin); this file is not a package.
+[project]
+name = "linus-docs"
+version = "0"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+docs = [
+    "afh-docs",
+    "markdown-exec>=1.10",
+    "afh-linus==0.1.6",   # the release these docs describe: the API page and the settings are read from it
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+afh-docs = { git = "https://github.com/atomsforhumanity/afh-docs", tag = "v0.1.0" }

@@ -395,6 +395,27 @@ impl Backend for GpuBackend {
         exactjk::engine_bytes(self, cx, pairs)
     }
 
+    fn hessian_jk_fit(
+        &self,
+        cx: &CalcContext,
+        name: &str,
+        aux: &linus_ints::BasisSet,
+        memory: crate::driver::memory::DeviceMemoryPlan,
+    ) -> Option<Result<crate::driver::memory::HessJkFit, String>> {
+        Some(df::hessian_jk_fit(cx, name, aux, memory))
+    }
+
+    fn response_jk_fit(
+        &self,
+        cx: &CalcContext,
+        name: &str,
+        aux: &linus_ints::BasisSet,
+        purpose: crate::two_electron::ResponseUse,
+        memory: crate::driver::memory::DeviceMemoryPlan,
+    ) -> Option<crate::driver::memory::ResponseJkFit> {
+        df::response_jk_fit(cx, name, aux, purpose, memory).ok()
+    }
+
     fn pcm_device_bytes(
         &self,
         cx: &CalcContext,
@@ -406,10 +427,11 @@ impl Backend for GpuBackend {
     fn df_host_bytes(
         &self,
         cx: &CalcContext,
+        name: &str,
         aux: &linus_ints::BasisSet,
         purpose: crate::driver::Purpose,
     ) -> Option<usize> {
-        Some(session::df_host_bytes(cx, aux, purpose))
+        Some(session::df_host_bytes(cx, name, aux, purpose))
     }
 
     fn release_exact_packing(&self) {
@@ -624,9 +646,9 @@ impl Backend for GpuBackend {
         cx: &'a CalcContext,
         inputs: &TermInputs<'_>,
         xop: Option<Operator>,
-        _pairs: &'a PairSet,
+        _pairs: &Arc<PairSet>,
         timers: &mut Timers,
-    ) -> Result<Setup<Box<dyn HessianTerm + 'a>>, LinusError> {
+    ) -> Result<Setup<Box<dyn HessianTerm + Send + 'a>>, LinusError> {
         let JkMethod::Df { aux } = cx.plan.jk() else {
             return Ok(Setup::Declined(not_df(cx)));
         };

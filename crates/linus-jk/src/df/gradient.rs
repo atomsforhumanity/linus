@@ -1,20 +1,25 @@
 //! Density-fitted two-electron gradient (Coulomb metric V = (P|Q), one auxiliary basis for
-//! J, K and, for range-separated hybrids, K_LR in Psi4's wK form: Coulomb 3-center integrals
-//! on one side and erf-attenuated ones on the other, as [`crate::df::DfJk`] builds it):
+//! J, K and, for range-separated hybrids, K_LR in the robust form of the SCF's RI-K,
+//! (fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit) with the Coulomb-metric fit
+//! ([`crate::df::DfJk`]):
 //!
-//!   E_2e = 1/2 gamma^T V^-1 gamma - 1/2 sum_s w_s sum_ij [a X_s^T V^-1 X_s + b X_s^T V^-1 Y_s]_ij,ij
+//!   E_2e = 1/2 gamma^T V^-1 gamma - 1/2 sum_s w_s sum_ij [a X_s^T V^-1 X_s
+//!          + b (2 X_s^T V^-1 Y_s - X_s^T V^-1 W V^-1 X_s)]_ij,ij
 //!
 //! with X^s_P,ij = (P|ij), Y^s_P,ij = (P|erf|ij) over the occupied orbitals C_s of spin s
-//! (w_s = 2 for restricted, 1 for unrestricted) and gamma_P = (P|mn) D_mn. With
-//! c = V^-1 gamma, X~ = V^-1 X and Y~ = V^-1 Y, the integral derivatives contract as
+//! (w_s = 2 for restricted, 1 for unrestricted), W = (P|erf|Q) and gamma_P = (P|mn) D_mn. With
+//! c = V^-1 gamma, X~ = V^-1 X and D~ = V^-1 (Y - W X~), the integral derivatives contract as
 //!
-//!   E^x = sum_Pmn (P|mn)^x G_Pmn + sum_Pmn (P|erf|mn)^x G^w_Pmn + sum_PQ (P|Q)^x g_PQ,
-//!   G_P   = c_P D - sum_s w_s C_s (a X~^s_P + b/2 Y~^s_P) C_s^T,
-//!   G^w_P = -b/2 sum_s w_s C_s X~^s_P C_s^T,
-//!   g_PQ  = -1/2 c_P c_Q + sum_s w_s [a/2 <X~_P, X~_Q> + b/4 (<X~_P, Y~_Q> + <Y~_P, X~_Q>)]_s.
+//!   E^x = sum_Pmn (P|mn)^x G_Pmn + sum_Pmn (P|erf|mn)^x G^w_Pmn + sum_PQ (P|Q)^x g_PQ
+//!         + sum_PQ (P|erf|Q)^x g^w_PQ,
+//!   G_P    = c_P D - sum_s w_s C_s (a X~^s_P + b D~^s_P) C_s^T,
+//!   G^w_P  = -b sum_s w_s C_s X~^s_P C_s^T,
+//!   g_PQ   = -1/2 c_P c_Q + sum_s w_s [a/2 <X~_P, X~_Q> + b/2 (<X~_P, D~_Q> + <D~_P, X~_Q>)]_s,
+//!   g^w_PQ = b/2 sum_s w_s <X~_P, X~_Q>_s.
 //!
-//! The wK scheme fits only one side, so the erf metric (P|erf|Q) never appears and the
-//! Coulomb metric gets the mixed X~/Y~ term.
+//! (Psi4's wK form, (fit|erf|exact) symmetrized, has G with b/2 Y~, G^w with b/2, the mixed
+//! X~/Y~ metric term with b/4 and no erf metric; its error is first order in the fitting
+//! residual.)
 //!
 //! Work and memory: pass 1 builds the MO integrals X (and Y) from 3-center integrals computed one
 //! block of auxiliary shells at a time (stored pair-major for the significant shell pairs,
@@ -22,8 +27,8 @@
 //! held whole (~1 GB of block buffers instead of 3 x naux x nbf^2 doubles in the dense code it
 //! replaced). X and Y are symmetric in ij and kept packed (i >= j, off-diagonal entries scaled by
 //! sqrt 2 after the fit so plain dot products give the full sums): half the memory, triangular
-//! solves and metric-term GEMMs. The fit is two triangular solves with the Cholesky factor of V.
-//! Pass 2 forms G (and G^w) per block of auxiliary functions with two GEMMs, in the layout
+//! solves and metric-term GEMMs. The fit is two triangular solves with the Cholesky factor of V
+//! (D~: Y - W X~ by one GEMM with the erf metric first). Pass 2 forms G (and G^w) per block of auxiliary functions with two GEMMs, in the layout
 //! \[n\]\[m\]\[P\] so each pair's weights are contiguous, folds the Coulomb term c_P D into G's
 //! pair weights and contracts with the 3-center derivative integrals on the auxiliary-lane kernel
 //! ([`Eri3DerivPlan::gradient`]). Without exchange (pure functionals) E_2e is the RI-J energy and
@@ -68,8 +73,9 @@ const G_BLOCK_BYTES: usize = 3 << 30;
 /// The bytes [`df_gradient`] holds at its peak beside its inputs, from its block sizes
 /// (`BLOCK_BYTES`, `G_BLOCK_BYTES`: fixed by the problem, never by the memory): the larger of
 /// pass 1 (the MO integrals H, a block of 3-center rows and its half-transform), the fit (H, the
-/// metric term's naux^2 matrices) and pass 2 (H, the metric term, a G block (its lower triangle
-/// when one block holds every auxiliary function), its half-transformed factor and M blocks). `nx`: the significant pair-function rows of the
+/// metric term's naux^2 matrices, with range separation the erf metric's) and pass 2 (H, the
+/// metric term, a G block (its lower triangle when one block holds every auxiliary function), its
+/// half-transformed factor and M blocks). `nx`: the significant pair-function rows of the
 /// 3-center integrals; `occ`: occupied orbitals per spin; `range_separated`: a long-range
 /// exchange (Y and G^w beside X and G). Without exchange (pure functionals) the gradient is
 /// integral-direct and holds no such arrays (0).
@@ -98,7 +104,9 @@ pub fn df_gradient_workspace(
     let maxf = (BLOCK_BYTES / (8 * (nx + n * omax * occ.len()).max(1))).clamp(16, naux.max(16));
     let nq1 = maxnq(maxf);
     let pass1 = h + 8 * nq1 * (nx + n * omax + omax * omax);
-    let fit = h + 8 * (3 * naux * naux + naux * npk(omax));
+    // (range-separated: the erf metric W during the fit, its metric term g^w after it)
+    let nsq = if range_separated { 4 } else { 3 };
+    let fit = h + 8 * (nsq * naux * naux + naux * npk(omax));
     // a G block writes the lower triangle of its slabs; blocks of other sizes shift the slabs,
     // so with several blocks the whole buffer is touched
     let blocks2 = aux_blocks(
@@ -311,18 +319,43 @@ pub fn df_gradient(
     };
     solve(&mut gamma, 1);
     let cfit = gamma;
+    // the erf metric W = (P|erf|Q) of the robust long-range fit
+    let wmet: Vec<f64> = if with_lr {
+        crate::df::common::erf_metric(aux3c, omega)
+    } else {
+        vec![]
+    };
     if with_k {
-        for hop in h.iter_mut() {
-            for (s, hs) in hop.iter_mut().enumerate() {
+        for op in 0..h.len() {
+            for s in 0..cs.len() {
                 let np = npk(cs[s].0);
                 if np == 0 {
                     // no occupied orbitals in this spin (one-electron systems)
                     continue;
                 }
-                solve(hs, np);
-                // weights of the packed storage: sum_ij x_ij y_ij = sum_{i>=j} w_ij x_ij y_ij with
-                // w = 2 off the diagonal; the stored X~ carries sqrt(w) (unpacked by `unpack_m`)
-                let o = cs[s].0;
+                if op == 1 {
+                    // D~ = V^-1 (Y - W X~), X~ (op 0) fitted and not yet scaled
+                    let (h0, h1) = h.split_at_mut(1);
+                    det_matmul(
+                        MatMut::from_row_major_slice_mut(&mut h1[0][s], naux, np),
+                        Accum::Add,
+                        MatRef::from_row_major_slice(&wmet, naux, naux),
+                        MatRef::from_row_major_slice(&h0[0][s], naux, np),
+                        -1.0,
+                    );
+                }
+                solve(&mut h[op][s], np);
+            }
+        }
+        drop(wmet);
+        // weights of the packed storage: sum_ij x_ij y_ij = sum_{i>=j} w_ij x_ij y_ij with
+        // w = 2 off the diagonal; the stored X~ carries sqrt(w) (unpacked by `unpack_m`)
+        for hop in h.iter_mut() {
+            for (s, hs) in hop.iter_mut().enumerate() {
+                let (o, np) = (cs[s].0, npk(cs[s].0));
+                if np == 0 {
+                    continue;
+                }
                 hs.par_chunks_mut(np).for_each(|row| {
                     for i in 0..o {
                         for j in 0..i {
@@ -333,13 +366,18 @@ pub fn df_gradient(
             }
         }
     }
-    // metric term g_PQ
+    // metric terms g_PQ (Coulomb) and g^w_PQ (erf)
     let mut gm = vec![0.0; naux * naux];
     for p in 0..naux {
         for q in 0..naux {
             gm[p * naux + q] = -0.5 * cfit[p] * cfit[q];
         }
     }
+    let mut gw = if with_lr {
+        vec![0.0; naux * naux]
+    } else {
+        vec![]
+    };
     if with_k {
         for (s, (o, _)) in cs.iter().enumerate() {
             let np = npk(*o);
@@ -347,14 +385,14 @@ pub fn df_gradient(
                 continue;
             }
             let xm = MatRef::from_column_major_slice(&h[0][s], np, naux);
-            let mut add = |m: Mat<f64>, f: f64, lower: bool| {
-                gm.par_chunks_mut(naux).enumerate().for_each(|(p, row)| {
+            let add = |g: &mut [f64], m: &Mat<f64>, f: f64, lower: bool| {
+                g.par_chunks_mut(naux).enumerate().for_each(|(p, row)| {
                     for q in 0..naux {
                         row[q] += f * if lower && q > p { m[(q, p)] } else { m[(p, q)] };
                     }
                 });
             };
-            if a != 0.0 {
+            if a != 0.0 || with_lr {
                 // X~^T X~: lower triangle only (half the flops)
                 let mut xx = Mat::<f64>::zeros(naux, naux);
                 // fixed column blocks j0..j0+w, rows j0.. (the lower part), sequential GEMMs
@@ -371,14 +409,19 @@ pub fn df_gradient(
                         Par::Seq,
                     );
                 });
-                add(xx, 0.5 * a * spin_w, true);
+                if a != 0.0 {
+                    add(&mut gm, &xx, 0.5 * a * spin_w, true);
+                }
+                if with_lr {
+                    add(&mut gw, &xx, 0.5 * b * spin_w, true);
+                }
             }
             if with_lr {
                 let ym = MatRef::from_column_major_slice(&h[1][s], np, naux);
                 let mut xy = Mat::<f64>::zeros(naux, naux);
                 det_matmul(xy.as_mut(), Accum::Replace, xm.transpose(), ym, 1.0);
                 let sym = Mat::from_fn(naux, naux, |p, q| xy[(p, q)] + xy[(q, p)]);
-                add(sym, 0.25 * b * spin_w, false);
+                add(&mut gm, &sym, 0.5 * b * spin_w, false);
             }
         }
     }
@@ -395,6 +438,25 @@ pub fn df_gradient(
         &mut g2,
         &mut plan.workspace(),
     );
+    if with_lr {
+        let opts = Eri2DerivOptions {
+            thresh: DfThresholds::default().metric_deriv,
+            op: Operator::LongRange { omega },
+        };
+        let plan = Eri2DerivPlan::new(aux, &ap, DerivOrder::One, opts)
+            .expect("auxiliary pairs of order 1");
+        let mut g2w = vec![[0.0; 3]; aux.natom()];
+        plan.gradient(
+            AoMatrix::row_major(&gw, naux),
+            &mut g2w,
+            &mut plan.workspace(),
+        );
+        for (x, y) in g2.iter_mut().zip(&g2w) {
+            for k in 0..3 {
+                x[k] += y[k];
+            }
+        }
+    }
     timers.add("fit_2c", t2c.elapsed().as_secs_f64());
     timers.add("fit", t1.elapsed().as_secs_f64());
     let t2 = std::time::Instant::now();
@@ -432,7 +494,7 @@ pub fn df_gradient(
 /// auxiliary functions, the lower triangle of G (and G^w) in the layout [m][m'][P], m' <= m
 /// (P fastest, so a pair's weights for the block are contiguous runs; one GEMM per row m),
 /// the Coulomb term c_P D folded into G's weights, one kernel call per operator. `h`: the
-/// fitted MO integrals X~ (and Y~), packed, `cfit` = V^-1 gamma.
+/// fitted MO integrals X~ (and D~ = V^-1 (Y - W X~)), packed, `cfit` = V^-1 gamma.
 #[allow(clippy::too_many_arguments)]
 fn pass2_lanes(
     basis: &BasisSet,
@@ -545,19 +607,19 @@ fn pass2_lanes(
         let (p0, nq) = (blk.p0, blk.nq);
         for op in 0..if with_lr { 2 } else { 1 } {
             let tg = std::time::Instant::now();
-            // G: -sum_s w_s C_s (a X~ + b/2 Y~) C_s^T (plus c_P D in the weights);
-            // G^w: -b/2 sum_s w_s C_s X~ C_s^T
+            // G: -sum_s w_s C_s (a X~ + b D~) C_s^T (plus c_P D in the weights);
+            // G^w: -b sum_s w_s C_s X~ C_s^T
             let coefs: Vec<(usize, f64)> = if op == 0 {
                 let mut v = vec![];
                 if a != 0.0 {
                     v.push((0, -a));
                 }
                 if with_lr {
-                    v.push((1, -0.5 * b));
+                    v.push((1, -b));
                 }
                 v
             } else {
-                vec![(0, -0.5 * b)]
+                vec![(0, -b)]
             };
             build_g(p0, nq, &coefs, &mut gbuf);
             t_g += tg.elapsed().as_secs_f64();

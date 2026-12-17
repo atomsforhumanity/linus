@@ -98,12 +98,12 @@ impl CalcContext {
         })
     }
 
-    /// The density-fitting options of the settings (storage) for exchange with range
-    /// separation `omega` and the tensors' memory budget `budget` (bytes; an SCF's
-    /// `ScfMemory::df_bytes`).
-    pub fn df_config(&self, omega: Option<f64>, budget: usize) -> DfConfig {
+    /// The density-fitting options of the settings (storage) for the range-separated exchange
+    /// operator `rsh` (None: no range separation) and the tensors' memory budget `budget`
+    /// (bytes; an SCF's `ScfMemory::df_bytes`).
+    pub fn df_config(&self, rsh: Option<Operator>, budget: usize) -> DfConfig {
         DfConfig {
-            omega,
+            exchange: rsh,
             mem_budget: Some(budget),
             precision: self.plan.df_storage(),
             long_range: self.plan.df_long_range(),
@@ -119,7 +119,7 @@ impl CalcContext {
         Ok(DfConfig {
             room: memory.room,
             scf_occ: [na, nb],
-            ..self.df_config(self.method.omega(), memory.df_bytes())
+            ..self.df_config(self.method.range_separated(), memory.df_bytes())
         })
     }
 
@@ -554,7 +554,7 @@ impl CalcContext {
             JkMethod::Df { aux } => {
                 let auxb = self.aux_set(aux)?;
                 // blocked, memory-lean DF gradient (crate::two_electron::df::gradient); range-separated hybrids: the
-                // long-range term in Psi4's wK scheme
+                // long-range term in the SCF's robust fit
                 let occ = &[ca, cb][..if r.restricted { 1 } else { 2 }];
                 // the exchange operator with its coefficients (global hybrids: a_x / r)
                 let xop = gradient_operator(xop);
@@ -680,7 +680,7 @@ impl CalcContext {
             JkMethod::Df { aux } => {
                 let auxb = self.aux_set(aux)?;
                 // explicit terms blocked over auxiliary functions; range-separated hybrids: the
-                // wK exchange
+                // robust long-range fit of the SCF's RI-K
                 let f: Vec<f64> = if nch == 1 { vec![2.0] } else { vec![1.0; nch] };
                 let metric = self.df_metric(aux)?;
                 let p2e = linus_jk::df::hessian::df_hessian_2e(
@@ -693,6 +693,7 @@ impl CalcContext {
                     xop,
                     self.plan.memory(),
                     par,
+                    &self.progress,
                     timers,
                 );
                 add(h, &p2e.hess);
@@ -749,7 +750,8 @@ impl CalcContext {
     /// fixed at setup; the fraction of a global one is the `c_k` of [`ResponseJk::fock_occ`]):
     /// FastJk with exact integrals; with density fitting the RI J/K specialized to densities with
     /// occupied factors and projected on them
-    /// ([`linus_jk::df::response::DfResponseJk`], memory-lean; wK exchange), its
+    /// ([`linus_jk::df::response::DfResponseJk`], memory-lean; the SCF's robust long-range
+    /// fit), its
     /// tensors within the ground state's budget. For Hessians also the plan of the two-level
     /// iteration J/K (None: one level), and the precision the builder runs in
     /// ([`ResponseSetup`]).

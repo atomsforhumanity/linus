@@ -11,8 +11,8 @@ Same basis definitions (data/basis via compare_ints_pyscf.pyscf_basis); DFT on P
 with small_rho_cutoff = 0 (linus GridChoice::Pyscf{level: 3}); gradients with grid response in
 both; Hessians on a fixed grid (linus grid.response false, PySCF's convention). wb97x-d3bj ->
 PySCF wb97x-v with nlc off, and linus's D3(BJ) energy/gradient removed before comparing.
---df: density fitting in both (one aux basis for J and K; range-separated hybrids use the wK
-scheme of compare_rsh_pyscf.py in PySCF).
+--df: density fitting in both (one aux basis for J and K; range-separated hybrids use linus's
+robust long-range fit in PySCF, common.robust_get_jk).
 Molecules go to PySCF in bohr (linus reads Å with CODATA 2022). PySCF results are cached with
 LINUS_PYSCF_CACHE=<dir> (common.cached, pyscf_ref_cache.py). Prints one JSON line.
 """
@@ -25,7 +25,7 @@ from pyscf.solvent import pcm  # noqa: F401  (registers mf.PCM)
 from pyscf.solvent import smd  # noqa: F401  (registers mf.SMD)
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from common import LINUS_BIN, cached, elements, linus_json, mol_key, pyscf_basis, pyscf_mol, pyscf_xc, read_xyz_bohr, wk_get_jk  # noqa: E402
+from common import LINUS_BIN, cached, elements, linus_json, mol_key, pyscf_basis, pyscf_mol, pyscf_xc, read_xyz_bohr, robust_get_jk  # noqa: E402
 
 MODELS = {"cpcm": "C-PCM", "cosmo": "COSMO", "iefpcm": "IEF-PCM", "ssvpe": "SS(V)PE", "smd": "SMD"}
 
@@ -60,7 +60,7 @@ def main():
         a.lebedev = a.lebedev or 590
     else:
         a.lebedev = a.lebedev or 302
-    # wk_get_jk patches only get_jk: PySCF's DF gradient would still use its own (erf-metric)
+    # robust_get_jk patches only get_jk: PySCF's DF gradient would still use its own (erf-metric)
     # long-range exchange, which is not the derivative of the energy compared here
     no_grad = (a.grad or a.hess) and a.df and rsh
     want_grad = (a.grad or a.hess) and not no_grad
@@ -82,7 +82,7 @@ def main():
         if a.df:
             mf = mf.density_fit(auxbasis=auxbasis)
             if rsh:
-                mf = wk_get_jk(mf, auxbasis)
+                mf = robust_get_jk(mf, auxbasis)
         if a.model == "smd":
             mf = mf.SMD()
             sol = mf.with_solvent
@@ -116,14 +116,15 @@ def main():
     # LINUS_PYSCF_CACHE=<dir>: reuse a stored PySCF reference (pyscf_ref_cache.py)
     ref, hit = cached(__file__, dict(mol=mol_key(mol), method=a.method, pxc=pxc, no_nlc=no_nlc, grid=3, model=a.model, eps=a.eps,
                                      solvent=a.solvent if a.model == "smd" else None, lebedev=a.lebedev,
-                                     discretization=a.discretization, df=a.df, aux=auxbasis, grad=want_grad, hess=a.hess), pyscf_ref)
+                                     discretization=a.discretization, df=a.df, aux=auxbasis, grad=want_grad, hess=a.hess,
+                                     lr_fit="robust" if a.df and rsh else None), pyscf_ref)
     e = ref["e"]
     res = {"xyz": pathlib.Path(a.xyz).name, "basis": a.basis, "method": a.method, "model": a.model, "eps": a.eps,
            "charge": a.charge, "mult": a.mult, "jk": "df" if a.df else "exact", "lebedev": a.lebedev,
            "discretization": a.discretization, "e_pyscf": e, "e_solv_pyscf": ref["e_solv"],
            "npoints_pyscf": ref["npoints"]}
     if no_grad:
-        res["gradient_note"] = "DF + range-separated hybrid: no PySCF gradient (its DF gradient is not of the wK energy)"
+        res["gradient_note"] = "DF + range-separated hybrid: no PySCF gradient (its DF gradient is not of this fit's energy)"
     grad, hess = ref.get("grad"), ref.get("hess")
     res["pyscf_time"] = ref["time"]
     res["pyscf_cached"] = hit

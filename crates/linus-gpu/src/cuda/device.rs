@@ -553,6 +553,23 @@ impl Gpu {
         Ok(out)
     }
 
+    /// host = buf[offset..offset + host.len()] (synchronizes the stream): a download into a
+    /// caller's (pageable) memory.
+    pub fn download_into<T: DeviceRepr>(
+        &self,
+        buf: &DeviceBuf<T>,
+        offset: usize,
+        host: &mut [T],
+    ) -> Result<(), GpuError> {
+        check_range("download_into", offset, host.len(), buf.len())?;
+        if !host.is_empty() {
+            let view = buf.raw().slice(offset..offset + host.len());
+            self.stream.memcpy_dtoh(&view, host)?;
+            self.stream.synchronize()?;
+        }
+        Ok(())
+    }
+
     /// dst[dst_off..dst_off + len] = src[src_off..src_off + len] on the device.
     pub fn copy_range<T: DeviceRepr>(
         &self,
@@ -609,6 +626,76 @@ impl Gpu {
             )
         }
         .result()?;
+        Ok(())
+    }
+
+    /// Queues the copy of a column-major block (`rows` x `cols` elements, leading dimensions
+    /// `host_ld` on the host and `dst_ld` on the device) from host[host_off..] to
+    /// dst[dst_off..] on the stream (asynchronous, see [`Gpu::upload_from_host`]): the inverse
+    /// of [`Gpu::download_block_to_host`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn upload_block_from_host<T: DeviceRepr>(
+        &self,
+        host: &HostBuf<T>,
+        host_off: usize,
+        host_ld: usize,
+        dst: &mut DeviceBuf<T>,
+        dst_off: usize,
+        dst_ld: usize,
+        rows: usize,
+        cols: usize,
+    ) -> Result<(), GpuError> {
+        if rows == 0 || cols == 0 {
+            return Ok(());
+        }
+        if rows > dst_ld || rows > host_ld {
+            return Err(GpuError::Contract(
+                "upload_block_from_host: rows exceed a leading dimension".into(),
+            ));
+        }
+        let span = |ld: usize| {
+            (cols - 1)
+                .checked_mul(ld)
+                .and_then(|s| s.checked_add(rows))
+                .unwrap_or(usize::MAX)
+        };
+        check_range(
+            "upload_block_from_host (host)",
+            host_off,
+            span(host_ld),
+            host.len(),
+        )?;
+        check_range(
+            "upload_block_from_host (device)",
+            dst_off,
+            span(dst_ld),
+            dst.len(),
+        )?;
+        let sz = std::mem::size_of::<T>();
+        use cudarc::driver::sys::{CUmemorytype, CUDA_MEMCPY2D};
+        let p = CUDA_MEMCPY2D {
+            srcXInBytes: 0,
+            srcY: 0,
+            srcMemoryType: CUmemorytype::CU_MEMORYTYPE_HOST,
+            // SAFETY (pointer arithmetic): host_off is inside the buffer (checked above).
+            srcHost: unsafe { host.ptr().add(host_off) } as *const c_void,
+            srcDevice: 0,
+            srcArray: std::ptr::null_mut(),
+            srcPitch: host_ld * sz,
+            dstXInBytes: 0,
+            dstY: 0,
+            dstMemoryType: CUmemorytype::CU_MEMORYTYPE_DEVICE,
+            dstHost: std::ptr::null_mut(),
+            dstDevice: dst.at(dst_off).addr(),
+            dstArray: std::ptr::null_mut(),
+            dstPitch: dst_ld * sz,
+            WidthInBytes: rows * sz,
+            Height: cols,
+        };
+        self.ctx.bind_to_thread()?;
+        // SAFETY: both spans checked above; the pinned host buffer outlives the copy (its
+        // drop waits for the stream), and the device buffer is freed in stream order.
+        unsafe { cudarc::driver::sys::cuMemcpy2DAsync_v2(&p, self.stream.cu_stream()) }.result()?;
         Ok(())
     }
 

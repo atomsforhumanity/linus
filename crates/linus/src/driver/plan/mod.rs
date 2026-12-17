@@ -17,7 +17,7 @@ pub mod report;
 pub mod settings;
 
 use crate::driver::backend::{Device, ExactUncovered, Family, Placement};
-use crate::driver::memory::DeviceMemoryPlan;
+use crate::driver::memory::{DeviceMemoryPlan, HessJkFit};
 use crate::driver::options::{
     Auto, BackendSettings, CalcOptions, DfLongRange, DfPrecision, ExactStorage, JkMethod,
     NuclearAttractionPlace, ResponseSettings, ScfLoop,
@@ -68,6 +68,14 @@ pub(crate) struct Plan {
     /// host loop's build and the other engines' reserve: `CalcContext::plan_jk`; None: it fits,
     /// or no device): the SCF's `jk: exact` on the CPU with the reason.
     exact_memory: Option<String>,
+    /// With a device and density fitting: the plan of a Hessian's two-electron terms on it
+    /// (`CalcContext::plan_hessian_jk`; None: not sized, or they do not fit) and why they do
+    /// not fit the session's device (the family then on the CPU).
+    hessian_jk: Option<HessJkFit>,
+    hessian_jk_memory: Option<String>,
+    /// Why a response's density-fitted J/K runs on the CPU: the device's would stream its
+    /// tensor from more host memory than the limit leaves (`CalcContext::plan_response_jk`).
+    response_jk_memory: Option<String>,
     /// `jk: exact`'s device need where the plan sized it (bytes: `CalcContext::exact_device_need`;
     /// None: not sized, no device or another J/K): the fit's and the device estimate's.
     exact_need: Option<usize>,
@@ -149,6 +157,9 @@ impl Plan {
             exact_uncovered: ExactUncovered::default(),
             jk_switch: None,
             exact_memory: None,
+            hessian_jk: None,
+            hessian_jk_memory: None,
+            response_jk_memory: None,
             exact_need: None,
             jk_kept: None,
         })
@@ -304,6 +315,55 @@ impl Plan {
             .collect();
     }
 
+    /// With a device: the plan of a Hessian's density-fitted two-electron terms on it (`fit`,
+    /// `crate::backend::Backend::hessian_jk_fit`: Ok where they fit, else why not; None: not
+    /// sized), from `CalcContext::plan_hessian_jk` before any setup: where they do not fit, the
+    /// family runs on the CPU with the reason (the memory plan then counts the CPU's terms). The
+    /// plan places again for it.
+    pub(crate) fn hessian_jk_fit(
+        &mut self,
+        method: &MethodInfo,
+        fit: Option<Result<HessJkFit, String>>,
+    ) {
+        if self.device.is_none() {
+            return;
+        }
+        let (fit, why) = match fit {
+            Some(Ok(f)) => (Some(f), None),
+            Some(Err(why)) => (None, Some(why)),
+            None => (None, None),
+        };
+        self.hessian_jk = fit;
+        if self.hessian_jk_memory == why {
+            return;
+        }
+        self.hessian_jk_memory = why;
+        let device = true;
+        self.placement = Family::ALL
+            .into_iter()
+            .map(|k| (k, self.place(k, method, device)))
+            .collect();
+    }
+
+    /// The response J/K on the CPU for its host memory (`why`; None: where the device takes it),
+    /// placed again.
+    pub(crate) fn response_jk_cpu(&mut self, method: &MethodInfo, why: Option<String>) {
+        if self.device.is_none() || self.response_jk_memory == why {
+            return;
+        }
+        self.response_jk_memory = why;
+        self.placement = Family::ALL
+            .into_iter()
+            .map(|k| (k, self.place(k, method, true)))
+            .collect();
+    }
+
+    /// The plan of a Hessian's density-fitted two-electron terms on the device (None: not sized
+    /// or not on the device).
+    pub(crate) fn hessian_jk(&self) -> Option<HessJkFit> {
+        self.hessian_jk
+    }
+
     /// Why the GPU's integral kernels do not cover the basis sets (None: they do).
     pub(crate) fn uncovered(&self) -> Option<&str> {
         self.uncovered.as_deref()
@@ -434,8 +494,8 @@ impl Plan {
         self.request.precision.response_effective()
     }
 
-    /// The SCF's progress lines (`output.verbose`): on stderr, or collected for an in-process
-    /// caller's logs (`Session::collect_progress`).
+    /// The progress lines of the SCF and of a Hessian's steps (`output.verbose`): on stderr, or
+    /// collected for an in-process caller's logs (`Session::collect_progress`).
     pub(crate) fn verbose(&self) -> bool {
         self.request.output.verbose()
     }
@@ -696,9 +756,10 @@ impl Plan {
                 JkMethod::Exact => cpu(no_exact),
                 JkMethod::RijSnk { .. } => cpu(no_snk),
                 JkMethod::RijCgk { .. } => cpu(no_cgk),
-                JkMethod::Df { .. } => match &self.uncovered {
-                    Some(why) => cpu(why),
-                    None => Some(Placement::Device),
+                JkMethod::Df { .. } => match (&self.uncovered, &self.hessian_jk_memory) {
+                    (Some(why), _) => cpu(why),
+                    (None, Some(why)) if k == Family::HessianJk => cpu(why),
+                    _ => Some(Placement::Device),
                 },
             },
             Family::Xc
@@ -711,8 +772,9 @@ impl Plan {
                      Coulomb build",
             ),
             Family::Pcm => Some(Placement::Device),
-            Family::ResponseJk => match self.jk() {
-                JkMethod::Df { .. } => Some(Placement::Device),
+            Family::ResponseJk => match (self.jk(), &self.response_jk_memory) {
+                (JkMethod::Df { .. }, Some(why)) => cpu(why),
+                (JkMethod::Df { .. }, None) => Some(Placement::Device),
                 _ => cpu(no_exact),
             },
             Family::ScfLoop => {

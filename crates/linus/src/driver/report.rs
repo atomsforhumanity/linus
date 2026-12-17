@@ -1084,8 +1084,10 @@ impl Session {
     ) -> Result<Report, LinusError> {
         let t0 = std::time::Instant::now();
         let ir = calctype == CalcType::Hessian && freq.ir;
-        // what the method cannot do fails here, before any work
+        // what the method cannot do fails here, before any work (timed as `checks`, with the SCF
+        // stage's)
         self.cx.check_request(Request::of(calctype, ir))?;
+        let checks = t0.elapsed().as_secs_f64();
         let wants = crate::driver::settings::CalcTypes::of(calctype, ir);
         if !self.cx.calctypes.covers(wants) {
             return Err(LinusError::Input(format!(
@@ -1141,6 +1143,7 @@ impl Session {
             }
         };
         self.timers.merge(&more);
+        self.timers.add("checks", checks);
         if let Some(peak) = self.cx.backend.device_peak() {
             self.timers
                 .resource("mem_device_peak_gib", peak as f64 / 1073741824.0);

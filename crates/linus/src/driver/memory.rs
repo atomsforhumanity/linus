@@ -34,6 +34,29 @@ pub(crate) struct DeviceMemoryPlan {
     pub ground_cache_leave: usize,
 }
 
+/// The device's plan for a Hessian's density-fitted two-electron terms (family `hessian_jk`),
+/// before any setup (`crate::backend::Backend::hessian_jk_fit`): the workspace its calls draw
+/// from the device, and the host memory of a split store's rows of H (zero: all of H on the
+/// device), within the session's limit less the other engines' reserve and the terms' setup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HessJkFit {
+    pub device_bytes: usize,
+    pub host_bytes: usize,
+}
+
+/// The device's plan for a response J/K's host memory (family `response_jk` on the device),
+/// before any setup (`crate::backend::Backend::response_jk_fit`), in the session's device memory
+/// plan with the explicit terms' engines gone: whether its tensor stays on the device or is
+/// streamed from page-locked host memory (`stream`: its host bytes, zero on the device; None:
+/// neither, a range-separated exchange's tensor must be on the device, so the CPU's response
+/// J/K runs), and whether a Hessian's CPHF/CPKS solver keeps its subspace on the device beside
+/// the response's engines (else the host's algebra holds it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ResponseJkFit {
+    pub stream: Option<usize>,
+    pub solver_on_device: bool,
+}
+
 /// The response J/K engine's defaults, as the device's provider gives them
 /// ([`crate::driver::backend::Device`]): the exchange workspace per call, the stored operator's
 /// reserve, the W planes' reserve (bytes).

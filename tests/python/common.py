@@ -6,7 +6,7 @@
 - pyscf_basis / pyscf_ecp / pyscf_mol: PySCF given linus's basis data (data/basis, BSE JSON)
   and its def2 ECPs, the molecule in bohr with linus's constant
 - PYSCF_XC / pyscf_xc: linus method name -> PySCF functional (and whether to switch VV10 off)
-- wk_get_jk: PySCF density fitting with linus's (Psi4's) wK long-range exchange
+- robust_get_jk: PySCF density fitting with linus's robust long-range exchange fit
 - linus_json: run `linus --json` on a request
 - mol_key / cached: the opt-in PySCF reference cache (pyscf_ref_cache.py, LINUS_PYSCF_CACHE)
 - psi4_cwd: run Psi4 in a temporary working directory (timer.dat names the host)
@@ -143,14 +143,16 @@ def elements(mol) -> list[str]:
     return sorted(set(mol.elements))
 
 
-# ------------------------------------------------------------------ PySCF wK exchange
+# ------------------------------------------------------------------ PySCF with linus's long-range fit
 
 
-def wk_get_jk(mf, auxbasis):
-    """Patch a density-fitted PySCF mean-field object so omega requests use the wK scheme of
-    linus and Psi4 (Coulomb metric; K_LR = sym[(ml|P) V^-1 (P|erf|ns)] D_ls), built from
-    PySCF integrals (int3c2e with and without mol.with_range_coulomb, int2c2e). PySCF's own DF
-    fits K_LR with the erf metric (P|erf|Q). Only get_jk is patched: PySCF's DF gradient and
+def robust_get_jk(mf, auxbasis):
+    """Patch a density-fitted PySCF mean-field object so omega requests use the robust
+    long-range fit of linus, (fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit) with the
+    Coulomb-metric coefficients: K_LR = sym[(ml|P) L^-T B~w_P] D with B~w = 2 Bw - Omega B,
+    B = L^-1 (P|mn), Bw = L^-1 (P|erf|mn), Omega = L^-1 (P|erf|Q) L^-T (V = L L^T), built from
+    PySCF integrals (int3c2e and int2c2e with and without mol.with_range_coulomb). PySCF's own DF
+    fits K_LR in the erf metric (P|erf|Q). Only get_jk is patched: PySCF's DF gradient and
     Hessian still use the erf-metric scheme."""
     import scipy.linalg
     from pyscf import df, lib
@@ -172,7 +174,12 @@ def wk_get_jk(mf, auxbasis):
         if omega not in cache:
             with mol.with_range_coulomb(omega), auxmol.with_range_coulomb(omega):
                 w3 = df.incore.aux_e2(mol, auxmol, "int3c2e", aosym="s1").reshape(nao * nao, naux)
-            cache[omega] = scipy.linalg.solve_triangular(low, w3.T, lower=True).reshape(naux, nao, nao)
+                w2 = auxmol.intor("int2c2e")
+            bw = scipy.linalg.solve_triangular(low, w3.T, lower=True)
+            x = scipy.linalg.solve_triangular(low, w2, lower=True)
+            om = scipy.linalg.solve_triangular(low, x.T, lower=True)
+            om = 0.5 * (om + om.T)
+            cache[omega] = (2.0 * bw - om @ b.reshape(naux, nao * nao)).reshape(naux, nao, nao)
         bw = cache[omega]
         dms = np.asarray(dm)
         out = []

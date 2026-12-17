@@ -94,7 +94,8 @@ pub struct Part {
 /// ([`PhaseNeed::required`]), unless a rule of its own asks for more (the DF tensors' 75%).
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct PhaseNeed {
-    /// `scf`, `gradient`, `hessian` or `polarizability`.
+    /// `scf`, `gradient`, `hessian` (a Hessian's explicit terms), `hessian_response` (its
+    /// CPHF/CPKS) or `polarizability`.
     pub phase: &'static str,
     pub parts: Vec<Part>,
     /// The smallest `memory_gib` the phase runs in (bytes; serialized in GiB as
@@ -305,13 +306,6 @@ impl MemoryLimit {
         }
     }
 
-    /// Bytes of page-locked host memory for the part of a GPU response's stored exchange
-    /// operator that does not fit the device (streamed to it in every product): 60% of
-    /// `memory_gib`, else of the machine's memory ([`MemoryLimit::machine`]; none if unknown).
-    pub fn response_operator_host_bytes(&self) -> usize {
-        self.bytes().map_or(0, |b| b / 5 * 3)
-    }
-
     /// Bytes for the per-thread buffers of the RI response exchange (term 1): 1 GiB; with
     /// `memory_gib`, at most an eighth of it.
     pub fn response_slot_bytes(&self) -> usize {
@@ -454,6 +448,18 @@ fn meminfo_kb(key: &str) -> Option<usize> {
         .trim()
         .parse()
         .ok()
+}
+
+/// Return the heap's freed memory to the operating system (glibc's `malloc_trim`; nothing
+/// elsewhere): the blocks a phase freed otherwise stay in the allocator's arenas, resident
+/// beside the next phase's, which the memory plan counts on its own (a Hessian's response after
+/// its explicit terms).
+pub fn release_freed() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only hands free heap pages back to the system.
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
 /// Record the process's peak resident memory so far (VmHWM, GB) as `mem_hwm_gb_<name>` in the

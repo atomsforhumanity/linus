@@ -279,7 +279,7 @@ impl Eri3cHost {
                 la,
                 lb,
                 p0: vec![0],
-                rec: ClassShape::new(la, lb, 0, kind).rec,
+                rec: ClassShape::record_len(la, lb, kind),
                 ..Default::default()
             })
             .collect();

@@ -26,7 +26,7 @@ class JkSettings(TypedDict, total=False):
     df_storage: Literal["auto", "f64", "f48", "f40", "f32"]
     """Storage format of `df`'s three-index exchange tensor: `f64`, or the compressed `f48` (relative error at most 9e-13), `f40` (2e-10), `f32` (6e-8). `auto`: f64; a memory budget too small for it is a `host_memory` error that names the `memory_gib` needed (the compressed formats only when set, so memory never changes the arithmetic)."""
     df_long_range: Literal["auto", "stored", "one_sided"]
-    """Long-range exchange of range-separated hybrids with `df`: `stored` (B and B^omega in memory) or `one_sided` (raw integrals of one side per build). `auto`: stored when both fit the budget."""
+    """Long-range exchange of range-separated hybrids with `df`: `stored` (B and the long-range tensor in memory) or `one_sided` (the exchange operator's fitted coefficients, raw Coulomb integrals of the other side per build, J integral-direct). `auto`: stored when both fit the budget."""
     incremental: bool
     """Incremental Fock builds (from the change of the density) for integral-direct exact J/K and the seminumerical exchange."""
     incremental_reset: int
@@ -41,7 +41,7 @@ class GridSettings(TypedDict, total=False):
     """The grids of DFT."""
 
     xc: str | int | dict[str, Any]
-    """The XC quadrature of the SCF, gradients and Hessians: `linus:N` (1-4), a PySCF level `N`/`pyscf:N` (0-9), `orca:N` (ORCA 6.0.0's DefGrid 1-3), `psi4`, or a grid's full specification `{"kind": "spec", ...}`. `auto`: linus:3, for every calctype."""
+    """The XC quadrature of the SCF, gradients and Hessians: `linus:N` (1-5), a PySCF level `N`/`pyscf:N` (0-9), `orca:N` (ORCA 6.0.0's DefGrid 1-3), `psi4`, or a grid's full specification `{"kind": "spec", ...}`. `auto`: linus:3, for every calctype."""
     nlc: str | int | dict[str, Any]
     """The grid of VV10 nonlocal correlation (-V functionals). `auto`: by the XC grid's family: linus:1 with the default and linus grids, pyscf:3 with PySCF grids, ORCA's NL grid with `orca:N`, Psi4's VV10 grid with `psi4`."""
     kernel: str | int | dict[str, Any]
@@ -54,7 +54,7 @@ class PrecisionSettings(TypedDict, total=False):
     """The arithmetic."""
 
     fp64: Literal["auto", "native", "emulated"]
-    """How the GPU reaches FP64 accuracy in the density-fitted exchange GEMMs and fit: `native` (the FP64 units) or `emulated` (FP64 emulation on INT8 tensor cores; an input error where no family on the device can emulate, as with `jk: "exact"`, whose J/K is native FP64). `auto`: native on FP64-rich cards (A100, H100/H200) and the CPU, emulated on the others (D27) where an emulation runs on the device, else native (`resolved.settings` says which ran). `native` is valid wherever a device runs."""
+    """How the GPU reaches FP64 accuracy in the density-fitted exchange GEMMs and fit: `native` (the FP64 units) or `emulated` (FP64 emulation on INT8 tensor cores; an input error where no family on the device can emulate, as with `jk: "exact"`, whose J/K is native FP64). `auto`: native on FP64-rich cards (A100, H100/H200) and the CPU, emulated on the others where an emulation runs on the device, else native (`resolved.settings` says which ran). `native` is valid wherever a device runs."""
     fp32: Literal["auto", "off", "on"]
     """Where FP32 arithmetic may run outside the SCF loop: `off` (nowhere: FP64 throughout, VV10's pair sums too) or `on` (also the GPU's XC gradient, CPKS kernel, Hessian XC and VV10 gradient products; an input error where no family on the device has an FP32 path, such as a Hartree-Fock gradient). `auto`: linus's validated uses (the single-precision exchange of large RI responses, the GPU's CPKS and VV10 kernels with it, VV10's pair sums in double-float). `off` is valid wherever a device runs."""
     response: Literal["auto", "fp32", "fp64"]
@@ -242,7 +242,7 @@ class OutputSettings(TypedDict, total=False):
     """Optional outputs."""
 
     verbose: bool
-    """The SCF's progress lines: on stderr from the command line, in the output's `logs` in process (Python), which never prints."""
+    """The progress lines of the SCF and of a Hessian's steps: on stderr from the command line, in the output's `logs` in process (Python), which never prints."""
     orbitals: bool
     """The MO coefficients in the result (`mo_coefficients_alpha`/`_beta`, nbf x nmo)."""
     hamiltonian: bool

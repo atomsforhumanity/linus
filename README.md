@@ -15,7 +15,7 @@ exchange, `rij_cgk` = RI-J + compensated grid-based exchange):
 | HF (RHF, UHF) | exact, incore, df, rij_snk, rij_cgk | exact, incore, df, rij_snk, rij_cgk | exact, incore, df |
 | LDA, GGA, meta-GGA (SVWN, PBE, BLYP, TPSS, r2SCAN, any libxc functional) | all five | all five | exact, incore, df |
 | Global hybrids (B3LYP, B3LYP5, PBE0, TPSSh, mixtures) | all five | all five | exact, incore, df |
-| Range-separated hybrids (ωB97X, ωB97X-D3BJ, ωB97M-D3BJ, CAM-B3LYP, ωPBE) | all five (RI: Psi4's wK scheme) | all five | exact, incore, df |
+| Range-separated hybrids (ωB97X, ωB97X-D3BJ, ωB97M-D3BJ, CAM-B3LYP, ωPBE) | all five (RI: the long-range exchange in the robust fit, error second order in the fitting residual) | all five | exact, incore, df |
 | VV10 functionals (ωB97M-V, ωB97X-V, B97M-V) | all five | all five | exact, incore, df (VV10's kernel and explicit terms on the NLC grid) |
 
 Across all of them:
@@ -159,14 +159,14 @@ else the source tree's `data/basis` as it was compiled: a binary installed elsew
 
 ## Quick start
 
-B3LYP-D3(BJ)/def2-SVP gradient with RI-JK, in Python (`pip install afh-linus`):
+ωB97X-D3(BJ)/def2-TZVP gradient with RI-JK, in Python (`pip install afh-linus`):
 
 ```python
 import linus
 from qcdata import ProgramInput, Structure
 
 inp = ProgramInput(program="linus", calctype="gradient", structure=Structure.open("mol.xyz"),
-                   model={"method": "b3lyp-d3bj", "basis": "def2-svp"}, keywords={"jk": "df"})
+                   model={"method": "wb97x-d3bj", "basis": "def2-tzvp"}, keywords={"jk": "df"})
 out = linus.compute(inp)                     # one calculation in this process: a qcdata ProgramOutput
 out.results.energy, out.results.gradient, out.results.energy_components    # Eh, Eh/bohr (natoms x 3)
 out.execution.threads                        # threads "auto": the physical cores it may use, at most 8
@@ -179,7 +179,7 @@ with linus.Session(inp) as s:                # one molecule at many geometries
 The same with the command-line program (built from this repository: `cargo build --release`):
 
 ```bash
-linus mol.xyz --method b3lyp --dispersion d3bj --basis def2-svp --jk df --grad --json > out.json
+linus mol.xyz --method wb97x-d3bj --basis def2-tzvp --jk df --grad --json > out.json
 ```
 
 Energies, gradients and Hessians share the grid (`linus:3`) and the auxiliary basis

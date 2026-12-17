@@ -25,8 +25,8 @@ def test_error_types_keep_the_builtin_bases(water):
     # wb97x-d3 needs D3 with zero damping: rejected before any SCF, with the alternatives
     with pytest.raises(linus.UnsupportedError, match="wb97x-d3bj"):
         open_(method="wb97x-d3")
-    with pytest.raises(linus.InputError, match="1-4"):
-        open_(method="pbe", grid="linus:9")
+    with pytest.raises(linus.InputError, match="linus grid level 6 does not exist; use 1-5"):
+        open_(method="pbe", grid="linus:6")
     with pytest.raises(linus.InputError, match="COSX"):
         open_(method="pbe", grid="cosx:2")
     with pytest.raises(linus.InputError, match="df_storage"):
@@ -188,8 +188,8 @@ def test_cli_set_options_and_failures(cli, water, tmp_path):
     f = json.loads(p.stdout)
     assert p.returncode == 1 and f["success"] is False and f["error_kind"] == "convergence" and len(f["scf"]["history"]) == 2
     assert f["schema_version"] == 1
-    p = run("--method", "pbe", "--grid", "linus:9")
-    assert p.returncode == 2 and "1-4" in p.stderr
+    p = run("--method", "pbe", "--grid", "linus:6")
+    assert p.returncode == 2 and "1-5" in p.stderr
     # errors while setting up the calculation keep their kind (not "error")
     p = run("--method", "wb97x-d3", "--json")
     f = json.loads(p.stdout)

@@ -2,19 +2,22 @@
 //!
 //! The quantity of linus's CPU `df_gradient` (`two_electron::df::gradient` in the `linus`
 //! crate) for J and the exchange of the operator a/r + b erf(omega r)/r (a global hybrid's
-//! a_x K, or a range-separated hybrid's a K + b K_LR in the wK scheme of the SCF's DF-K:
-//! Coulomb integrals on one side, erf ones on the other, Coulomb metric), V = (P|Q), one
+//! a_x K, or a range-separated hybrid's a K + b K_LR with the SCF's robust long-range fit,
+//! (fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit) with the Coulomb metric), V = (P|Q), one
 //! auxiliary basis:
 //!
-//!   E^x   = sum_{P,mn} (mn|P)^x G_P,mn + sum_{P,mn} (mn|erf|P)^x G^w_P,mn + sum_PQ (P|Q)^x g_PQ,
-//!   G_P   = c_P D - sum_s w_s C_s (a X~^s_P + b/2 Y~^s_P) C_s^T,
-//!   G^w_P = -b/2 sum_s w_s C_s X~^s_P C_s^T,
-//!   g_PQ  = -1/2 c_P c_Q + sum_s w_s [a/2 <X~^s_P, X~^s_Q> + b/4 (<X~^s_P, Y~^s_Q> + <Y~^s_P, X~^s_Q>)],
+//!   E^x    = sum_{P,mn} (mn|P)^x G_P,mn + sum_{P,mn} (mn|erf|P)^x G^w_P,mn + sum_PQ (P|Q)^x g_PQ
+//!            + sum_PQ (P|erf|Q)^x g^w_PQ,
+//!   G_P    = c_P D - sum_s w_s C_s (a X~^s_P + b D~^s_P) C_s^T,
+//!   G^w_P  = -b sum_s w_s C_s X~^s_P C_s^T,
+//!   g_PQ   = -1/2 c_P c_Q + sum_s w_s [a/2 <X~^s_P, X~^s_Q> + b/2 (<X~^s_P, D~^s_Q> + <D~^s_P, X~^s_Q>)],
+//!   g^w_PQ = b/2 sum_s w_s <X~^s_P, X~^s_Q>,
 //!
 //! with gamma_P = (P|mn) D_mn, c = V^-1 gamma, X^s_P,ij = (P|ij) and Y^s_P,ij = (P|erf|ij) over
-//! the occupied orbitals C_s of spin s, X~ = V^-1 X, Y~ = V^-1 Y, and w_s = 2 for a closed shell
-//! (one set of orbitals for both spins), 1 for open shells. Without an erf part (b = 0) the
-//! Y and G^w terms vanish: a global hybrid with a = a_x.
+//! the occupied orbitals C_s of spin s, X~ = V^-1 X, D~ = V^-1 (Y - W X~) with the erf metric
+//! W = (P|erf|Q), and w_s = 2 for a closed shell (one set of orbitals for both spins), 1 for
+//! open shells. Without an erf part (b = 0) the D~, G^w and g^w terms vanish: a global hybrid
+//! with a = a_x.
 //!
 //! Work, in blocks of whole first shells (the kept shell pairs (A >= B) of [`DfLayout`] with A
 //! in a range, so their functions m lie in [m0, m1) and n in [0, m1)):
@@ -57,9 +60,11 @@
 //! Range-separated exchange: the same builders compute the erf integrals and derivatives
 //! ([`crate::eri3c`]'s erf kernels, compiled at the first such gradient or by
 //! `GpuDfGrad::prepare_operator`). Pass 1 forms Y from the erf integrals of each block beside X;
-//! the fit solves for Y~ too; the metric term gains the mixed X~/Y~ products (lower triangle,
-//! two GEMMs per column block); pass 2 runs twice per block, G with the Coulomb derivative
-//! kernels and G^w with the erf ones, through the same Zd buffer.
+//! the fit forms Y - W X~ (one GEMM with the erf metric, formed on the CPU) and solves it for
+//! D~; the metric term gains the mixed X~/D~ products (lower triangle, two GEMMs per column
+//! block) and the erf metric's term (contracted on the host with the erf derivative
+//! integrals); pass 2 runs twice per block, G with the Coulomb derivative kernels and G^w with
+//! the erf ones, through the same Zd buffer.
 //!
 //! Deterministic: cuBLAS in a fixed configuration, one writer per element in every kernel,
 //! blocks in a fixed order on one stream, atom and auxiliary sums in fixed point, the metric
@@ -728,6 +733,8 @@ mod device {
                     .iter()
                     .map(|o| (o * o + o * (o + 1) / 2) * self.naux)
                     .sum::<usize>();
+                // the robust long-range fit: the erf metric W (fit) and its term g^w (metric)
+                b += 8 * self.naux * self.naux;
             }
             b
         }
@@ -1178,7 +1185,15 @@ mod device {
                 )
             };
             solve(&self.gemm, &mut pass1.gamma, 1)?;
-            // xp[op][spin]: X~ (op 0) and Y~ (op 1), packed
+            // the robust long-range fit's erf metric W = (P|erf|Q) (formed on the CPU)
+            let wmet = match (with_k, c.with_lr) {
+                (true, true) => Some(gpu.upload_granted(
+                    self.workspace.as_ref(),
+                    &crate::cpu::metric(&crate::cpu::Aux3c::new(&self.aux), 0.0, &c.erf),
+                )?),
+                _ => None,
+            };
+            // xp[op][spin]: X~ (op 0) and D~ = V^-1 (Y - W X~) (op 1), packed
             let mut xp: Vec<Vec<Option<DeviceBuf<f64>>>> =
                 (0..y.len()).map(|_| Vec::new()).collect();
             if with_k {
@@ -1187,7 +1202,8 @@ mod device {
                     .enumerate()
                     .flat_map(|(op, yo)| yo.iter().enumerate().map(move |e| (op, e)))
                 {
-                    let xp = &mut xp[xo];
+                    let (done, rest) = xp.split_at_mut(xo);
+                    let xp = &mut rest[0];
                     let o = ncols[sp];
                     if o == 0 {
                         xp.push(None);
@@ -1209,10 +1225,23 @@ mod device {
                             ],
                         )
                     }?;
+                    if let (1, Some(w), Some(Some(x0))) = (xo, &wmet, done.first().map(|d| &d[sp]))
+                    {
+                        // Y - W X~, X~ fitted (op 0, packed alike)
+                        self.gemm.gemm(
+                            Arith::Fp64,
+                            GemmDims::new(Op::N, Op::N, naux, npair, naux),
+                            (-1.0, 1.0),
+                            MatRef::new(w, 0, naux),
+                            MatRef::new(x0, 0, naux),
+                            MatMut::new(&mut x, 0, naux),
+                        )?;
+                    }
                     solve(&self.gemm, &mut x, npair)?;
                     xp.push(Some(x));
                 }
             }
+            drop(wmet);
             c.tl.close(|ts| &mut ts.fit, s)?;
             Ok(xp)
         }
@@ -1264,7 +1293,7 @@ mod device {
                         }
                         first = false;
                     }
-                    // b/4 w_s (X~ Y~^T + Y~ X~^T), the lower triangle by column blocks
+                    // b/2 w_s (X~ D~^T + D~ X~^T), the lower triangle by column blocks
                     if let Some(Some(yw)) = xp.get(1).map(|v| &v[sp]) {
                         for b in 0..nb {
                             let (j0, j1) = (b * naux / nb, (b + 1) * naux / nb);
@@ -1273,7 +1302,7 @@ mod device {
                                     Arith::Fp64,
                                     GemmDims::new(Op::N, Op::T, naux - j0, j1 - j0, npair),
                                     (
-                                        0.25 * b_lr * w_s,
+                                        0.5 * b_lr * w_s,
                                         if first && std::ptr::eq(l, x) {
                                             0.0
                                         } else {
@@ -1290,6 +1319,32 @@ mod device {
                     }
                 }
             }
+            // the robust long-range fit's erf metric term g^w = b/2 w_s X~ X~^T (lower triangle)
+            let mut gw = if with_k && c.with_lr {
+                let mut gw =
+                    gpu.alloc_zeros_granted::<f64>(self.workspace.as_ref(), naux * naux)?;
+                let nb = naux
+                    .div_ceil(METRIC_COLUMN_BLOCK)
+                    .clamp(1, METRIC_BLOCKS_MAX);
+                for sp in 0..ncols.len() {
+                    let Some(x) = &xp[0][sp] else { continue };
+                    let npair = ncols[sp] * (ncols[sp] + 1) / 2;
+                    for b in 0..nb {
+                        let (j0, j1) = (b * naux / nb, (b + 1) * naux / nb);
+                        self.gemm.gemm(
+                            Arith::Fp64,
+                            GemmDims::new(Op::N, Op::T, naux - j0, j1 - j0, npair),
+                            (0.5 * b_lr * w_s, 1.0),
+                            MatRef::new(x, j0, naux),
+                            MatRef::new(x, j0, naux),
+                            MatMut::new(&mut gw, j0 * naux + j0, naux),
+                        )?;
+                    }
+                }
+                Some(gw)
+            } else {
+                None
+            };
             c.tl.close(|ts| &mut ts.metric_gemm, s)?;
             let mut hgm = gpu.download(&gm)?;
             drop(gm);
@@ -1301,6 +1356,17 @@ mod device {
                         hgm[off + j * naux + i] = hgm[off + i * naux + j];
                     }
                 }
+            }
+            if let Some(gw) = gw.take() {
+                // after the K term(s): g^w, mirrored
+                let mut hw = gpu.download(&gw)?;
+                drop(gw);
+                for j in 0..naux {
+                    for i in 0..j {
+                        hw[j * naux + i] = hw[i * naux + j];
+                    }
+                }
+                hgm.extend(hw);
             }
             Ok(hgm)
         }
@@ -1351,7 +1417,7 @@ mod device {
             let plan = Eri2DerivPlan::new(&self.aux, &self.ap, DerivOrder::One, opts)
                 .expect("auxiliary pairs of order 1");
             let mut ws2 = plan.workspace();
-            (0..nterm)
+            let mut out: Vec<Vec<[f64; 3]>> = (0..nterm)
                 .map(|t| {
                     if t == 1 && !with_k {
                         vec![[0.0; 3]; natom]
@@ -1362,7 +1428,21 @@ mod device {
                         g
                     }
                 })
-                .collect()
+                .collect();
+            if hgm.len() > nterm * n2a {
+                // the erf metric's term of the robust long-range fit, into the exchange's term
+                let opts = Eri2DerivOptions {
+                    thresh: DfThresholds::default().metric_deriv,
+                    op: c.erf,
+                };
+                let plan = Eri2DerivPlan::new(&self.aux, &self.ap, DerivOrder::One, opts)
+                    .expect("auxiliary pairs of order 1");
+                let mut g = vec![[0.0; 3]; self.aux.natom()];
+                let gm = AoMatrix::row_major(&hgm[nterm * n2a..(nterm + 1) * n2a], naux);
+                plan.gradient(gm, &mut g, &mut plan.workspace());
+                super::super::add_atoms(&mut out[nterm - 1], &g);
+            }
+            out
         }
 
         /// Pass 2 (step 4, the three-center term) per block: Zd by GEMMs, then per sub-block of
@@ -1421,18 +1501,18 @@ mod device {
                     let nm = m1 - m0;
                     let s = c.tl.mark()?;
                     if let (Some(zd), Some(t)) = (zd.as_mut(), tbuf.as_mut()) {
-                        // Zd = sum_s w_s C_s M_s C_s^T: op 0 M = a X~ + b/2 Y~, op 1 M = b/2 X~
+                        // Zd = sum_s w_s C_s M_s C_s^T: op 0 M = a X~ + b D~, op 1 M = b X~
                         let terms: Vec<(usize, f64)> = if op == 0 {
                             let mut v = vec![];
                             if a_x != 0.0 {
                                 v.push((0, a_x));
                             }
                             if with_lr {
-                                v.push((1, 0.5 * b_lr));
+                                v.push((1, b_lr));
                             }
                             v
                         } else {
-                            vec![(0, 0.5 * b_lr)]
+                            vec![(0, b_lr)]
                         };
                         let mut first = true;
                         for sp in 0..nsp {

@@ -50,16 +50,28 @@
 //! Validation: equal to DfDerivJk's terms (tests below) and through the Hessian checks
 //! (tests/python/compare_hess_pyscf.py).
 //!
-//! Range-separated hybrids (`wk_hessian_2e`): the SCF's RI exchange in Psi4's wK scheme,
-//! E_x = -1/2 sum_s f_s sum_ij B_s,ij^T V^-1 W_s,ij with W = (P|w|ij) for the operator
-//! w = a/r + b erf(omega r)/r and the Coulomb metric V, is a bilinear form in B and W; by the
-//! polarization identity, sym(B^T V^-1 W) = 1/4 [(B+W)^T V^-1 (B+W) - (B-W)^T V^-1 (B-W)], it
-//! is the sum of two exchange energies of the global-hybrid form above with the 3-center
-//! integrals of the operators w+ = (1 + a)/r + b erf and w- = (1 - a)/r - b erf and a_x = 1/4
-//! and -1/4 (`df_hessian_2e_op`; the metric stays Coulomb). Every term of the Hessian
-//! (explicit 3c/2c second derivatives, the cross term R V^-1 R, F^x C) is linear in such a
-//! form, so the two calls plus a Coulomb-only call give the wK Hessian exactly, with the tested
-//! global-hybrid code (twice the exchange work of a global hybrid, as the wK SCF).
+//! Range-separated hybrids (`wk_hessian_2e`): the SCF's RI exchange with the robust
+//! long-range fit, for w = a/r + b erf(omega r)/r and the Coulomb metric,
+//! E_x = -1/2 sum_s f_s sum_ij [a B^T V^-1 B + b (2 B^T V^-1 Y - B^T V^-1 W V^-1 B)]_s,ij with
+//! B = (P|ij), Y = (P|erf|ij) and the erf metric W = (P|erf|Q), is the bilinear form of Psi4's
+//! wK scheme with b doubled, -1/2 sum_s f_s sum_ij B^T V^-1 W2 (W2 = (P|w2|ij), w2 = a/r + 2b erf),
+//! plus the term +b/2 sum_s f_s sum_ij X^T W X of the fitted pairs X = V^-1 B. By the
+//! polarization identity, sym(B^T V^-1 W2) = 1/4 [(B+W2)^T V^-1 (B+W2) - (B-W2)^T V^-1 (B-W2)],
+//! the bilinear form is the sum of two exchange energies of the global-hybrid form above with the
+//! 3-center integrals of the operators (1 + a)/r + 2b erf and (1 - a)/r - 2b erf and a_x = 1/4
+//! and -1/4 (`df_hessian_2e_op`; the metric stays Coulomb). The last term is the global-hybrid
+//! form with the erf metric in the middle, -a_x/2 sum_s f_s B^T V^-1 W V^-1 B with a_x = -b and
+//! Coulomb integrals (`sandwich`, in the call that also takes J): with U = V^-1 W X,
+//! Q^x = W^x X - V^x U and P = V^-1 W V^-1, its second derivative at fixed orbitals is
+//! -a_x sum_s f_s [R^x P R^y + Q^x V^-1 R^y + R^x V^-1 Q^y] plus the explicit integrals
+//! -a_x/2 sum_s f_s [2 U^T (B^xy - V^xy X) + X^T W^xy X], and its K^x C has U in place of X in the
+//! integral-derivative terms and sum_P (V^-1 W Z)_P R^x_P + sum_P Z_P Q^x_P in place of
+//! sum_P Z_P R^x_P. The cross term R P R is the global-hybrid one with P in place of V^-1 (H-bar
+//! = P H, gbar = P G^T, Vinv = P); Q^x has an a part (delta(P in A) Eq^k_P,
+//! Eq^k = Gw^k X - G^k U) and a c part (sum_{Q in A} (Gw^k_QP X_Q - G^k_QP U_Q)), and the Q terms
+//! are formed in the first pass, where every R^x is at hand. Every term is linear in such forms,
+//! so the three calls give the Hessian exactly, with the tested global-hybrid code (about three
+//! times the exchange work of a global hybrid).
 
 use crate::df::common::{aux_blocks, solve_metric_mmajor, MetricSolve, Mo3c, SendPtr};
 use crate::df::CoulombMetric;
@@ -67,6 +79,7 @@ use faer::{Accum, Mat, MatMut, MatRef, Par};
 use linus_base::linalg::{abt_split_part, column_blocks, matmul, matmul_part, Whole};
 use linus_base::linalg::{solve_lower_in_place, solve_upper_in_place};
 use linus_base::memory::MemoryLimit;
+use linus_base::progress::Progress;
 use linus_core::timing::{JkSplit, Span, Timers};
 use linus_ints::eri3c::DfThresholds;
 use linus_ints::operator::Operator;
@@ -93,6 +106,51 @@ const DBLOCK_BYTES: usize = 256 << 20;
 /// Auxiliary functions per sub-chunk of the exchange cross term (R and V^-1 R buffers of
 /// 3N x sub x o^2 each).
 const RZ_BYTES: usize = 192 << 20;
+
+/// The bytes of the arrays [`df_hessian_2e`] sizes from the problem that live through its first
+/// pass beside its inputs: Z = V^-1 (P|m i) with the orbitals and the density, X with its packed
+/// copy and E, the metric's derivative rows G^k with gbar^k = V^-1 G^k^T and V^-1, gamma^x and
+/// V^x c, the F^x C accumulators and the Gram matrices; with a range-separated hybrid
+/// (`range_separated`: Psi4's wK scheme, three calls) the F^x C summed over the calls beside the
+/// call's and the robust long-range fit's erf-metric term (Z^W beside Z, U and Eq, at most
+/// naux o^2 each, twelve naux^2 arrays and two sub-chunks' Q buffers). Its blocks of fixed size (`MO_BLOCK_BYTES`, `DBLOCK_BYTES`, `RZ_BYTES`: the MO pass's
+/// integrals, the derivative blocks, the exchange's sub-chunks; at most a few GiB, fixed by the
+/// problem, never by the memory) are left to the caller's allowance, and its H-bar blocks are a
+/// share of the memory limit (`linus_base::memory::MemoryLimit::hbar_mb`). `occ`: occupied
+/// orbitals per channel; `natom`: the atoms (3 natom perturbations); `with_k`: exact exchange.
+pub fn df_hessian_workspace(
+    nbf: usize,
+    natom: usize,
+    naux: usize,
+    occ: &[usize],
+    with_k: bool,
+    range_separated: bool,
+) -> usize {
+    let n = nbf;
+    let n3 = 3 * natom;
+    let ot: usize = occ.iter().sum();
+    let npk = |o: usize| o * (o + 1) / 2;
+    let nch = occ.len();
+    // Z, the orbitals, the density, gamma and c; G^k, gamma^x, V^x c; the accumulators
+    let mut b = n * naux * ot + 2 * n * ot + n * n + 2 * naux;
+    b += 3 * naux * naux + 2 * naux * n3;
+    b += n * n3 * ot + 3 * n * n + 2 * n3 * n * ot + 3 * n * ot + 2 * nch * n3 * n3;
+    if with_k {
+        // X, its packed copy and E; gbar^k and V^-1
+        b += occ
+            .iter()
+            .map(|&o| naux * o * o + 4 * naux * npk(o))
+            .sum::<usize>();
+        b += 4 * naux * naux;
+    }
+    let mut extra = 0;
+    if range_separated {
+        b += n3 * n * ot;
+        b += n * naux * ot + 4 * naux * ot * ot + 12 * naux * naux;
+        extra = 2 * RZ_BYTES;
+    }
+    8 * b + extra
+}
 
 /// Solve V X = B (V = L L^T) for B naux x w stored row-major (`data`), in column blocks
 /// (column-major copies; faer's solves are slow on the row-major layout). The blocks
@@ -126,6 +184,94 @@ fn solve_v_rows(l: MatRef<'_, f64>, data: &mut [f64], w: usize) {
             for r in 0..naux {
                 for j in 0..wc {
                     *p.add(r * w + c0 + j) = t[(r, j)];
+                }
+            }
+        }
+    });
+}
+
+/// V^-1 W B for B naux x w stored row-major (`data`, in place; V = L L^T, W symmetric naux x
+/// naux): the erf metric's term of the robust long-range fit. Column blocks as
+/// [`solve_v_rows`], the product W B taken as a part of the whole of `whole_cols` columns
+/// ([`matmul_part`]), so every column has the bits it has in any other blocking (an H-bar pass's
+/// columns are a slice of the single pass's).
+fn apply_vinv_w_rows(
+    l: MatRef<'_, f64>,
+    w: MatRef<'_, f64>,
+    data: &mut [f64],
+    width: usize,
+    whole_cols: usize,
+) {
+    let naux = l.nrows();
+    if width == 0 || naux == 0 {
+        return;
+    }
+    // the raw-pointer reads and writes below stay inside data[..naux * width]
+    assert!(
+        data.len() >= naux * width,
+        "apply_vinv_w_rows: buffer shorter than naux x w"
+    );
+    let blocks: Vec<Range<usize>> = column_blocks(width, 256).collect();
+    let ptr = SendPtr(data.as_mut_ptr());
+    blocks.into_par_iter().for_each(|cols| {
+        let (c0, wc) = (cols.start, cols.len());
+        let mut t = Mat::<f64>::zeros(naux, wc);
+        // SAFETY: each task reads and writes only its block of columns of the naux x w buffer
+        unsafe {
+            let p = ptr.get();
+            for r in 0..naux {
+                for j in 0..wc {
+                    t[(r, j)] = *p.add(r * width + c0 + j);
+                }
+            }
+            let mut y = Mat::<f64>::zeros(naux, wc);
+            let whole = Whole {
+                rows: naux,
+                cols: whole_cols.max(width),
+            };
+            matmul_part(
+                whole,
+                y.as_mut(),
+                Accum::Replace,
+                w,
+                t.as_ref(),
+                1.0,
+                Par::Seq,
+            );
+            solve_lower_in_place(l, y.as_mut(), Par::Seq);
+            solve_upper_in_place(l.transpose(), y.as_mut(), Par::Seq);
+            for r in 0..naux {
+                for j in 0..wc {
+                    *p.add(r * width + c0 + j) = y[(r, j)];
+                }
+            }
+        }
+    });
+}
+
+/// V^-1 W Z for every slab of an m-major [m][P][i] buffer `z` (each slab naux x o), in place:
+/// slabs in chunks of max(256 / o, 1), each a sequential GEMM and solve (independent of the
+/// thread count).
+fn apply_vinv_w_mmajor(l: MatRef<'_, f64>, w: MatRef<'_, f64>, z: &mut [f64], o: usize) {
+    let naux = l.nrows();
+    if o == 0 || z.is_empty() {
+        return;
+    }
+    let mc = (256 / o).max(1);
+    z.par_chunks_mut(mc * naux * o).for_each(|zc| {
+        let nm = zc.len() / (naux * o);
+        let t = Mat::<f64>::from_fn(naux, nm * o, |p, c| {
+            let (mm, i) = (c / o, c % o);
+            zc[mm * naux * o + p * o + i]
+        });
+        let mut y = Mat::<f64>::zeros(naux, nm * o);
+        matmul(y.as_mut(), Accum::Replace, w, t.as_ref(), 1.0, Par::Seq);
+        solve_lower_in_place(l, y.as_mut(), Par::Seq);
+        solve_upper_in_place(l.transpose(), y.as_mut(), Par::Seq);
+        for mm in 0..nm {
+            for p in 0..naux {
+                for i in 0..o {
+                    zc[mm * naux * o + p * o + i] = y[(p, mm * o + i)];
                 }
             }
         }
@@ -179,6 +325,16 @@ fn unpack_sym(src: &[f64], o: usize, dst: &mut [f64]) {
 
 const SQRT2: f64 = std::f64::consts::SQRT_2;
 
+/// The erf metric term's plain bars (`df_hessian_2e_phases` with `sandwich`): the erf metric's
+/// derivative rows Gw^k (row-major [k][P][Q], (∂_k P|erf|Q)), V^-1 G^k^T and V^-1 Gw^k^T
+/// (column-major) and V^-1, for Q^x = W^x X - V^x U and V^-1 Q^x.
+struct QBars {
+    gw: Vec<f64>,
+    gbar_v: Vec<Vec<f64>>,
+    gbar_w: Vec<Vec<f64>>,
+    vinv_v: Mat<f64>,
+}
+
 /// Per-channel data.
 struct Chan {
     o: usize,
@@ -205,6 +361,7 @@ pub fn df_hessian_2e(
     xop: Option<Operator>,
     mem: MemoryLimit,
     par: Par,
+    progress: &Progress,
     timers: &mut Timers,
 ) -> DfHess2e {
     assert!(
@@ -212,7 +369,9 @@ pub fn df_hessian_2e(
         "df_hessian_2e needs pairs with second-order derivative expansions"
     );
     match xop.map(|op| (op, op.global_fraction())) {
-        Some((op, None)) => wk_hessian_2e(basis, pairs, aux, metric, occ, f, op, mem, par, timers),
+        Some((op, None)) => wk_hessian_2e(
+            basis, pairs, aux, metric, occ, f, op, mem, par, progress, timers,
+        ),
         global => df_hessian_2e_op(
             basis,
             pairs,
@@ -223,16 +382,20 @@ pub fn df_hessian_2e(
             global.and_then(|g| g.1).unwrap_or(0.0),
             true,
             &Operator::Coulomb,
+            None,
             mem,
             par,
+            progress,
             timers,
         ),
     }
 }
 
 /// [`df_hessian_2e`] of a range-separated hybrid with the exact exchange of the operator
-/// `x` = a/r + b erf(omega r)/r, a K + b K_LR(omega), in Psi4's wK scheme (the SCF's RI-K): J
-/// plus the two polarization terms of the module docs.
+/// `x` = a/r + b erf(omega r)/r, a K + b K_LR(omega), with the SCF's RI-K (the robust long-range
+/// fit, module docs): J with the robust fit's (fit|erf|fit) term (the Coulomb integrals with the
+/// erf metric in the middle, a_x = -b), plus the two polarization terms of the bilinear part with
+/// b doubled.
 #[allow(clippy::too_many_arguments)]
 pub fn wk_hessian_2e(
     basis: &BasisSet,
@@ -244,8 +407,11 @@ pub fn wk_hessian_2e(
     x: Operator,
     mem: MemoryLimit,
     par: Par,
+    progress: &Progress,
     timers: &mut Timers,
 ) -> DfHess2e {
+    let (a, b, omega) = (x.coulomb(), x.long_range(), x.omega());
+    let robust = b != 0.0 && omega > 0.0;
     let mut out = df_hessian_2e_op(
         basis,
         pairs,
@@ -253,28 +419,30 @@ pub fn wk_hessian_2e(
         metric,
         occ,
         f,
-        0.0,
+        if robust { -b } else { 0.0 },
         true,
         &Operator::Coulomb,
+        robust.then_some(omega),
         mem,
         par,
+        progress,
         timers,
     );
     for (ax, op) in [
         (
             0.25,
             Operator::Attenuated {
-                coulomb: 1.0 + x.coulomb(),
-                long_range: x.long_range(),
-                omega: x.omega(),
+                coulomb: 1.0 + a,
+                long_range: 2.0 * b,
+                omega,
             },
         ),
         (
             -0.25,
             Operator::Attenuated {
-                coulomb: 1.0 - x.coulomb(),
-                long_range: -x.long_range(),
-                omega: x.omega(),
+                coulomb: 1.0 - a,
+                long_range: -2.0 * b,
+                omega,
             },
         ),
     ] {
@@ -282,7 +450,7 @@ pub fn wk_hessian_2e(
             continue;
         }
         let p = df_hessian_2e_op(
-            basis, pairs, aux, metric, occ, f, ax, false, &op, mem, par, timers,
+            basis, pairs, aux, metric, occ, f, ax, false, &op, None, mem, par, progress, timers,
         );
         out.hess.iter_mut().zip(&p.hess).for_each(|(u, v)| *u += v);
         for (fo, fp) in out.fxo.iter_mut().zip(&p.fxo) {
@@ -294,8 +462,52 @@ pub fn wk_hessian_2e(
     out
 }
 
+/// The robust long-range fit's own term of a range-separated operator `x` = a/r + b erf(omega r)/r
+/// (b != 0, omega > 0): +b/2 sum_s f_s sum_ij X^T W X of the fitted pairs X = V^-1 (P|ij) with the
+/// erf metric W, whose Hessian terms (explicit and F^x C) [`wk_hessian_2e`] adds to the bilinear
+/// form of Psi4's wK scheme with b doubled (the call that also takes J); for an engine that
+/// computes that bilinear form itself (the device's) and takes this term from the CPU. None
+/// without an erf part.
+#[allow(clippy::too_many_arguments)]
+pub fn robust_lr_hessian_2e(
+    basis: &BasisSet,
+    pairs: &PairSet,
+    aux: &BasisSet,
+    metric: &CoulombMetric,
+    occ: &[MatRef<'_, f64>],
+    f: &[f64],
+    x: Operator,
+    mem: MemoryLimit,
+    par: Par,
+    progress: &Progress,
+    timers: &mut Timers,
+) -> Option<DfHess2e> {
+    let (b, omega) = (x.long_range(), x.omega());
+    if b == 0.0 || omega <= 0.0 {
+        return None;
+    }
+    Some(df_hessian_2e_op(
+        basis,
+        pairs,
+        aux,
+        metric,
+        occ,
+        f,
+        -b,
+        false,
+        &Operator::Coulomb,
+        Some(omega),
+        mem,
+        par,
+        progress,
+        timers,
+    ))
+}
+
 /// [`df_hessian_2e`] with the exchange energy -a_x/2 sum_s f_s B_s^T V^-1 B_s of the 3-center
-/// integrals B_s,P,ij = (P|xop|ij) of the operator `xop` (Coulomb metric V), and the Coulomb
+/// integrals B_s,P,ij = (P|xop|ij) of the operator `xop` (Coulomb metric V), or with `sandwich`
+/// = Some(omega) -a_x/2 sum_s f_s B_s^T V^-1 W V^-1 B_s with the erf metric W = (P|erf(omega r)/r|Q)
+/// in the middle (the robust long-range fit's (fit|erf|fit) term; xop = 1/r), and the Coulomb
 /// terms only with `want_j` (which needs xop = 1/r). Timed as `hess_2e`, split into J, K and
 /// shared ([`linus_core::timing::Timers::add_jk`]) with the call's phases under their part:
 /// a call of the Coulomb terms alone is J (`hess_2e_j_*`), one of the exchange alone K
@@ -312,8 +524,10 @@ fn df_hessian_2e_op(
     a_x: f64,
     want_j: bool,
     xop: &Operator,
+    sandwich: Option<f64>,
     mem: MemoryLimit,
     par: Par,
+    progress: &Progress,
     timers: &mut Timers,
 ) -> DfHess2e {
     let t0 = Instant::now();
@@ -328,8 +542,10 @@ fn df_hessian_2e_op(
         a_x,
         want_j,
         xop,
+        sandwich,
         mem,
         par,
+        progress,
         &mut phases,
     );
     let secs = t0.elapsed().as_secs_f64();
@@ -382,14 +598,38 @@ fn df_hessian_2e_phases(
     a_x: f64,
     want_j: bool,
     xop: &Operator,
+    sandwich: Option<f64>,
     mem: MemoryLimit,
     par: Par,
+    progress: &Progress,
     timers: &mut Timers,
 ) -> DfHess2e {
     assert!(
         !want_j || xop.is_coulomb(),
         "df_hessian_2e_op: the Coulomb terms need the Coulomb operator"
     );
+    assert!(
+        sandwich.is_none() || xop.is_coulomb(),
+        "df_hessian_2e_op: the erf metric's term has Coulomb integrals"
+    );
+    // the call, for the progress parts and the peak-memory checkpoints
+    // (mem_hwm_gb_df_<call>_<stage>)
+    let call = if want_j {
+        "j"
+    } else if a_x > 0.0 {
+        "k"
+    } else {
+        "km"
+    };
+    let report = |part: &str, t0: Instant, at: (usize, usize)| {
+        progress.part(
+            ("hessian", "two_electron"),
+            call,
+            part,
+            at,
+            t0.elapsed().as_secs_f64(),
+        )
+    };
     let coul = xop.is_coulomb();
     let n = basis.nbf;
     let n2 = n * n;
@@ -515,6 +755,7 @@ fn df_hessian_2e_phases(
     }
     drop(mo);
     timers.add("mo", t0.elapsed().as_secs_f64());
+    report("mo", t0, (1, 1));
     let t0 = Instant::now();
     // c = V^-1 gamma, Z_s = V^-1 (P|m i), X_s = C_s^T Z_s ([P][i][j])
     let mut cfit = gamma.clone();
@@ -548,19 +789,46 @@ fn df_hessian_2e_phases(
             xs
         })
         .collect();
-    timers.add("fit", t0.elapsed().as_secs_f64());
-    // peak-memory checkpoints per call (mem_hwm_gb_df_<call>_<stage>)
-    let call = if want_j {
-        "j"
-    } else if a_x > 0.0 {
-        "k"
-    } else {
-        "km"
+    // the erf metric's term (sandwich): W = (P|erf|Q), U_s = V^-1 W X_s ([P][i][j]) and
+    // Z^W_s = V^-1 W Z_s (m-major), the weights of K^x C's term 2
+    let sw = sandwich.filter(|_| with_k);
+    let wmat: Option<Mat<f64>> = sw.map(|omega| {
+        let w = crate::df::common::erf_metric(aux3c, omega);
+        Mat::from_fn(naux, naux, |i, j| w[i * naux + j])
+    });
+    let u: Vec<Vec<f64>> = match &wmat {
+        Some(w) => ch
+            .iter()
+            .enumerate()
+            .map(|(s, c)| {
+                let mut us = x[s].clone();
+                apply_vinv_w_rows(lr, w.as_ref(), &mut us, c.o * c.o, c.o * c.o);
+                us
+            })
+            .collect(),
+        None => Vec::new(),
     };
+    let mut zw: Vec<Vec<f64>> = match &wmat {
+        Some(w) => ch
+            .iter()
+            .enumerate()
+            .map(|(s, c)| {
+                let mut v = z[s].clone();
+                apply_vinv_w_mmajor(lr, w.as_ref(), &mut v, c.o);
+                v
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    // the exchange's weights of the 3-center terms: X, or U with the erf metric
+    let xk: &[Vec<f64>] = if sw.is_some() { &u } else { &x };
+    timers.add("fit", t0.elapsed().as_secs_f64());
+    report("fit", t0, (1, 1));
     linus_base::memory::mem_mark(timers, &format!("df_{call}_fit"));
 
     // ---- metric derivatives: G^k (rows (∂_k P|Q)), V^x c, gbar^k = V^-1 G^k^T, Vinv ----
     let t0 = Instant::now();
+    let t_setup = t0;
     let mut gd = vec![0.0; 3 * naux * naux];
     let metric = Eri2DerivOptions {
         thresh: DfThresholds::default().metric_deriv,
@@ -613,6 +881,70 @@ fn df_hessian_2e_phases(
     } else {
         (Vec::new(), Mat::zeros(0, 0))
     };
+    // the erf metric's term (sandwich): the cross term R^x P R^y with P = V^-1 W V^-1 takes the
+    // exchange's bars with P (gbar^k = P G^k^T, Vinv = P, H-bar = P H), and the cross terms of
+    // Q^x = W^x X - V^x U, 2 (Q^x V^-1 R^y + R^x V^-1 Q^y), the plain ones (V^-1 G^k^T, V^-1
+    // Gw^k^T and V^-1, with Gw^k_PQ = (∂_k P|erf|Q))
+    let (gbar, vinv, qbars) = match (&wmat, sw) {
+        (Some(w), Some(omega)) => {
+            let mut gdw = vec![0.0; 3 * naux * naux];
+            Eri2DerivPlan::new(
+                aux,
+                &ap,
+                DerivOrder::One,
+                Eri2DerivOptions {
+                    thresh: DfThresholds::default().metric_deriv,
+                    op: Operator::LongRange { omega },
+                },
+            )
+            .expect("auxiliary pairs of order 2")
+            .deriv_integrals(&mut gdw);
+            // V^-1 W M for a column-major naux x naux M
+            let vinv_w = |m: &[f64]| -> Vec<f64> {
+                let mut t = linus_base::linalg::mm(
+                    w.as_ref(),
+                    MatRef::from_column_major_slice(m, naux, naux),
+                    par,
+                );
+                solve_lower_in_place(lr, t.as_mut(), par);
+                solve_upper_in_place(lr.transpose(), t.as_mut(), par);
+                (0..naux * naux).map(|i| t[(i % naux, i / naux)]).collect()
+            };
+            let gbar_p: Vec<Vec<f64>> = gbar.iter().map(|gk| vinv_w(gk)).collect();
+            let vinv_flat: Vec<f64> = (0..naux * naux)
+                .map(|i| vinv[(i % naux, i / naux)])
+                .collect();
+            let vp = vinv_w(&vinv_flat);
+            let vinv_p = Mat::from_fn(naux, naux, |i, j| {
+                0.5 * (vp[i + naux * j] + vp[j + naux * i])
+            });
+            let gbar_w: Vec<Vec<f64>> = gdw
+                .chunks_exact(naux * naux)
+                .map(|gk| {
+                    let mut y = gk.to_vec();
+                    solve_lower_in_place(
+                        lr,
+                        MatMut::from_column_major_slice_mut(&mut y, naux, naux),
+                        par,
+                    );
+                    solve_upper_in_place(
+                        lr.transpose(),
+                        MatMut::from_column_major_slice_mut(&mut y, naux, naux),
+                        par,
+                    );
+                    y
+                })
+                .collect();
+            let q = QBars {
+                gw: gdw,
+                gbar_v: gbar,
+                gbar_w,
+                vinv_v: vinv,
+            };
+            (gbar_p, vinv_p, Some(q))
+        }
+        _ => (gbar, vinv, None),
+    };
     timers.add("metric", t0.elapsed().as_secs_f64());
 
     // ---- derivative-integral pair data and blocks ----
@@ -625,6 +957,7 @@ fn df_hessian_2e_phases(
     let mut ibuf = vec![0.0; 3 * n2 * maxnq];
     let mut last_nq = usize::MAX;
     timers.add("setup", t0.elapsed().as_secs_f64());
+    report("setup", t_setup, (1, 1));
 
     // atom blocks of the V^-1 side (Hbar of one block in memory at a time)
     let ybl: Vec<Range<usize>> = if with_k {
@@ -637,7 +970,8 @@ fn df_hessian_2e_phases(
         // the first block shares the budget with Z = V^-1 (P|mi), freed after the first pass, but
         // gets at least half of it (with Z larger than the budget, the old limit of zero made
         // every atom its own pass: ts61 needed a 4000 MB budget)
-        let zmb = (n * naux * ot * 8) as f64 / 1e6;
+        // (the erf metric's term holds Z^W = V^-1 W Z beside Z)
+        let zmb = (n * naux * ot * 8 * if sw.is_some() { 2 } else { 1 }) as f64 / 1e6;
         let mut out: Vec<Range<usize>> = vec![];
         let mut a0 = 0;
         let mut acc = 0.0;
@@ -702,11 +1036,76 @@ fn df_hessian_2e_phases(
             v
         })
         .collect();
+    // the erf metric's term: packed U_s and Eq^k_s,P = sum_Q (Gw^k_PQ X_Q - G^k_PQ U_Q) ([k][P][npk]:
+    // Q^x = delta(P in A) Eq^k_P + sum_{Q in A} (Gw^k_QP X_Q - G^k_QP U_Q)), the cross terms
+    // T1[x][y] = sum_P (V^-1 Q^x)_P . R^y_P per channel, and the sub-chunks' Q^x and V^-1 Q^x
+    let (up, eq): (Vec<Vec<f64>>, Vec<Vec<f64>>) = match &qbars {
+        Some(q) => ch
+            .iter()
+            .enumerate()
+            .map(|(s, c)| {
+                let npk = c.o * (c.o + 1) / 2;
+                let mut v = vec![0.0; naux * npk];
+                pack_sym(&u[s], c.o, &mut v);
+                let mut e = vec![0.0; 3 * naux * npk];
+                if npk > 0 {
+                    for k in 0..3 {
+                        let ek = MatMut::from_row_major_slice_mut(
+                            &mut e[k * naux * npk..(k + 1) * naux * npk],
+                            naux,
+                            npk,
+                        );
+                        let gwk = MatRef::from_row_major_slice(
+                            &q.gw[k * naux * naux..(k + 1) * naux * naux],
+                            naux,
+                            naux,
+                        );
+                        matmul(
+                            ek,
+                            Accum::Replace,
+                            gwk,
+                            MatRef::from_row_major_slice(&xp[s], naux, npk),
+                            1.0,
+                            par,
+                        );
+                        let ek = MatMut::from_row_major_slice_mut(
+                            &mut e[k * naux * npk..(k + 1) * naux * npk],
+                            naux,
+                            npk,
+                        );
+                        let gk = MatRef::from_row_major_slice(g[k], naux, naux);
+                        matmul(
+                            ek,
+                            Accum::Add,
+                            gk,
+                            MatRef::from_row_major_slice(&v, naux, npk),
+                            -1.0,
+                            par,
+                        );
+                    }
+                }
+                (v, e)
+            })
+            .unzip(),
+        None => (Vec::new(), Vec::new()),
+    };
+    let mut t1: Vec<Mat<f64>> = ch
+        .iter()
+        .map(|_| {
+            if qbars.is_some() {
+                Mat::zeros(n3, n3)
+            } else {
+                Mat::zeros(0, 0)
+            }
+        })
+        .collect();
+    let (mut qvbuf, mut qrbuf): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
     let mut hbuf: Vec<f64> = Vec::new();
     let mut ubuf: Vec<f64> = Vec::new();
     let (mut t_r, mut t_e, mut t_z, mut t_g, mut t_t2) = (0.0, 0.0, 0.0, 0.0, 0.0);
     for (bi, yb) in ybl.iter().enumerate() {
         let first = bi == 0;
+        let t_pass = Instant::now();
         // Hbar = V^-1 H for the AO functions of the atoms in yb: row-major [P][(l, b, j)]
         let rb = if yb.is_empty() {
             0..0
@@ -759,9 +1158,13 @@ fn df_hessian_2e_phases(
                 }
             }
             timers.add("hbar_ints", t0.elapsed().as_secs_f64());
-            let t1 = Instant::now();
+            let ts = Instant::now();
             solve_v_rows(lr, &mut hb, wbar);
-            timers.add("hbar_solve", t1.elapsed().as_secs_f64());
+            if let Some(w) = &wmat {
+                // P H = V^-1 W V^-1 H (the erf metric's term)
+                apply_vinv_w_rows(lr, w.as_ref(), &mut hb, wbar, 3 * n * ot);
+            }
+            timers.add("hbar_solve", ts.elapsed().as_secs_f64());
             hb
         } else {
             Vec::new()
@@ -891,7 +1294,7 @@ fn df_hessian_2e_phases(
                         continue;
                     }
                     let cm = MatRef::from_row_major_slice(&c.c, n, o);
-                    let xb = &x[s][p0 * o * o..(p0 + nq) * o * o];
+                    let xb = &xk[s][p0 * o * o..(p0 + nq) * o * o];
                     let mut yt = vec![0.0; n * nq * o];
                     {
                         let ptr = SendPtr(yt.as_mut_ptr());
@@ -1192,14 +1595,104 @@ fn df_hessian_2e_phases(
                             p2[s][(3 * ablk + k, 3 * yb.start + yi)] += pb2[(k, yi)];
                         }
                     }
+                    // the erf metric's term (first pass, R^x of every x here): Q^x and V^-1 Q^x
+                    // of the sub-chunk, T1 += (V^-1 Q) R^T
+                    if let (true, Some(q)) = (first, &qbars) {
+                        debug_assert_eq!(x0, 0);
+                        let upm = MatRef::from_row_major_slice(&up[s], naux, npk);
+                        qvbuf.resize(n3 * len, 0.0);
+                        qrbuf.resize(n3 * len, 0.0);
+                        let eqs = &eq[s];
+                        qvbuf[..n3 * len]
+                            .par_chunks_mut(len)
+                            .zip(qrbuf[..n3 * len].par_chunks_mut(len))
+                            .enumerate()
+                            .for_each(|(xi, (qv, qr))| {
+                                let (a, k) = (xi / 3, xi % 3);
+                                qv.fill(0.0);
+                                qr.fill(0.0);
+                                let qa = xr[a].clone();
+                                if qa.is_empty() {
+                                    return;
+                                }
+                                let eqa = MatRef::from_row_major_slice(
+                                    &eqs[(k * naux + qa.start) * npk..(k * naux + qa.end) * npk],
+                                    qa.len(),
+                                    npk,
+                                );
+                                // V^-1 Q^x: sum_{Q in A} [Vinv_PQ Eq^k_Q + (V^-1 Gw^k^T)_PQ X_Q
+                                // - (V^-1 G^k^T)_PQ U_Q]
+                                let mut qvm = MatMut::from_row_major_slice_mut(qv, ns, npk);
+                                matmul(
+                                    qvm.as_mut(),
+                                    Accum::Add,
+                                    q.vinv_v.as_ref().submatrix(pa, qa.start, ns, qa.len()),
+                                    eqa,
+                                    1.0,
+                                    Par::Seq,
+                                );
+                                for (bars, side, f) in
+                                    [(&q.gbar_w, xpm, 1.0), (&q.gbar_v, upm, -1.0)]
+                                {
+                                    let gq = MatRef::from_column_major_slice_with_stride(
+                                        &bars[k][qa.start * naux + pa..],
+                                        ns,
+                                        qa.len(),
+                                        naux,
+                                    );
+                                    matmul(
+                                        qvm.as_mut(),
+                                        Accum::Add,
+                                        gq,
+                                        side.subrows(qa.start, qa.len()),
+                                        f,
+                                        Par::Seq,
+                                    );
+                                }
+                                // Q^x: delta(P in A) Eq^k_P + sum_{Q in A} (Gw^k_QP X_Q - G^k_QP U_Q)
+                                if a == ablk {
+                                    qr.copy_from_slice(
+                                        &eqs[(k * naux + pa) * npk..(k * naux + pb) * npk],
+                                    );
+                                }
+                                let mut qrm = MatMut::from_row_major_slice_mut(qr, ns, npk);
+                                for (gsrc, side, f) in [
+                                    (&q.gw[k * naux * naux..(k + 1) * naux * naux], xpm, 1.0),
+                                    (g[k], upm, -1.0),
+                                ] {
+                                    let gq = MatRef::from_row_major_slice_with_stride(
+                                        &gsrc[qa.start * naux + pa..],
+                                        qa.len(),
+                                        ns,
+                                        naux,
+                                    );
+                                    matmul(
+                                        qrm.as_mut(),
+                                        Accum::Add,
+                                        gq.transpose(),
+                                        side.subrows(qa.start, qa.len()),
+                                        f,
+                                        Par::Seq,
+                                    );
+                                }
+                            });
+                        let qvm = MatRef::from_row_major_slice(&qvbuf[..n3 * len], n3, len);
+                        t1[s] += abt_split_part(qvm, rm, Whole { rows: n3, cols: n3 });
+                    }
                     t_g += tg.elapsed().as_secs_f64();
                     let t2t = Instant::now();
                     // K^x C_s term 2: sum_P Z_s,P R^x_P (first pass), one GEMM per group of x:
-                    // Z (n x ns o) [R^x unpacked side by side] ((ns o) x nx o)
-                    if first {
+                    // Z (n x ns o) [R^x unpacked side by side] ((ns o) x nx o); with the erf
+                    // metric's term sum_P Z^W_s,P R^x_P + sum_P Z_s,P Q^x_P
+                    let term2: Vec<(&[f64], &[f64])> = match (first, sw) {
+                        (false, _) => vec![],
+                        (true, None) => vec![(&z[s], r)],
+                        (true, Some(_)) => vec![(&zw[s], r), (&z[s], &qrbuf[..n3 * len])],
+                    };
+                    for (zsrc, rsrc) in term2 {
                         debug_assert_eq!(x0, 0);
                         let zsm = MatRef::from_row_major_slice_with_stride(
-                            &z[s][pa * o..],
+                            &zsrc[pa * o..],
                             n,
                             ns * o,
                             naux * o,
@@ -1212,7 +1705,7 @@ fn df_hessian_2e_phases(
                             {
                                 let ptr = SendPtr(ubuf.as_mut_ptr());
                                 (xa..xb).into_par_iter().for_each(|xi| {
-                                    let rx = &r[xi * len..(xi + 1) * len];
+                                    let rx = &rsrc[xi * len..(xi + 1) * len];
                                     let c0 = (xi - xa) * o;
                                     let h = std::f64::consts::FRAC_1_SQRT_2;
                                     // SAFETY: columns c0 .. c0 + o of the (ns o) x w buffer
@@ -1255,15 +1748,19 @@ fn df_hessian_2e_phases(
             timers.add("rz", t0.elapsed().as_secs_f64());
         }
         if first {
-            // Z is only needed in the first pass (K^x term 2 and the J term in jz)
+            // Z (and Z^W) only in the first pass (K^x term 2 and the J term in jz)
             z = Vec::new();
+            zw = Vec::new();
         }
+        report("hbar_pass", t_pass, (bi + 1, ybl.len()));
     }
-    drop(z);
+    drop((z, zw));
     drop(ibuf);
     // the derivative blocks' pair layout
     plan3.free_layouts();
-    drop((rbuf, zbuf, ebuf, hbuf, hbsbuf, xp, ubuf));
+    drop((
+        rbuf, zbuf, ebuf, hbuf, hbsbuf, xp, ubuf, qvbuf, qrbuf, up, eq,
+    ));
     for (name, t) in [
         ("rz_r", t_r),
         ("rz_e", t_e),
@@ -1332,6 +1829,7 @@ fn df_hessian_2e_phases(
         });
     }
     timers.add("fock", t0.elapsed().as_secs_f64());
+    report("fock", t0, (1, 1));
 
     // ---- cross terms: J (r V^-1 r) and exchange G = M + P2^T + a V^-1 a ----
     let t0 = Instant::now();
@@ -1406,22 +1904,47 @@ fn df_hessian_2e_phases(
                     hess[i * n3 + j] -= a_x * c.f * 0.5 * (gs[(i, j)] + gs[(j, i)]);
                 }
             }
+            if qbars.is_some() {
+                // the erf metric's Q terms: R^x V^-1 Q^y + Q^x V^-1 R^y
+                for i in 0..n3 {
+                    for j in 0..n3 {
+                        hess[i * n3 + j] -= a_x * c.f * (t1[s][(i, j)] + t1[s][(j, i)]);
+                    }
+                }
+            }
         }
     }
     drop(ep);
     timers.add("cross", t0.elapsed().as_secs_f64());
+    report("cross", t0, (1, 1));
     linus_base::memory::mem_mark(timers, &format!("df_{call}_passes_cross"));
     drop(vinv);
     drop(gbar);
     drop(g);
+    drop((qbars, t1));
 
     // ---- explicit second-derivative integrals ----
+    let t0 = Instant::now();
     timers.time("2nd_deriv", || {
         second_derivative_terms(
-            basis, &plan3, &mut ws3, aux, &ap, &ch, &dt, &cfit, &x, a_x, with_k, xop, &mut hess,
+            basis,
+            &plan3,
+            &mut ws3,
+            aux,
+            &ap,
+            &ch,
+            &dt,
+            &cfit,
+            &x,
+            sw.map(|omega| (u.as_slice(), omega)),
+            a_x,
+            with_k,
+            xop,
+            &mut hess,
             par,
         )
     });
+    report("second_derivatives", t0, (1, 1));
     linus_base::memory::mem_mark(timers, &format!("df_{call}_2nd_deriv"));
     DfHess2e { fxo, hess }
 }
@@ -1444,6 +1967,7 @@ fn second_derivative_terms(
     dt: &[f64],
     cfit: &[f64],
     x: &[Vec<f64>],
+    sandwich: Option<(&[Vec<f64>], f64)>,
     a_x: f64,
     with_k: bool,
     xop: &Operator,
@@ -1454,6 +1978,8 @@ fn second_derivative_terms(
     let n2 = n * n;
     let naux = aux.nbf;
     let natom = basis.atom_shells.len().max(aux.atom_shells.len());
+    // the 3-center weights: X, or U = V^-1 W X with the erf metric in the middle
+    let xk: &[Vec<f64>] = sandwich.map_or(x, |(u, _)| u);
     {
         let mut gam2 = vec![0.0; naux * naux];
         for p in 0..naux {
@@ -1461,33 +1987,64 @@ fn second_derivative_terms(
                 gam2[p * naux + q] = -0.5 * cfit[p] * cfit[q];
             }
         }
+        // the erf metric's term: -a_x/2 sum_s f_s X_P . X_Q with (P|erf|Q)^xy
+        let mut gamw = vec![0.0; if sandwich.is_some() { naux * naux } else { 0 }];
         if with_k {
             for (s, c) in ch.iter().enumerate() {
                 let xm = MatRef::from_row_major_slice(&x[s], naux, c.o * c.o);
-                matmul(
-                    MatMut::from_row_major_slice_mut(&mut gam2, naux, naux),
-                    Accum::Add,
-                    xm,
-                    xm.transpose(),
-                    0.5 * a_x * c.f,
-                    par,
-                );
+                match sandwich {
+                    None => matmul(
+                        MatMut::from_row_major_slice_mut(&mut gam2, naux, naux),
+                        Accum::Add,
+                        xm,
+                        xm.transpose(),
+                        0.5 * a_x * c.f,
+                        par,
+                    ),
+                    Some((u, _)) => {
+                        // a_x/2 f (U_P . X_Q + X_P . U_Q)
+                        let um = MatRef::from_row_major_slice(&u[s], naux, c.o * c.o);
+                        let ux = linus_base::linalg::mm(um, xm.transpose(), par);
+                        gam2.par_chunks_mut(naux).enumerate().for_each(|(p, row)| {
+                            for q in 0..naux {
+                                row[q] += 0.5 * a_x * c.f * (ux[(p, q)] + ux[(q, p)]);
+                            }
+                        });
+                        matmul(
+                            MatMut::from_row_major_slice_mut(&mut gamw, naux, naux),
+                            Accum::Add,
+                            xm,
+                            xm.transpose(),
+                            -0.5 * a_x * c.f,
+                            par,
+                        );
+                    }
+                }
             }
         }
-        let opts = Eri2DerivOptions {
-            thresh: DfThresholds::default().metric_deriv,
-            op: Operator::Coulomb,
-        };
-        let plan =
-            Eri2DerivPlan::new(aux, ap, DerivOrder::Two, opts).expect("auxiliary pairs of order 2");
         let n3a = 3 * aux.natom();
-        let mut h2 = vec![0.0; n3a * n3a];
-        plan.hessian(
-            AoMatrix::row_major(&gam2, naux),
-            &mut h2,
-            &mut plan.workspace(),
-        );
-        hess.iter_mut().zip(&h2).for_each(|(a, b)| *a += b);
+        let terms: Vec<(&[f64], Operator)> = match sandwich {
+            Some((_, omega)) if with_k => vec![
+                (&gam2, Operator::Coulomb),
+                (&gamw, Operator::LongRange { omega }),
+            ],
+            _ => vec![(&gam2, Operator::Coulomb)],
+        };
+        for (gam, op) in terms {
+            let opts = Eri2DerivOptions {
+                thresh: DfThresholds::default().metric_deriv,
+                op,
+            };
+            let plan = Eri2DerivPlan::new(aux, ap, DerivOrder::Two, opts)
+                .expect("auxiliary pairs of order 2");
+            let mut h2 = vec![0.0; n3a * n3a];
+            plan.hessian(
+                AoMatrix::row_major(gam, naux),
+                &mut h2,
+                &mut plan.workspace(),
+            );
+            hess.iter_mut().zip(&h2).for_each(|(a, b)| *a += b);
+        }
         // 3-center term: lane kernel (linus_ints::Eri3DerivPlan::hessian) over batches of the full
         // Gamma_P, also for Coulomb-only calls (pure functionals, the J call of a range-separated
         // hybrid) on Gamma_P = c_P D_t (u1an39/def2-SVP: 9.0 s with the separable generic
@@ -1527,7 +2084,7 @@ fn second_derivative_terms(
                         }
                         let cm = MatRef::from_row_major_slice(&c.c, n, o);
                         let xp =
-                            MatRef::from_row_major_slice(&x[s][p * o * o..(p + 1) * o * o], o, o);
+                            MatRef::from_row_major_slice(&xk[s][p * o * o..(p + 1) * o * o], o, o);
                         let y = linus_base::linalg::mm(cm, xp, Par::Seq);
                         matmul(
                             MatMut::from_row_major_slice_mut(gp, n, n),

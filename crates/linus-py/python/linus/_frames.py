@@ -8,7 +8,7 @@ beyond qcdata's model) and the timings, threads and peak memory in ``execution``
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Set
 from typing import Any
 
 import numpy as np
@@ -23,6 +23,7 @@ from qcdata import (
     Provenance,
     Resolved,
     SinglePointData,
+    Structure,
     Wavefunction,
 )
 
@@ -73,7 +74,7 @@ def orbitals(r: Mapping[str, Any], coefficients: bool = False) -> Orbitals:
                     core_electrons=[int(n) for n in ecp] if ecp and any(ecp) else None, **fields)
 
 
-def wavefunction(r: Mapping[str, Any], outputs: set[str] = frozenset(),
+def wavefunction(r: Mapping[str, Any], outputs: Set[str] = frozenset(),
                  basis: Callable[[], BasisSet] | None = None) -> Wavefunction:
     """The wavefunction of a report: the orbital levels always; with the request output
     ``orbitals`` the coefficients; the Fock matrices of the SCF's last build (``hamiltonian``:
@@ -91,12 +92,12 @@ def wavefunction(r: Mapping[str, Any], outputs: set[str] = frozenset(),
             matrices["overlap"] = r["overlap"]
         if "core_hamiltonian" in outputs:
             matrices["core_hamiltonian"] = r["core_hamiltonian"]
-    if coefficients or matrices:
+    if basis is not None and (coefficients or matrices):
         matrices["basis"] = basis()
     return Wavefunction(orbitals=orbitals(r, coefficients), **matrices)
 
 
-def single_point(r: Mapping[str, Any], outputs: set[str] = frozenset(),
+def single_point(r: Mapping[str, Any], outputs: Set[str] = frozenset(),
                  basis: Callable[[], BasisSet] | None = None) -> SinglePointData:
     """The results of a report; `outputs` the request's optional outputs (the coefficients and
     AO matrices need `basis`, which makes their basis set; see `wavefunction`). ``extras`` holds
@@ -179,7 +180,7 @@ def execution(r: Mapping[str, Any] | None, threads: int | None, wall: float,
     (host, CPU model, C library) is the runner's to record: one source for each."""
     r = r or {}
     record = ((r if ran is None else ran).get("resolved") or {}).get("record")
-    where = {}
+    where: dict[str, Any] = {}
     if record is not None:
         device = (record.get("backend") or {}).get("device")
         where["devices"] = [device["name"]] if device else []
@@ -194,11 +195,11 @@ def warnings(r: Mapping[str, Any]) -> list[ProgramWarning]:
             for w in r.get("warnings") or ()]
 
 
-def frame(structure: Any, r: Mapping[str, Any], outputs: set[str], threads: int | None, wall: float,
+def frame(structure: Structure, r: Mapping[str, Any], outputs: Set[str], threads: int | None, wall: float,
           extra: list[ProgramWarning], basis: Callable[[], BasisSet] | None = None,
           peak_gib: float | None = None) -> Frame:
-    """The frame of a successful request; ``logs`` the SCF's progress lines of
-    ``output.verbose`` (decision 24: in process they go there, never to stderr)."""
+    """The frame of a successful request; ``logs`` the progress lines (the SCF's, a Hessian's
+    steps) of ``output.verbose`` (decision 24: in process they go there, never to stderr)."""
     return Frame(structure=structure, results=single_point(r, outputs, basis), success=True,
                  warnings=[*extra, *warnings(r)], record=record(r), logs=r.get("logs"),
                  execution=execution(r, threads, wall, peak_gib))

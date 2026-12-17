@@ -596,9 +596,11 @@ mod device {
             let ybytes: usize =
                 occ.iter().map(|f| 8 * n * f.ncol * naux).sum::<usize>() * if rs { 2 } else { 1 };
             let wbytes = if rs { 8 * naux * nx } else { 0 };
+            // (with range separation, the robust fit's Omega while W is built)
+            let omega_bytes = if rs { 8 * naux * naux } else { 0 };
             gpu.budget().check(
                 "response J/K: the projected orbitals Y and W",
-                ybytes + wbytes,
+                ybytes + wbytes + omega_bytes,
             )?;
             if rs && jr.storage != DfStorage::Device {
                 return Err(GpuError::NotCovered(
@@ -609,7 +611,9 @@ mod device {
             let k_arith = cublas(opts.k_math);
             gemm.prepare(gpu, k_arith)?;
 
-            // the operator tensor W = L^-1 (Q|w|mn) on the rows of `jk` (Coulomb metric)
+            // the operator tensor on the rows of `jk` (Coulomb metric), with the SCF's robust
+            // long-range fit: W = a B + b (2 B^omega - B Omega) = L^-1 (Q|a/r + 2b erf|mn) - b
+            // Omega B (B the DF-J/K engine's tensor, Omega = L^-1 (P|erf|Q) L^-T)
             let w = match &xop {
                 None => None,
                 Some(op) => {
@@ -632,9 +636,26 @@ mod device {
                         .max(lay.pairs.iter().map(|p| p.nab()).max().unwrap_or(1));
                     let mut hbuf = vec![0.0f64; batch_rows * naux];
                     let mut wt = gpu.alloc_zeros::<f64>(nx * naux)?;
+                    let b_lr = op.long_range();
+                    let op2 = Operator::Attenuated {
+                        coulomb: op.coulomb(),
+                        long_range: 2.0 * b_lr,
+                        omega: op.omega(),
+                    };
+                    let om = if op.has_erf() {
+                        Some(crate::df::omega_matrix(gpu, &gemm, &chol, aux, op.omega())?)
+                    } else {
+                        None
+                    };
+                    let bdev = jk.device_tensor().ok_or_else(|| {
+                        GpuError::NotCovered(
+                            "response J/K: range-separated exchange needs the tensor on the device"
+                                .into(),
+                        )
+                    })?;
                     for (p0, p1, r0, rows) in lay.row_batches(batch_rows) {
                         let hb = &mut hbuf[..rows * naux];
-                        lay.integrals(&chunks, th.prim, op, p0, p1, hb);
+                        lay.integrals(&chunks, th.prim, &op2, p0, p1, hb);
                         gpu.upload_into(&mut wt, r0 * naux, hb)?;
                         gemm.trsm_lower_left(
                             Op::N,
@@ -642,8 +663,20 @@ mod device {
                             MatRef::new(&chol, 0, naux),
                             MatMut::new(&mut wt, r0 * naux, naux),
                         )?;
+                        if let Some(om) = &om {
+                            // - b Omega B on the batch's rows
+                            gemm.gemm(
+                                Arith::Fp64,
+                                GemmDims::new(Op::N, Op::N, naux, rows, naux),
+                                (-b_lr, 1.0),
+                                MatRef::new(om, 0, naux),
+                                MatRef::new(bdev, r0 * naux, naux),
+                                MatMut::new(&mut wt, r0 * naux, naux),
+                            )?;
+                        }
                     }
                     gpu.synchronize()?;
+                    drop(om);
                     times.w_tensor = t.elapsed().as_secs_f64();
                     Some(wt)
                 }

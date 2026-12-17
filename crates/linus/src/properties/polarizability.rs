@@ -148,6 +148,9 @@ impl CalcContext {
         // correction
         let sol = timers.time("pol_cphf", || problem.solve(&rhs, tol, 100, true, par))?;
         let (u, st) = (sol.u, sol.stats);
+        // the subspace's largest number of columns, and its restarts at its cap
+        timers.resource("pol_cphf_subspace_columns", st.columns as f64);
+        timers.resource("pol_cphf_subspace_restarts", st.restarts as f64);
         let fu = sol.fu.expect("the solve keeps its products");
         let resid = problem.residuals(&rhs, &u, &fu, par);
         drop(fu);

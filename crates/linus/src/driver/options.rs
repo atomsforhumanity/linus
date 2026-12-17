@@ -65,7 +65,7 @@ pub enum GridChoice {
     Pyscf {
         level: u8,
     },
-    /// linus's grids (levels 1-4; `linus_grid::GridSpec::linus`).
+    /// linus's grids (levels 1-5; `linus_grid::GridSpec::linus`).
     Linus {
         level: u8,
     },
@@ -118,7 +118,7 @@ impl From<GridTagged> for GridChoice {
     }
 }
 
-const GRID_FORMS: &str = "auto, a PySCF level N (0-9), pyscf:N, linus:N (1-4), orca:N (1-3), psi4, cosx:N (1-3) or gridx:A,B,C (1-4)";
+const GRID_FORMS: &str = "auto, a PySCF level N (0-9), pyscf:N, linus:N (1-5), orca:N (1-3), psi4, cosx:N (1-3) or gridx:A,B,C (1-4)";
 
 impl std::str::FromStr for GridChoice {
     type Err = String;
@@ -236,7 +236,7 @@ impl GridChoice {
         }
     }
 
-    /// Levels in range: PySCF 0-9, linus 1-4, ORCA DefGrid 1-3, COSX DefGrid 1-3, COSX levels 1-4.
+    /// Levels in range: PySCF 0-9, linus 1-5, ORCA DefGrid 1-3, COSX DefGrid 1-3, COSX levels 1-4.
     pub fn validate(&self) -> Result<(), String> {
         let check = |what: &str, v: u8, lo: u8, hi: u8| -> Result<(), String> {
             if (lo..=hi).contains(&v) {
@@ -247,7 +247,7 @@ impl GridChoice {
         };
         match self {
             GridChoice::Pyscf { level } => check("PySCF grid level", *level, 0, 9),
-            GridChoice::Linus { level } => check("linus grid level", *level, 1, 4),
+            GridChoice::Linus { level } => check("linus grid level", *level, 1, 5),
             GridChoice::Orca { defgrid } => check("ORCA DefGrid", *defgrid, 1, 3),
             GridChoice::Cosx { defgrid } => check("COSX DefGrid", *defgrid, 1, 3),
             GridChoice::CosxLevels { levels } => levels
@@ -634,9 +634,10 @@ settings_group! {
         /// budget too small for it is a `host_memory` error that names the `memory_gib` needed (the
         /// compressed formats only when set, so memory never changes the arithmetic).
         df_storage: DfPrecision = DfPrecision::Auto, [expert, approximation];
-        /// Long-range exchange of range-separated hybrids with `df`: `stored` (B and B^omega in
-        /// memory) or `one_sided` (raw integrals of one side per build). `auto`: stored when
-        /// both fit the budget.
+        /// Long-range exchange of range-separated hybrids with `df`: `stored` (B and the
+        /// long-range tensor in memory) or `one_sided` (the exchange operator's fitted
+        /// coefficients, raw Coulomb integrals of the other side per build, J integral-direct).
+        /// `auto`: stored when both fit the budget.
         df_long_range: DfLongRange = DfLongRange::Auto, [expert, algorithm];
         /// Incremental Fock builds (from the change of the density) for integral-direct exact
         /// J/K and the seminumerical exchange.
@@ -1404,7 +1405,7 @@ settings_group! {
         /// `native` (the FP64 units) or `emulated` (FP64 emulation on INT8 tensor cores; an
         /// input error where no family on the device can emulate, as with `jk: "exact"`, whose
         /// J/K is native FP64). `auto`: native on FP64-rich cards (A100, H100/H200) and the CPU,
-        /// emulated on the others (D27) where an emulation runs on the device, else native
+        /// emulated on the others where an emulation runs on the device, else native
         /// (`resolved.settings` says which ran). `native` is valid wherever a device runs.
         fp64: Fp64Mode = Fp64Mode::Auto, [expert, approximation];
         /// Where FP32 arithmetic may run outside the SCF loop: `off` (nowhere: FP64 throughout,
@@ -1580,7 +1581,7 @@ settings_group! {
     /// The grids of DFT: the XC quadrature, VV10's and the CPKS kernel's. Shorthand: a grid,
     /// the XC grid (`"linus:3"`, or a PySCF level).
     pub struct GridSettings at "grid." {
-        /// The XC quadrature of the SCF, gradients and Hessians: `linus:N` (1-4), a PySCF level
+        /// The XC quadrature of the SCF, gradients and Hessians: `linus:N` (1-5), a PySCF level
         /// `N`/`pyscf:N` (0-9), `orca:N` (ORCA 6.0.0's DefGrid 1-3), `psi4`, or a grid's full
         /// specification `{"kind": "spec", ...}`. `auto`: linus:3, for every calctype.
         xc: GridChoice = GridChoice::Auto, [common, approximation];
@@ -1785,8 +1786,8 @@ impl AccuracySettings {
 settings_group! {
     /// Optional outputs and progress.
     pub struct OutputSettings at "output." {
-        /// The SCF's progress lines: on stderr from the command line, in the output's `logs` in
-        /// process (Python), which never prints.
+        /// The progress lines of the SCF and of a Hessian's steps: on stderr from the command
+        /// line, in the output's `logs` in process (Python), which never prints.
         verbose: bool = false, [common, output];
         /// The MO coefficients in the result (`mo_coefficients_alpha`/`_beta`, nbf x nmo).
         orbitals: bool = false, [common, output];
@@ -2673,7 +2674,15 @@ mod tests {
         );
         assert!(p("fine").is_err());
         // levels are checked, not clamped
-        assert!(p("linus:9").unwrap_err().contains("1-4"));
+        assert_eq!(p("linus:5").unwrap(), GridChoice::Linus { level: 5 });
+        assert_eq!(GridChoice::Linus { level: 5 }.label(), "linus:5");
+        assert_eq!(GridChoice::Linus { level: 5 }.spec(), GridSpec::linus(5));
+        assert_eq!(
+            p("linus:6").unwrap_err(),
+            "linus grid level 6 does not exist; use 1-5"
+        );
+        assert!(p("linus:0").unwrap_err().contains("1-5"));
+        assert!(p("linus:9").unwrap_err().contains("1-5"));
         assert!(p("orca:4").is_err());
         assert!(p("10").is_err());
         assert!(p("gridx:1,2,5").is_err());
@@ -2691,6 +2700,16 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<GridChoice>(json!(4)).unwrap(),
             GridChoice::Pyscf { level: 4 }
+        );
+        assert_eq!(
+            serde_json::from_value::<GridChoice>(json!({"kind": "linus", "level": 5})).unwrap(),
+            GridChoice::Linus { level: 5 }
+        );
+        assert!(
+            serde_json::from_value::<GridChoice>(json!({"kind": "linus", "level": 6}))
+                .unwrap_err()
+                .to_string()
+                .contains("use 1-5")
         );
         assert!(
             serde_json::from_value::<GridChoice>(json!({"kind": "linus", "level": 7})).is_err()

@@ -301,9 +301,10 @@ def test_vv10_functionals_match_stored_pyscf(molecules, method, charge, multipli
     check_vv10(linus_vv10(s, method), stored)
 
 
-def test_range_separated_density_fitting_matches_pyscf_wk(water):
-    """RI-K_LR in Psi4's wK form (Coulomb metric, erf 3-center integrals on one side): the
-    reference is PySCF's DF with K_LR rebuilt from PySCF integrals in that form."""
+def test_range_separated_density_fitting_matches_pyscf_robust(water):
+    """RI-K_LR in the robust form (fit|erf|exact) + (exact|erf|fit) - (fit|erf|fit) with the
+    Coulomb-metric coefficients: the reference is PySCF's DF with K_LR rebuilt from PySCF
+    integrals in that form (B~ = 2 B^w - Omega B, Omega = L^-1 (P|erf|Q) L^-T)."""
     import scipy.linalg
     from pyscf import df
 
@@ -322,14 +323,20 @@ def test_range_separated_density_fitting_matches_pyscf_wk(water):
             a3 = df.incore.aux_e2(mol, auxmol, "int3c2e", aosym="s1").reshape(nao * nao, naux)
         return scipy.linalg.solve_triangular(low, a3.T, lower=True).reshape(naux, nao, nao)
 
+    def omega_matrix(omega):
+        with auxmol.with_range_coulomb(omega):
+            w = auxmol.intor("int2c2e")
+        x = scipy.linalg.solve_triangular(low, w, lower=True)
+        return scipy.linalg.solve_triangular(low, x.T, lower=True)
+
     b = fitted(0.0)
     orig = mf.with_df.get_jk
 
     def get_jk(dm, hermi=1, with_j=True, with_k=True, direct_scf_tol=1e-13, omega=None):
         if not omega:
             return orig(dm, hermi, with_j, with_k, direct_scf_tol, omega)
-        bw = fitted(omega)
-        k = np.einsum("qml,ls,qns->mn", b, dm, bw, optimize=True)
+        bt = 2.0 * fitted(omega) - np.einsum("pq,qmn->pmn", omega_matrix(omega), b, optimize=True)
+        k = np.einsum("qml,ls,qns->mn", b, dm, bt, optimize=True)
         return None, 0.5 * (k + k.T)
 
     mf.with_df.get_jk = get_jk

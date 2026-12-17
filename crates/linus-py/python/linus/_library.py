@@ -101,7 +101,7 @@ def available_functionals() -> list[str]:
 def available_solvents() -> list[tuple[str, float, bool]]:
     """The shipped solvent database: (name, dielectric constant at 298.15 K, has SMD descriptors).
     The other liquids of the CRC table resolve by name through `solvent_table()`."""
-    return [tuple(x) for x in _linus.available_solvents()]  # type: ignore[misc]
+    return list(_linus.available_solvents())
 
 
 def settings_schema(calctype: str | None = None) -> dict[str, Any]:
@@ -109,7 +109,8 @@ def settings_schema(calctype: str | None = None) -> dict[str, Any]:
     request's settings), with ``x-tier``, ``x-concern``, ``x-unit`` and ``x-applies-to`` on every
     key; with `calctype` (``"energy"``, ``"gradient"``, ``"hessian"``) only the settings that can
     apply to it. `linus.settings.Settings` types the same tree for editors."""
-    return json.loads(_linus.settings_schema(calctype))
+    schema: dict[str, Any] = json.loads(_linus.settings_schema(calctype))
+    return schema
 
 
 def atomic_numbers(atoms: Sequence[int | str]) -> list[int]:

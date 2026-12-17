@@ -6,15 +6,16 @@
 //! the progress events, the caller's stop request, the projected m x m system solved on the
 //! host); [`DeviceAlgebra`] is its algebra on the device.
 //!
-//! Its memory (the subspace for [`CAP_ITERATIONS`] iterations of every right-hand side, the
-//! right-hand sides, residuals and combined extras) is granted after the response's engines are
+//! Its memory (the subspace of linus-scf's `subspace_cap` columns, which the driver never passes:
+//! it collapses the subspace to its current solutions first; the right-hand sides, residuals and
+//! combined extras) is granted after the response's engines are
 //! set up, from what they left beyond the products' workspaces per call: the stored exchange
 //! operator keeps its own plan (a solver that took its device memory first could push the
 //! operator's streamed part beyond the host memory it may use, and the exchange back onto the
 //! tensor at several times the cost: ts61/def2-TZVP on the H200). Where it does not fit, the
 //! host's solver runs (`resolved.record.backend.response`'s `solver`: `cpu`, with the reason); a
-//! subspace that outgrows the grant and then the device goes back to the host's solver from the
-//! start (recorded the same way). A draw beyond the grant is the response's `plan_violation`.
+//! device that runs out of memory all the same goes back to the host's solver from the start
+//! (recorded the same way). A draw beyond the grant is the response's `plan_violation`.
 
 use crate::backend::gpu::device_error;
 use crate::backend::{Setup, SolverShape};
@@ -31,11 +32,6 @@ use linus_scf::response::solver::{
 };
 use std::sync::Arc;
 
-/// The subspace the solver's grant holds: this many full iterations of every right-hand side
-/// (a Hessian's CPKS converges in 5-8 at the default tolerance, fewer columns per iteration as
-/// they converge).
-pub(crate) const CAP_ITERATIONS: usize = 8;
-
 /// The device's solver for a response of `shape` (module docs), or why the host's runs: set
 /// up after the response's engines (the J/K with its stored operator, the CPKS kernel), in the
 /// device memory they left beyond `reserve` (the products' workspaces per call: the CPKS
@@ -46,7 +42,7 @@ pub(crate) fn setup(
     reserve: usize,
     records: (ResponseRecords, &'static str),
 ) -> Setup<Box<dyn SubspaceSolver>> {
-    let cap = shape.nr * CAP_ITERATIONS;
+    let cap = linus_scf::response::solver::subspace_cap(shape.nr);
     let need = krylov::device_bytes(shape.len, shape.nr, cap, shape.elen, EXTRAS_BLOCK);
     let free = gpu.budget().free();
     let gib = |b: usize| b as f64 / 1073741824.0;
@@ -166,6 +162,12 @@ impl SubspaceAlgebra for DeviceAlgebra<'_> {
     fn residuals(&mut self, c: &Mat<f64>) -> Result<(), GpuError> {
         let cs: Vec<&[f64]> = (0..c.ncols()).map(|k| c.col_as_slice(k)).collect();
         self.space.residuals(&cols(&cs, c.nrows()), c.nrows())
+    }
+
+    fn restart(&mut self, w: &Mat<f64>) -> Result<(), GpuError> {
+        let ws: Vec<&[f64]> = (0..w.ncols()).map(|k| w.col_as_slice(k)).collect();
+        self.space
+            .restart(&cols(&ws, w.nrows()), w.nrows(), w.ncols())
     }
 
     fn solution(&mut self, _c: &Mat<f64>) -> Result<Mat<f64>, GpuError> {
@@ -308,6 +310,72 @@ mod tests {
             let (ex, ef) = (max_rel(&xh, &xd), max_rel(&fh, &fd));
             assert!(
                 ex < 1e-11 && ef < 1e-11,
+                "len {len}: x {ex:.1e}, extras {ef:.1e}"
+            );
+            let (xd2, fd2, _) = run();
+            assert_eq!(bits(&xd), bits(&xd2));
+            assert_eq!(bits(&fd), bits(&fd2));
+        }
+    }
+
+    /// A subspace that would pass its cap collapses to its current solutions on the device as
+    /// on the host: with a cap of two iterations' columns the device's algebra restarts as often
+    /// as the host's, in as many iterations, to the same solution and extras within round-off,
+    /// within a grant of the cap's size ([`krylov::device_bytes`]: nothing drawn beyond it), and
+    /// bitwise the same run to run.
+    #[test]
+    fn the_device_subspace_restarts_at_its_cap() {
+        let Some(gpu) = crate::tests::harness::gpu_or_skip().map(Arc::new) else {
+            return;
+        };
+        for (len, r, nr, dup) in [(600, 60, 12, 0), (300, 40, 17, 3)] {
+            let p = Problem::new(len, r, nr, dup);
+            let elen = len / 3;
+            let cap = 2 * nr;
+            let ctl = SolveControl {
+                cap: Some(cap),
+                ..SolveControl::quiet(1e-10, 400)
+            };
+            let (xh, fh, sh) =
+                subspace_solve(
+                    &p.b,
+                    &p.d,
+                    elen,
+                    ctl.clone(),
+                    Par::Seq,
+                    |zs| Ok(p.apply(zs)),
+                )
+                .unwrap();
+            assert!(sh.restarts > 0, "len {len}");
+            let run = || {
+                let grant = gpu
+                    .grant(
+                        krylov::device_bytes(len, nr, cap, elen, EXTRAS_BLOCK),
+                        "the test's solver",
+                    )
+                    .unwrap();
+                let out = {
+                    let mut alg = DeviceAlgebra::new(&gpu, &p.b, &p.d, cap, Some(&grant)).unwrap();
+                    let mut f = |zs: &[Vec<f64>]| Ok(p.apply(zs));
+                    subspace_solve_with(&mut alg, nr, elen, ctl.clone(), Par::Seq, &mut f).unwrap()
+                };
+                assert!(
+                    grant.violations().is_empty(),
+                    "len {len}: {:?}",
+                    grant.violations()
+                );
+                out
+            };
+            let (xd, fd, sd) = run();
+            assert_eq!(
+                (sd.iterations, sd.restarts),
+                (sh.iterations, sh.restarts),
+                "len {len}"
+            );
+            assert!(sd.columns <= cap && sd.max_residual <= 1e-10, "len {len}");
+            let (ex, ef) = (max_rel(&xh, &xd), max_rel(&fh, &fd));
+            assert!(
+                ex < 1e-10 && ef < 1e-10,
                 "len {len}: x {ex:.1e}, extras {ef:.1e}"
             );
             let (xd2, fd2, _) = run();

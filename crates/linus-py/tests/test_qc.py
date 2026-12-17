@@ -185,17 +185,31 @@ def test_plan_is_qccomputes_plan(water):
 
 def test_progress_events(water):
     """A runner's progress listener (`ctx.progress`, qc* 14a) gets linus's documented events with
-    the runner's path: each stage's start and end, every SCF iteration, every response iteration;
-    the results are bitwise those of a run nobody listened to."""
+    the runner's path: each stage's start and end, every SCF iteration, every response iteration,
+    each of the Hessian's steps as it ends; the results are bitwise those of a run nobody
+    listened to."""
     events = []
     inp = program_input(water, CalcType.hessian, method="hf", basis="sto-3g", threads=2)
     out = qccompute.compute(inp, progress=events.append)
     assert out.results.hessian is not None
     assert {tuple(e.pop("path")) for e in events} == {("linus",)}
     names = [e["event"] for e in events]
-    stages = [(e["event"], e["stage"]) for e in events if e["event"].startswith("stage")]
+    stages = [(e["event"], e["stage"]) for e in events if e["event"] in ("stage_start", "stage_end")]
     assert stages == [("stage_start", "scf"), ("stage_end", "scf"), ("stage_start", "gradient"),
                       ("stage_end", "gradient"), ("stage_start", "hessian"), ("stage_end", "hessian")]
+    # the Hessian's steps (Hartree-Fock in the gas phase: no XC, no solvent), inside its stage
+    steps = [e for e in events if e["event"] == "stage_step"]
+    assert [e["step"] for e in steps] == ["one_electron", "two_electron", "response_jk", "response", "assembly"]
+    assert all(e["stage"] == "hessian" and e["seconds"] >= 0 for e in steps)
+    hessian = next(i for i, e in enumerate(events) if e["event"] == "stage_start" and e["stage"] == "hessian")
+    assert names.index("stage_step") > hessian
+    # the CPU's density-fitted two-electron terms report their parts before their step ends
+    parts = [e for e in events if e["event"] == "stage_part"]
+    two_electron = next(i for i, e in enumerate(events) if e.get("step") == "two_electron" and e["event"] == "stage_step")
+    assert [e["part"] for e in parts][:3] == ["mo", "fit", "setup"] and parts[-1]["part"] == "second_derivatives"
+    assert all(e["stage"] == "hessian" and e["step"] == "two_electron" and 1 <= e["index"] <= e["count"]
+               and e["seconds"] >= 0 for e in parts)
+    assert all(hessian < i < two_electron for i, e in enumerate(events) if e["event"] == "stage_part")
     assert all(e["success"] and e["seconds"] >= 0 for e in events if e["event"] == "stage_end")
     scf = [e for e in events if e["event"] == "scf_iteration"]
     history = out.record["scf"]["history"]
@@ -227,8 +241,8 @@ def test_progress_events(water):
 
 
 def test_version_is_the_distributions():
-    """linus.__version__ and the program's version are the distribution's PEP 440 version (0.1.6
-    for Cargo's 0.1.6), the one qccompute records in provenance. The distribution is afh-linus,
+    """linus.__version__ and the program's version are the distribution's PEP 440 version (0.1.7
+    for Cargo's 0.1.7), the one qccompute records in provenance. The distribution is afh-linus,
     or afh-linus-cuda13 for the GPU build (`linus.GPU_BUILD`), with the same version."""
     import importlib.metadata
 

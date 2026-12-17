@@ -68,8 +68,10 @@
 //! `coulomb_terms`, `exchange` for steps 5 and 6, `second_derivatives`, `assemble`). A method
 //! takes the call's context `HessCall` (the inputs, the sizes the steps share, the timeline of
 //! device events behind [`GpuDfHessTimes`]) and the buffers earlier steps left (`MoPass`,
-//! `Fit`, `Pass1`, `SecondDerivs`); `GpuDfHess::compute_device` runs them in order and frees
-//! each buffer after the step that reads it last. The two longest steps are split further:
+//! `Fit`, `Pass1`, `SecondDerivs`); `GpuDfHess::compute_device` runs them in order, the J terms
+//! (step 4) after the exchange (steps 5 and 6: neither reads the other's buffers, so the order
+//! moves no bit), and frees each buffer after the step that reads it last. The two longest
+//! steps are split further:
 //! pass 1 into its buffers (`pass1_buffers`: the per-block workspace `Pass1Work` and the
 //! `Pass1` it leaves) and one `pass1_block` per auxiliary block (`pass1_derivs`, `pass1_j1`,
 //! `pass1_channel` with the exchange's `pass1_k_terms`, `pass1_gx`); the exchange into one
@@ -79,6 +81,18 @@
 //! Unlike the CPU, which keeps memory lean (H-bar in atom blocks, one integral pass per block),
 //! the device stores H (then H~) for every auxiliary function (3 n o naux doubles per channel)
 //! and computes the derivative integrals once.
+//!
+//! **Where H lives.** H is the largest store (62 GiB of the 139 GB a 113-atom molecule with
+//! def2-TZVP asks for), then W~ and Z (n o naux doubles each). Where the calls' workspaces with
+//! all of them do not fit the device (`GpuDfHess::grant_calls`, [`HessSizes::store`]), the
+//! split store keeps H's leading rows ka = k nbf + a on the device and the others in host memory
+//! by the exchange's sub-chunks (pass 1 downloads each sub-chunk's rows; the E pre-pass and pass 2
+//! upload them behind the device's rows of the gathered H; a chunk of [`h_chunks`] with rows in
+//! host memory is solved in a device buffer of its own), and forms W~ (each channel's, after its solve) and Z
+//! (for the J terms, after the exchange) again by an MO pass of W instead of keeping them beside
+//! H. The solve H~ = L^-1 H always runs in the chunks of [`h_chunks`], fixed by the problem's
+//! sizes, and every other operation is the same call on the same data, so the split (which follows
+//! the device memory free at the grant) moves no bit.
 //!
 //! Deterministic: cuBLAS in a fixed configuration, one writer per element in every kernel,
 //! fixed loop orders, blocks in a fixed order on one stream; the host assembly is sequential.
@@ -100,6 +114,12 @@ pub struct GpuDfHessOptions {
     pub dblock_bytes: usize,
     /// Bytes of pass 2's per-sub-chunk buffers (R, V^-1 (b+c), their unpacked copy).
     pub rz_bytes: usize,
+    /// Bytes of a chunk of H's columns in the triangular solve H~ = L^-1 H ([`h_chunks`]: 8 GiB,
+    /// one chunk for most molecules): fixed, never from the memory.
+    pub h_chunk_bytes: usize,
+    /// At most this many of each channel's rows of H (ka = k nbf + a, 3 nbf of them) on the
+    /// device (None: as many as fit; a number forces the split store, for tests and studies).
+    pub h_device_rows: Option<usize>,
 }
 
 impl Default for GpuDfHessOptions {
@@ -109,8 +129,356 @@ impl Default for GpuDfHessOptions {
             block_bytes: 1 << 30,
             dblock_bytes: 1 << 30,
             rz_bytes: 2 << 30,
+            h_chunk_bytes: H_CHUNK_BYTES,
+            h_device_rows: None,
         }
     }
+}
+
+/// The default bytes of a chunk of H's columns in the triangular solve ([`h_chunks`]).
+pub const H_CHUNK_BYTES: usize = 8 << 30;
+
+/// The chunks of the rows ka = k nbf + a of a channel's H (`nka` = 3 nbf rows, each the `o`
+/// columns (ka, i) of `naux` values) that the triangular solve H~ = L^-1 H takes at once:
+/// ceil(bytes of H / `chunk_bytes`) chunks of equal rows, the last one shorter. They follow the
+/// problem's sizes alone: cuBLAS's solve picks its algorithm by the number of columns, so a
+/// column's bits follow the shape of its chunk (and only that: a chunk's columns have the same
+/// bits in place and in another buffer); the split store solves a chunk with rows in host memory
+/// in a buffer of its own, so the store's split never moves a bit.
+pub fn h_chunks(
+    nka: usize,
+    o: usize,
+    naux: usize,
+    chunk_bytes: usize,
+) -> Vec<std::ops::Range<usize>> {
+    if nka == 0 {
+        return Vec::new();
+    }
+    let bytes = 8 * nka * o * naux;
+    let count = bytes.div_ceil(chunk_bytes.max(1)).clamp(1, nka);
+    let rows = nka.div_ceil(count);
+    (0..nka)
+        .step_by(rows)
+        .map(|r0| r0..(r0 + rows).min(nka))
+        .collect()
+}
+
+/// The sizes a `GpuDfHess`'s device workspace follows: the engine's own (from its plan,
+/// `GpuDfHess::sizes`) or bounds of them before any setup ([`HessSizes::bounds`]: the memory
+/// plan's), so one function sizes both ([`HessSizes::store`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HessSizes {
+    pub nbf: usize,
+    pub naux: usize,
+    pub natom: usize,
+    /// The kept pairs' rows.
+    pub nx: usize,
+    /// The most functions of an auxiliary block.
+    pub maxq: usize,
+    /// The MO pass's largest block: (m1 - m0) m1, its rows, its functions m1 - m0; the most rows
+    /// of a sub-block of the second derivatives.
+    pub dense: usize,
+    pub rows: usize,
+    pub mrange: usize,
+    pub sub_rows: usize,
+    pub rz_bytes: usize,
+    pub h_chunk_bytes: usize,
+    /// The exchange's sum_P W~_P R~^x_P in the Ozaki scheme with this many slices (its
+    /// workspace, `crate::emu::dgemm_work_bytes`, is the emulation's own, left free by the plan).
+    pub emu_slices: Option<usize>,
+}
+
+/// Where a call keeps H: every row on the device, or the first `kd[s]` rows of channel s (whole
+/// chunks of [`h_chunks`]) there and the others in host memory ([`HessSizes::store`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HessStore {
+    /// None: all of H on the device; per channel, the rows on the device of a split store.
+    pub split: Option<Vec<usize>>,
+    /// The device workspace the calls draw (bytes, the grant).
+    pub device_bytes: usize,
+    /// The host memory of the split store's rows and its transfers (bytes).
+    pub host_bytes: usize,
+}
+
+impl HessSizes {
+    /// Upper bounds of the sizes for `nbf` functions, the auxiliary basis `aux` and `nx` kept
+    /// rows, before any plan of the pairs (the block rules of [`DfHessPlan`] and the DF
+    /// gradient's plan bound by the options' bytes; a block holds one first shell's run at
+    /// least).
+    pub fn bounds(
+        basis: &BasisSet,
+        aux: &BasisSet,
+        nx: usize,
+        opts: &GpuDfHessOptions,
+    ) -> HessSizes {
+        let (n, naux) = (basis.nbf, aux.nbf.max(1));
+        let natom = basis.atom_shells.len().max(aux.atom_shells.len());
+        let nfmax = basis.shells.iter().map(|s| s.nfunc()).max().unwrap_or(1);
+        // a block's (m1 - m0) m1 within the block's bytes, or one first shell's run; at most
+        // n^2 (one block of every function)
+        let dense = (opts.block_bytes / (8 * naux)).max(nfmax * n).min(n * n);
+        // a block's functions m1 - m0 with (m1 - m0) m1 <= dense, or one first shell's run
+        let mrange = (dense.isqrt() + nfmax).min(n);
+        // a sub-block's rows within the derivative planes' bytes, or one chunk; at most them all
+        let deriv_rows = (crate::grad::df::GpuDfGradOptions::default().deriv_bytes / (8 * naux))
+            .max(crate::grad::df::CHUNK_ROWS)
+            .max(nfmax * nfmax)
+            .min(nx);
+        HessSizes {
+            nbf: n,
+            naux: aux.nbf,
+            natom,
+            nx,
+            maxq: aux_atom_blocks(aux, n, opts.dblock_bytes)
+                .iter()
+                .map(|b| b.nq)
+                .max()
+                .unwrap_or(0),
+            dense,
+            rows: dense.min(nx),
+            mrange,
+            sub_rows: deriv_rows,
+            rz_bytes: opts.rz_bytes,
+            h_chunk_bytes: opts.h_chunk_bytes,
+            emu_slices: None,
+        }
+    }
+
+    fn n3(&self) -> usize {
+        3 * self.natom
+    }
+
+    /// The most functions of an exchange sub-chunk for `o` occupied orbitals (R~, U and the
+    /// gathered H of `ns` functions within `rz_bytes`).
+    pub fn ns_max(&self, o: usize) -> usize {
+        let (n, n3) = (self.nbf, self.n3());
+        let npk = o * (o + 1) / 2;
+        let per_q = 8 * (n3 * npk + n3 * o * o + 3 * n * o);
+        (self.rz_bytes / per_q.max(1)).clamp(1, self.maxq.max(1))
+    }
+
+    /// Device bytes of a call's workspaces with every row of H on the device, besides the
+    /// setup's: `ncols` occupied orbitals per channel, exchange (`with_k`), an operator with an
+    /// erf part beside 1/r (`two_ops`). Every buffer counted as if alive at once.
+    pub fn workspace_bytes(&self, ncols: &[usize], with_k: bool, two_ops: bool) -> usize {
+        let (n, naux, nx) = (self.nbf, self.naux, self.nx);
+        let n3 = self.n3();
+        let (maxq, dense, rows) = (self.maxq, self.dense, self.rows);
+        let ops = if two_ops { 2 } else { 1 };
+        let omax = ncols.iter().copied().max().unwrap_or(0);
+        // MO pass, W/Z, the J terms
+        let mut b = n * n + nx + 2 * naux + ops * rows * naux + dense * naux;
+        b += 3 * naux * n3 + n3 * n3;
+        for &o in ncols {
+            b += n * o * naux + 3 * n3 * n * o + 2 * 3 * n * o;
+        }
+        // pass 1: planes, the dense block, H of the block, hq
+        b += ops * 6 * nx * maxq + 3 * n * n * maxq + 3 * n * maxq * omax + 3 * maxq * n;
+        if with_k {
+            for &o in ncols {
+                let npk = o * (o + 1) / 2;
+                // X and its packed and [i][j][P] copies, W~p, H (then H~), E, the Gram
+                b += 2 * naux * o * o + naux * npk + n * naux * o + 3 * n * o * naux;
+                b += 3 * naux * npk + n3 * n3;
+            }
+            b += n * maxq * omax + n * n * omax + naux * naux + self.rz_bytes / 8;
+        }
+        8 * b
+    }
+
+    /// Device bytes of a call with the split store, `kd[s]` rows of channel s's H on the device
+    /// (with exchange; without it no H is stored, and [`HessSizes::workspace_bytes`] holds): the
+    /// largest of its phases, with what lives through them (the fit's c, X and its copies, the
+    /// F^x C accumulators and Gram matrices, J1, gamma^x and V^x c, the density): the first MO
+    /// pass, the fit, pass 1 (H's device rows, the packing of the host's), each channel's
+    /// exchange beside every channel's H (E and the gathered H, then a host chunk's solve, W~
+    /// formed again by an MO pass of the channel, U and R~ beside W~), the MO pass and solves
+    /// that form Z again for the J terms, the second derivatives.
+    pub fn split_bytes(&self, ncols: &[usize], two_ops: bool, kd: &[usize]) -> usize {
+        let (n, naux, nx, n3) = (self.nbf, self.naux, self.nx, self.n3());
+        let (maxq, dense, rows) = (self.maxq, self.dense, self.rows);
+        let ops = if two_ops { 2 } else { 1 };
+        let omax = ncols.iter().copied().max().unwrap_or(0);
+        let w_all: usize = ncols.iter().map(|&o| n * o * naux).sum();
+        let mo = nx + ops * rows * naux + dense * naux;
+        let mut base = n * n + 2 * naux + 2 * 3 * naux * n3 + 3 * n * n + n3 * n3;
+        let (mut hdev, mut stage, mut exchange) = (0, 0, 0);
+        for (s, &o) in ncols.iter().enumerate() {
+            let npk = o * (o + 1) / 2;
+            base += 2 * naux * o * o + naux * npk + 3 * n3 * n * o + 2 * 3 * n * o + n3 * n3;
+            let kds = kd.get(s).copied().unwrap_or(0).min(3 * n);
+            hdev += kds * o * naux;
+            stage = stage.max((3 * n - kds) * maxq * o);
+        }
+        for (s, &o) in ncols.iter().enumerate() {
+            if o == 0 {
+                continue;
+            }
+            let npk = o * (o + 1) / 2;
+            let ns = self.ns_max(o);
+            let kds = kd.get(s).copied().unwrap_or(0).min(3 * n);
+            let host_chunk = h_chunks(3 * n, o, naux, self.h_chunk_bytes)
+                .iter()
+                .filter(|c| c.end > kds)
+                .map(|c| c.len())
+                .max()
+                .unwrap_or(0);
+            let w = n * o * naux;
+            let steps = [
+                host_chunk * o * (naux + ns),
+                w + mo + ZP_SLAB_DOUBLES.max(o * naux),
+                w + ns * o * n3 * o + n3 * ns * npk,
+            ];
+            let e = 3 * naux * npk + 3 * n * ns * o + steps.into_iter().max().unwrap_or(0);
+            exchange = exchange.max(e);
+        }
+        let pass1 = hdev
+            + stage
+            + ops * 6 * nx * maxq
+            + 3 * n * n * maxq
+            + 3 * n * maxq * omax
+            + 3 * maxq * n
+            + n * maxq * omax
+            + n * n * omax
+            + 3 * n * n;
+        let second = dense * naux + self.mrange * omax * naux + self.sub_rows * naux + naux * naux;
+        let peak = [w_all + mo, pass1, hdev + exchange, second]
+            .into_iter()
+            .max()
+            .unwrap_or(0);
+        8 * (base + peak)
+    }
+
+    /// Host bytes of the split store: H's rows off the device, per channel.
+    pub fn split_host_bytes(&self, ncols: &[usize], kd: &[usize]) -> usize {
+        let n3n = 3 * self.nbf;
+        ncols
+            .iter()
+            .enumerate()
+            .map(|(s, &o)| 8 * (n3n - kd.get(s).copied().unwrap_or(0).min(n3n)) * o * self.naux)
+            .sum()
+    }
+
+    /// Device bytes of the Ozaki scheme's workspace of the exchange's largest product (0 when
+    /// it runs natively): held beside the call's grant, not in it.
+    pub fn emu_bytes(&self, ncols: &[usize]) -> usize {
+        let Some(slices) = self.emu_slices else {
+            return 0;
+        };
+        ncols
+            .iter()
+            .filter(|&&o| o > 0)
+            .map(|&o| {
+                crate::emu::dgemm_work_bytes(self.nbf, self.n3() * o, self.ns_max(o) * o, slices)
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Where the calls `calls` ((exchange, two operators) each) keep H within `free` device
+    /// bytes (less the Ozaki scheme's workspace with exchange, [`HessSizes::emu_bytes`], and the
+    /// call's other allocations beside its grant), and
+    /// what they hold: every row on the device when the whole store fits (and `max_rows` is
+    /// None), else the split store with as many leading rows of each channel on the device as fit
+    /// (at most `max_rows`), the channels in order; None when even the split store with no row on
+    /// the device does not fit.
+    pub fn store(
+        &self,
+        ncols: &[usize],
+        calls: &[(bool, bool)],
+        free: usize,
+        max_rows: Option<usize>,
+    ) -> Option<HessStore> {
+        let emu = if calls.iter().any(|c| c.0) {
+            self.emu_bytes(ncols)
+        } else {
+            0
+        };
+        let free = free.checked_sub(emu + OUTSIDE_GRANT_BYTES)?;
+        let full = calls
+            .iter()
+            .map(|&(k, two)| self.workspace_bytes(ncols, k, two))
+            .max()
+            .unwrap_or(0);
+        if max_rows.is_none() && full <= free {
+            return Some(HessStore {
+                split: None,
+                device_bytes: full,
+                host_bytes: 0,
+            });
+        }
+        let need = |kd: &[usize]| {
+            calls
+                .iter()
+                .map(|&(k, two)| {
+                    if k {
+                        self.split_bytes(ncols, two, kd)
+                    } else {
+                        self.workspace_bytes(ncols, false, two)
+                    }
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        let mut kd = vec![0; ncols.len()];
+        if need(&kd) > free {
+            return None;
+        }
+        // the most rows of each channel in turn (the need grows with them): bisection
+        let nka = 3 * self.nbf;
+        for s in 0..ncols.len() {
+            let (mut lo, mut hi) = (0, max_rows.unwrap_or(nka).min(nka));
+            while lo < hi {
+                let mid = hi - (hi - lo) / 2;
+                kd[s] = mid;
+                if need(&kd) <= free {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            kd[s] = lo;
+        }
+        Some(HessStore {
+            device_bytes: need(&kd),
+            host_bytes: self.split_host_bytes(ncols, &kd),
+            split: Some(kd),
+        })
+    }
+}
+
+/// Device bytes a call allocates beside its grant besides the Ozaki scheme's workspace: its
+/// orbitals, the fixed-point accumulator of the second derivatives, the emulation's small arrays
+/// (the store leaves them free, with a margin).
+pub const OUTSIDE_GRANT_BYTES: usize = 256 << 20;
+
+/// The doubles of a slab of the in-place transposition of W~ to its [m][P][i] layout (the split
+/// store's exchange): 256 MiB.
+const ZP_SLAB_DOUBLES: usize = 32 << 20;
+
+/// The blocks of auxiliary functions of passes 1 and 2: whole shells of one atom, at most
+/// `dblock_bytes` of dense derivative integrals (3 nbf^2 nq doubles) each.
+fn aux_atom_blocks(aux: &BasisSet, nbf: usize, dblock_bytes: usize) -> Vec<AuxAtomBlock> {
+    let n = nbf.max(1);
+    let maxq = (dblock_bytes / (24 * n * n)).max(1);
+    let mut aux_blocks = Vec::new();
+    let sh = &aux.shells;
+    let mut s0 = 0;
+    while s0 < sh.len() {
+        let mut s1 = s0 + 1;
+        let mut nf = sh[s0].nfunc();
+        while s1 < sh.len() && sh[s1].atom == sh[s0].atom && nf + sh[s1].nfunc() <= maxq {
+            nf += sh[s1].nfunc();
+            s1 += 1;
+        }
+        aux_blocks.push(AuxAtomBlock {
+            p0: sh[s0].ao_start,
+            nq: nf,
+            atom: sh[s0].atom,
+        });
+        s0 = s1;
+    }
+    aux_blocks
 }
 
 /// A block of auxiliary functions of one atom.
@@ -173,25 +541,7 @@ impl DfHessPlan {
             aux_atom[s.ao_start..s.ao_start + s.nfunc()].fill(s.atom);
         }
         // whole shells of one atom, at most dblock_bytes of dense derivative integrals
-        let n = basis.nbf.max(1);
-        let maxq = (opts.dblock_bytes / (24 * n * n)).max(1);
-        let mut aux_blocks = Vec::new();
-        let sh = &aux.shells;
-        let mut s0 = 0;
-        while s0 < sh.len() {
-            let mut s1 = s0 + 1;
-            let mut nf = sh[s0].nfunc();
-            while s1 < sh.len() && sh[s1].atom == sh[s0].atom && nf + sh[s1].nfunc() <= maxq {
-                nf += sh[s1].nfunc();
-                s1 += 1;
-            }
-            aux_blocks.push(AuxAtomBlock {
-                p0: sh[s0].ao_start,
-                nq: nf,
-                atom: sh[s0].atom,
-            });
-            s0 = s1;
-        }
+        let aux_blocks = aux_atom_blocks(aux, basis.nbf, opts.dblock_bytes);
         DfHessPlan {
             grad,
             natom,
@@ -303,6 +653,7 @@ mod device {
             "hd_ztrans",
             "hd_scatter_h",
             "hd_gather_h",
+            "hd_copy_rows",
             "hd_symc",
             "hd_unpack_r",
             "hd_tsym",
@@ -324,6 +675,7 @@ mod device {
         ztrans: Kernel,
         scatter_h: Kernel,
         gather_h: Kernel,
+        copy_rows: Kernel,
         symc: Kernel,
         unpack_r: Kernel,
         tsym: Kernel,
@@ -368,6 +720,12 @@ mod device {
         gemm: Gemm,
         kernels: Kernels,
         rz_bytes: usize,
+        /// The solve's chunks of H ([`h_chunks`]) and the split store's cap on the device's.
+        h_chunk_bytes: usize,
+        h_device_rows: Option<usize>,
+        /// Where the calls keep H, decided with their grant ([`GpuDfHess::grant_calls`]; None:
+        /// on the device).
+        store: Option<HessStore>,
         /// The exchange's sum_P W~_P R~^x_P in emulated FP64 (Ozaki scheme, slices), or native.
         emu: Option<(crate::emu::Ozaki, usize)>,
         emu_work: crate::emu::OzakiWork,
@@ -453,6 +811,7 @@ mod device {
                 ztrans: k("hd_ztrans")?,
                 scatter_h: k("hd_scatter_h")?,
                 gather_h: k("hd_gather_h")?,
+                copy_rows: k("hd_copy_rows")?,
                 symc: k("hd_symc")?,
                 unpack_r: k("hd_unpack_r")?,
                 tsym: k("hd_tsym")?,
@@ -544,6 +903,9 @@ mod device {
                 gemm,
                 kernels,
                 rz_bytes: opts.rz_bytes,
+                h_chunk_bytes: opts.h_chunk_bytes,
+                h_device_rows: opts.h_device_rows,
+                store: None,
                 emu: None,
                 emu_work: crate::emu::OzakiWork::default(),
                 plan,
@@ -583,44 +945,84 @@ mod device {
             self.hder.prepare_operator(gpu, &erf)
         }
 
+        /// The sizes its workspaces follow ([`HessSizes`]), from its plan.
+        pub fn sizes(&self) -> HessSizes {
+            let b = self.plan.grad.max_block();
+            HessSizes {
+                nbf: self.nbf,
+                naux: self.naux,
+                natom: self.plan.natom,
+                nx: self.plan.layout().nx,
+                maxq: self.plan.aux_blocks.iter().map(|b| b.nq).max().unwrap_or(0),
+                dense: b.dense,
+                rows: b.rows,
+                mrange: b.mrange,
+                sub_rows: b.sub_rows,
+                rz_bytes: self.rz_bytes,
+                h_chunk_bytes: self.h_chunk_bytes,
+                emu_slices: self.emu.as_ref().map(|e| e.1),
+            }
+        }
+
         /// Device bytes of a call's workspaces with `ncols` occupied orbitals per channel
-        /// (exchange: `with_k`), besides the setup's.
+        /// (exchange: `with_k`) and all of H on the device, besides the setup's.
         pub fn workspace_bytes(&self, ncols: &[usize], with_k: bool, two_ops: bool) -> usize {
-            let (n, naux) = (self.nbf, self.naux);
-            let n3 = 3 * self.plan.natom;
-            let nx = self.plan.layout().nx;
-            let maxq = self.plan.aux_blocks.iter().map(|b| b.nq).max().unwrap_or(0);
-            let sizes = self.plan.grad.max_block();
-            let (dense, rows) = (sizes.dense, sizes.rows);
-            let ops = if two_ops { 2 } else { 1 };
-            let omax = ncols.iter().copied().max().unwrap_or(0);
-            // MO pass, W/Z, the J terms
-            let mut b = n * n + nx + 2 * naux + ops * rows * naux + dense * naux;
-            b += 3 * naux * n3 + n3 * n3;
-            for &o in ncols {
-                b += n * o * naux + 3 * n3 * n * o + 2 * 3 * n * o;
-            }
-            // pass 1: planes, the dense block, H of the block, hq
-            b += ops * 6 * nx * maxq + 3 * n * n * maxq + 3 * n * maxq * omax + 3 * maxq * n;
-            if with_k {
-                for &o in ncols {
-                    let npk = o * (o + 1) / 2;
-                    // X and its packed and [i][j][P] copies, W~p, H (then H~), E, the Gram
-                    b += 2 * naux * o * o + naux * npk + n * naux * o + 3 * n * o * naux;
-                    b += 3 * naux * npk + n3 * n3;
-                }
-                b += n * maxq * omax + n * n * omax + naux * naux + self.rz_bytes / 8;
-            }
-            8 * b
+            self.sizes().workspace_bytes(ncols, with_k, two_ops)
         }
 
         /// Sets aside `bytes` for the calls' workspaces (the largest [`GpuDfHess::workspace_bytes`]
         /// of the calls planned) as the memory plan's grant, which their allocations draw from;
-        /// an out-of-memory error when they do not fit.
+        /// an out-of-memory error when they do not fit. All of H stays on the device.
         pub fn grant_workspace(&mut self, gpu: &Gpu, bytes: usize) -> Result<(), GpuError> {
             self.workspace = None;
+            self.store = None;
             self.workspace = Some(gpu.grant(bytes, "the Hessian's two-electron workspace")?);
             Ok(())
+        }
+
+        /// Plans and grants the workspaces of the calls `calls` ((exchange, an operator with an
+        /// erf part beside 1/r) each) for `ncols` occupied orbitals per channel in the device
+        /// memory free now ([`HessSizes::store`], beside the Ozaki scheme's workspace of
+        /// `emu_slices` slices where the exchange will run emulated, or as set by
+        /// [`GpuDfHess::set_emulation`]): all of H on the device where it fits, else
+        /// the split store (H's rows beyond the device's chunks in host memory, W~ and Z formed
+        /// again where they are needed; the same bits); an out-of-memory error when even the
+        /// split store does not fit. What it holds, on the device and in host memory.
+        pub fn grant_calls(
+            &mut self,
+            gpu: &Gpu,
+            ncols: &[usize],
+            calls: &[(bool, bool)],
+            emu_slices: Option<usize>,
+        ) -> Result<HessStore, GpuError> {
+            const WHAT: &str = "the Hessian's two-electron workspace";
+            self.workspace = None;
+            self.store = None;
+            let sizes = HessSizes {
+                emu_slices: emu_slices.or(self.emu.as_ref().map(|e| e.1)),
+                ..self.sizes()
+            };
+            let Some(store) = sizes.store(ncols, calls, gpu.budget().free(), self.h_device_rows)
+            else {
+                // the split store with no row of H on the device: its out-of-memory error
+                let kd = vec![0; ncols.len()];
+                let least = calls
+                    .iter()
+                    .map(|&(k, two)| {
+                        if k {
+                            sizes.split_bytes(ncols, two, &kd)
+                        } else {
+                            sizes.workspace_bytes(ncols, false, two)
+                        }
+                    })
+                    .max()
+                    .unwrap_or(0);
+                gpu.grant(least + sizes.emu_bytes(ncols) + OUTSIDE_GRANT_BYTES, WHAT)?;
+                return Err(err("the split store's workspace fits after all"));
+            };
+            self.workspace = Some(gpu.grant(store.device_bytes, WHAT)?);
+            self.store = Some(store.clone());
+            Ok(store)
         }
 
         /// The calls' draws beyond the workspace's grant (plan violations).
@@ -694,6 +1096,18 @@ mod device {
             let t_all = Instant::now();
             let lay = self.plan.layout();
             let (nx, npair) = (lay.nx, lay.pairs.len());
+            // the split store (decided with the grant) keeps H's rows beyond the device's chunks
+            // in host memory; without exchange there is no H
+            let split = match (&self.store, with_k) {
+                (
+                    Some(HessStore {
+                        split: Some(kd), ..
+                    }),
+                    true,
+                ) => Some(kd.clone()),
+                _ => None,
+            };
+            let subs = ncols.iter().map(|&o| self.subs(o)).collect();
             let mut c = HessCall {
                 gpu,
                 cmo,
@@ -714,17 +1128,26 @@ mod device {
                 npair,
                 maxq: self.plan.aux_blocks.iter().map(|b| b.nq).max().unwrap_or(0),
                 omax: ncols.iter().copied().max().unwrap_or(0),
+                split,
+                subs,
                 // the Ozaki scheme's scratch (back in place at the end)
                 emu_work: std::mem::take(&mut self.emu_work),
                 tl: Timeline::new(gpu),
             };
-            let MoPass { gamma, w, dens } = self.mo_pass(&mut c)?;
+            let MoPass { gamma, w, dens } = self.mo_pass(&mut c, want_j, None)?;
             let mut fit = self.fit(&mut c, gamma, w)?;
             let mut acc = self.pass1(&mut c, &mut fit)?;
-            let hess_j = self.coulomb_terms(&mut c, &mut fit, &mut acc)?;
+            // the split store forms W~ (each channel's exchange, after its solve) and Z (the J
+            // terms', after the exchange) again where they are needed (the same bits), so neither
+            // lives beside all of H
             let gram = self.exchange(&mut c, &fit, &mut acc)?;
             // H~ and W~ are the exchange's; X, its [i][j][P] copy and D the second derivatives'
             drop((std::mem::take(&mut acc.hst), std::mem::take(&mut fit.zp)));
+            if c.split.is_some() && want_j {
+                fit.z = self.again_z(&mut c)?;
+            }
+            let hess_j = self.coulomb_terms(&mut c, &mut fit, &mut acc)?;
+            drop(std::mem::take(&mut fit.z));
             let d2 = self.second_derivatives(&mut c, &fit, dens.as_ref())?;
             drop((
                 std::mem::take(&mut fit.x),
@@ -740,21 +1163,117 @@ mod device {
 
         /// b = L^-1 b (`Op::N`) or L^-T b (`Op::T`) for `ncol` columns of naux.
         fn trsm(&self, op: Op, b: &mut DeviceBuf<f64>, ncol: usize) -> Result<(), GpuError> {
+            self.trsm_at(op, b, 0, ncol)
+        }
+
+        /// [`GpuDfHess::trsm`] of the `ncol` columns from element `off` of `b`.
+        fn trsm_at(
+            &self,
+            op: Op,
+            b: &mut DeviceBuf<f64>,
+            off: usize,
+            ncol: usize,
+        ) -> Result<(), GpuError> {
             let naux = self.naux;
             self.gemm.trsm_lower_left(
                 op,
                 (naux, ncol),
                 MatRef::new(&self.chol, 0, naux),
-                MatMut::new(b, 0, naux),
+                MatMut::new(b, off, naux),
             )
         }
 
+        /// The exchange's sub-chunks for `o` occupied orbitals: (atom, first function,
+        /// functions) of at most [`HessSizes::ns_max`] functions, inside the auxiliary blocks.
+        fn subs(&self, o: usize) -> Vec<(usize, usize, usize)> {
+            let ns_max = self.sizes().ns_max(o);
+            let mut subs = Vec::new();
+            for blk in &self.plan.aux_blocks {
+                let mut q0 = 0;
+                while q0 < blk.nq {
+                    let ns = (blk.nq - q0).min(ns_max);
+                    subs.push((blk.atom, blk.p0 + q0, ns));
+                    q0 += ns;
+                }
+            }
+            subs
+        }
+
+        /// W~ = L^-1 W of every channel again, for the exchange of a split store: the MO pass
+        /// (W alone), the solve, and W~ transposed in place to its \[m\]\[P\]\[i\] layout in
+        /// slabs of whole m (the fit's W~, bit for bit).
+        fn again_zp(&self, c: &mut HessCall, sch: usize) -> Result<DeviceBuf<f64>, GpuError> {
+            let MoPass { w, .. } = self.mo_pass(c, false, Some(sch))?;
+            let (gpu, n, naux) = (c.gpu, c.n, c.naux);
+            let s1 = c.tl.mark()?;
+            let mut out = None;
+            for (s, mut ws) in w.into_iter().enumerate() {
+                let o = c.ncols[s];
+                if o == 0 || s != sch {
+                    continue;
+                }
+                self.trsm(Op::N, &mut ws, n * o)?;
+                let slab = o * naux;
+                let per = (ZP_SLAB_DOUBLES / slab.max(1)).clamp(1, n.max(1));
+                let mut tmp =
+                    gpu.alloc_zeros_granted::<f64>(self.workspace.as_ref(), per * slab)?;
+                for m0 in (0..n).step_by(per) {
+                    let nm = per.min(n - m0);
+                    gpu.copy_range(&ws, m0 * slab, &mut tmp, 0, nm * slab)?;
+                    // SAFETY: hd_ztrans reads and writes nm o naux: tmp holds them, and ws from
+                    // m0 slab on (nm slabs of its n).
+                    unsafe {
+                        launch(
+                            gpu,
+                            &self.kernels.ztrans,
+                            nm * slab,
+                            &[
+                                Arg::I64(nm as i64),
+                                Arg::I32(o as i32),
+                                Arg::I32(naux as i32),
+                                Arg::buf(&tmp),
+                                Arg::from(ws.at(m0 * slab)),
+                            ],
+                        )?
+                    };
+                }
+                drop(tmp);
+                out = Some(ws);
+            }
+            c.tl.close(|ts| &mut ts.fit, s1)?;
+            out.ok_or_else(|| err("W~ of a channel without orbitals"))
+        }
+
+        /// Z = V^-1 W of every channel again, for the J terms of a split store: the MO pass (W
+        /// alone) and the two solves (the fit's Z, bit for bit).
+        fn again_z(&self, c: &mut HessCall) -> Result<Vec<DeviceBuf<f64>>, GpuError> {
+            let MoPass { mut w, .. } = self.mo_pass(c, false, None)?;
+            let s1 = c.tl.mark()?;
+            for (s, ws) in w.iter_mut().enumerate() {
+                let o = c.ncols[s];
+                if o == 0 {
+                    continue;
+                }
+                self.trsm(Op::N, ws, c.n * o)?;
+                self.trsm(Op::T, ws, c.n * o)?;
+            }
+            c.tl.close(|ts| &mut ts.fit, s1)?;
+            Ok(w)
+        }
+
         /// The MO pass (step 1 of the module docs) over the blocks of whole first shells:
-        /// (mn|op|P), gamma (with the Coulomb terms) and W_s.
-        fn mo_pass(&self, c: &mut HessCall) -> Result<MoPass, GpuError> {
+        /// (mn|op|P), gamma with `want_j` (the Coulomb terms; else gamma stays zero and the
+        /// density is not formed: a split store's passes for W alone) and W_s of every channel,
+        /// or of channel `only`.
+        fn mo_pass(
+            &self,
+            c: &mut HessCall,
+            want_j: bool,
+            only: Option<usize>,
+        ) -> Result<MoPass, GpuError> {
             let (gpu, cmo, ncols, f) = (c.gpu, c.cmo, c.ncols, c.f);
             let (n, naux, nx) = (c.n, c.naux, c.nx);
-            let (want_j, coul, erfc) = (c.want_j, c.coul, c.erfc);
+            let (coul, erfc) = (c.coul, c.erfc);
             let (c0s, erf_op) = (&c.c0s, &c.erf_op);
             let (n2, nch) = (n * n, ncols.len());
             let gemm = &self.gemm;
@@ -799,10 +1318,14 @@ mod device {
                 };
                 dens_keep = Some(dens);
             }
+            // the channels' W (`only`: one channel's, the others left empty)
+            let wanted = |s: usize| only.is_none_or(|x| x == s);
             let mut w: Vec<DeviceBuf<f64>> = ncols
                 .iter()
-                .map(|&o| {
-                    gpu.alloc_zeros_granted::<f64>(self.workspace.as_ref(), (n * o * naux).max(1))
+                .enumerate()
+                .map(|(s, &o)| {
+                    let len = if wanted(s) { n * o * naux } else { 0 };
+                    gpu.alloc_zeros_granted::<f64>(self.workspace.as_ref(), len.max(1))
                 })
                 .collect::<Result<_, _>>()?;
             {
@@ -889,7 +1412,7 @@ mod device {
                     };
                     for s in 0..nch {
                         let o = ncols[s];
-                        if o == 0 {
+                        if o == 0 || !wanted(s) {
                             continue;
                         }
                         // W[m] += Ad[m - m0] C[0..m1] for the block's rows m
@@ -955,7 +1478,8 @@ mod device {
                     continue;
                 }
                 self.trsm(Op::N, &mut w[s], n * o)?;
-                if with_k {
+                // (a split store forms W~ again for the exchange: none kept here)
+                if with_k && c.split.is_none() {
                     let mut zps =
                         gpu.alloc_zeros_granted::<f64>(self.workspace.as_ref(), n * naux * o)?;
                     // SAFETY: hd_ztrans reads and writes n o naux.
@@ -1051,6 +1575,8 @@ mod device {
                 xp.push(Some(xps));
                 xt.push(Some(tt));
             }
+            // a split store forms Z again for the J terms, after the exchange: not kept beside H
+            let z = if c.split.is_some() { Vec::new() } else { z };
             // V^x c (J only)
             let (gx, vc) = if want_j {
                 let mut gc = gpu.alloc_zeros_granted::<f64>(self.workspace.as_ref(), 3 * naux)?;
@@ -1162,15 +1688,41 @@ mod device {
             let j1c = alloc_v(3 * n)?;
             let j1 = if want_j { Some(alloc(3 * n2)?) } else { None };
             let j1b = if want_j { Some(alloc(3 * n2)?) } else { None };
-            let mut hst: Vec<Option<DeviceBuf<f64>>> = Vec::new();
-            for &o in ncols {
-                hst.push(if with_k && o > 0 {
-                    Some(alloc(3 * n * o * naux)?)
-                } else {
-                    None
-                });
+            // H: every row on the device, or a split store's device rows and the host's
+            let mut hst: Vec<Option<HStore>> = Vec::new();
+            let mut stage_len = 0;
+            for (s, &o) in ncols.iter().enumerate() {
+                if !(with_k && o > 0) {
+                    hst.push(None);
+                    continue;
+                }
+                let nka = 3 * n;
+                let kd = c.split.as_ref().map_or(nka, |kd| kd[s].min(nka));
+                let mut off = Vec::with_capacity(c.subs[s].len());
+                let mut len = 0;
+                for &(_, _, ns) in &c.subs[s] {
+                    off.push(len);
+                    len += (nka - kd) * ns * o;
+                }
+                if kd < nka {
+                    stage_len = stage_len.max((nka - kd) * c.maxq * o);
+                }
+                hst.push(Some(HStore {
+                    o,
+                    nka,
+                    kd,
+                    dev: alloc((kd * o * naux).max(1))?,
+                    host: vec![0.0; len],
+                    off,
+                }));
             }
+            let hstage = if stage_len > 0 {
+                Some(alloc(stage_len)?)
+            } else {
+                None
+            };
             let work = Pass1Work {
+                hstage,
                 dbuf,
                 dbuf2,
                 ib,
@@ -1402,24 +1954,75 @@ mod device {
                 self.pass1_k_terms(c, xs, w, acc, blk, sch)?;
             }
             if let Some(h) = acc.hst[sch].as_mut() {
-                // SAFETY: hd_scatter_h: reads 3 n nq o of hs, writes rows p0..p0 + nq of
-                // the 3 n o columns of h (naux each).
+                // SAFETY: hd_scatter_h: reads kd nq o of hs, writes rows p0..p0 + nq of the kd o
+                // columns of the device's rows (naux each).
                 unsafe {
                     launch(
                         gpu,
                         &kr.scatter_h,
-                        3 * n * nq * o,
+                        h.kd * nq * o,
                         &[
                             Arg::I32(nq as i32),
-                            Arg::I64(n as i64),
+                            Arg::I64(h.kd as i64),
                             Arg::I32(o as i32),
                             Arg::I32(naux as i32),
                             Arg::I32(p0 as i32),
                             Arg::buf(&w.hs),
-                            Arg::buf_mut(h),
+                            Arg::buf_mut(&mut h.dev),
                         ],
                     )?
                 };
+                if h.kd < h.nka {
+                    self.pass1_host_rows(c, w, h, blk, sch)?;
+                }
+            }
+            Ok(())
+        }
+
+        /// A split store's host rows ka >= kd of channel `sch`'s H in the block: each of its
+        /// sub-chunks packed on the device (rows kd.. of hs, its functions) and downloaded to its
+        /// place in host memory (\[ka - kd\]\[q\]\[i\]).
+        fn pass1_host_rows(
+            &self,
+            c: &HessCall,
+            w: &mut Pass1Work,
+            h: &mut HStore,
+            blk: AuxAtomBlock,
+            sch: usize,
+        ) -> Result<(), GpuError> {
+            let (gpu, o) = (c.gpu, h.o);
+            let (p0, nq) = (blk.p0, blk.nq);
+            let rows = h.nka - h.kd;
+            let stage = w.hstage.as_mut().ok_or_else(|| err("host rows' buffer"))?;
+            for (si, &(_, pa, ns)) in c.subs[sch].iter().enumerate() {
+                if pa < p0 || pa >= p0 + nq {
+                    continue;
+                }
+                let len = rows * ns * o;
+                if stage.len() < len || pa + ns > p0 + nq {
+                    return Err(err("host rows' buffer"));
+                }
+                // SAFETY: hd_copy_rows: rows kd..kd + rows (< 3 n) of hs's [ka][q][i] (nq
+                // functions, q0 + ns <= nq), len values into the stage (checked above).
+                unsafe {
+                    launch(
+                        gpu,
+                        &self.kernels.copy_rows,
+                        len,
+                        &[
+                            Arg::I64(rows as i64),
+                            Arg::I32(ns as i32),
+                            Arg::I32(o as i32),
+                            Arg::I32(nq as i32),
+                            Arg::I32((pa - p0) as i32),
+                            Arg::I64(h.kd as i64),
+                            Arg::buf(&w.hs),
+                            Arg::buf_mut(stage),
+                        ],
+                    )?
+                };
+                let at = h.off[si];
+                gpu.download_into(stage, 0, &mut h.host[at..at + len])?;
             }
             Ok(())
         }
@@ -1659,17 +2262,15 @@ mod device {
                     if o == 0 {
                         continue;
                     }
-                    let (Some(hs), Some(xps), Some(zps)) = (
-                        acc.hst[sch].as_mut(),
-                        fit.xp[sch].as_ref(),
-                        fit.zp[sch].as_ref(),
-                    ) else {
+                    let (Some(hs), Some(xps)) = (acc.hst[sch].as_mut(), fit.xp[sch].as_ref())
+                    else {
                         continue;
                     };
                     let ch = XChannel {
+                        sch,
                         hs,
                         xps,
-                        zps,
+                        zps: fit.zp[sch].as_ref(),
                         kacc: &mut acc.kacc[sch],
                         o,
                         cc: c.c0s[sch],
@@ -1691,46 +2292,186 @@ mod device {
             gm: &mut Option<DeviceBuf<f64>>,
         ) -> Result<(), GpuError> {
             let (gpu, cmo) = (c.gpu, c.cmo);
-            let (n, naux, n3, maxq) = (c.n, c.naux, c.n3, c.maxq);
+            let (n, naux, n3) = (c.n, c.naux, c.n3);
             let o = ch.o;
             let npk = o * (o + 1) / 2;
             // sub-chunk size: R~ (n3 ns npk), U (ns o x n3 o), the gathered H (3 n ns o)
-            let per_q = 8 * (n3 * npk + n3 * o * o + 3 * n * o);
-            let ns_max = (self.rz_bytes / per_q.max(1)).clamp(1, maxq.max(1));
+            let ns_max = self.sizes().ns_max(o);
+            debug_assert_eq!(c.maxq, self.sizes().maxq);
             let grant = self.workspace.as_ref();
-            let rbuf = gpu.alloc_zeros_granted::<f64>(grant, n3 * ns_max * npk)?;
-            let ubuf = gpu.alloc_zeros_granted::<f64>(grant, ns_max * o * n3 * o)?;
+            // E^k[P][pk] for every P, a sub-chunk's gathered H; U and R~ after the solve (a split
+            // store's W~ formed in between)
             let hg = gpu.alloc_zeros_granted::<f64>(grant, 3 * n * ns_max * o)?;
-            // E^k[P][pk] for every P
             let ep = gpu.alloc_zeros_granted::<f64>(grant, 3 * naux * npk)?;
-            let mut ws = XWork { ep, hg, ubuf, rbuf };
+            let mut ws = XWork {
+                ep,
+                hg,
+                ubuf: None,
+                rbuf: None,
+            };
             let kx = XKernels {
                 gpu,
                 kr: &self.kernels,
                 n,
-                naux,
                 o,
                 npk,
                 cptr: Arg::from(cmo.at(ch.cc)),
             };
             // the sub-chunks of the auxiliary blocks: (block's atom, first P, functions)
-            let mut subs: Vec<(usize, usize, usize)> = Vec::new();
-            for blk in &self.plan.aux_blocks {
-                let mut q0 = 0;
-                while q0 < blk.nq {
-                    let ns = (blk.nq - q0).min(ns_max);
-                    subs.push((blk.atom, blk.p0 + q0, ns));
-                    q0 += ns;
-                }
-            }
+            let subs = c.subs[ch.sch].clone();
             self.exchange_e(c, &kx, &ch, &mut ws, &subs)?;
-            // H~ = L^-1 H in place
+            // H~ = L^-1 H in place, in its chunks
             let s = c.tl.mark()?;
-            self.trsm(Op::N, ch.hs, 3 * n * o)?;
+            self.solve_h(c, ch.hs, &subs)?;
             c.tl.close(|ts| &mut ts.solve, s)?;
+            // W~ of the channel: the fit's, or a split store's formed again now (beside H~, not
+            // beside a host chunk's solve)
+            let again = match ch.zps {
+                Some(_) => None,
+                None => Some(self.again_zp(c, ch.sch)?),
+            };
+            let zps = match (ch.zps, again.as_ref()) {
+                (Some(z), _) | (None, Some(z)) => z,
+                (None, None) => return Err(err("W~")),
+            };
+            ws.rbuf = Some(gpu.alloc_zeros_granted::<f64>(grant, n3 * ns_max * npk)?);
+            ws.ubuf = Some(gpu.alloc_zeros_granted::<f64>(grant, ns_max * o * n3 * o)?);
             let gms = gm.as_mut().ok_or_else(|| err("Gram buffer"))?;
-            for &(_, pa, ns) in &subs {
-                self.exchange_sub(c, &kx, &mut ch, &mut ws, gms, (pa, ns))?;
+            for (si, &(_, pa, ns)) in subs.iter().enumerate() {
+                self.exchange_sub(c, &kx, &mut ch, &mut ws, (&mut *gms, zps), (si, pa, ns))?;
+            }
+            Ok(())
+        }
+
+        /// Rows pa..pa + ns (sub-chunk `si`) of the 3 n o columns of the stored H (or H~) into
+        /// `hg` (\[ka\]\[q\]\[i\], 3 n ns o): the device's rows by the gather kernel, a split
+        /// store's host rows after them by one upload.
+        fn load(
+            &self,
+            c: &HessCall,
+            h: &HStore,
+            hg: &mut DeviceBuf<f64>,
+            (si, pa, ns): (usize, usize, usize),
+        ) -> Result<(), GpuError> {
+            let (gpu, o, naux) = (c.gpu, h.o, c.naux);
+            // SAFETY: hd_gather_h: reads rows pa..pa + ns (< naux) of the kd o device columns
+            // (naux each), writes kd ns o < 3 n ns o of hg.
+            unsafe {
+                launch(
+                    gpu,
+                    &self.kernels.gather_h,
+                    h.kd * ns * o,
+                    &[
+                        Arg::I32(ns as i32),
+                        Arg::I64(h.kd as i64),
+                        Arg::I32(o as i32),
+                        Arg::I32(naux as i32),
+                        Arg::I32(pa as i32),
+                        Arg::buf(&h.dev),
+                        Arg::buf_mut(hg),
+                    ],
+                )?
+            };
+            if h.kd < h.nka {
+                let len = (h.nka - h.kd) * ns * o;
+                let at = h.off[si];
+                gpu.upload_into(hg, h.kd * ns * o, &h.host[at..at + len])?;
+            }
+            Ok(())
+        }
+
+        /// H~ = L^-1 H in place, chunk by chunk ([`h_chunks`]): the device's chunks where they
+        /// are; a chunk with rows in host memory in a device buffer of its own, its device rows
+        /// copied in, its host rows gathered from the sub-chunks (`subs`), all of them given back
+        /// after the solve. Every chunk is solved in one call of its shape, so the split does not
+        /// move a bit.
+        fn solve_h(
+            &self,
+            c: &HessCall,
+            h: &mut HStore,
+            subs: &[(usize, usize, usize)],
+        ) -> Result<(), GpuError> {
+            let (gpu, naux, o) = (c.gpu, c.naux, h.o);
+            let chunks = h_chunks(h.nka, o, naux, self.h_chunk_bytes);
+            let host_rows = chunks
+                .iter()
+                .filter(|r| r.end > h.kd)
+                .map(|r| r.len())
+                .max()
+                .unwrap_or(0);
+            let ns_max = subs.iter().map(|x| x.2).max().unwrap_or(0);
+            let grant = self.workspace.as_ref();
+            let mut bufs = None;
+            for r in chunks {
+                if r.end <= h.kd {
+                    self.trsm_at(Op::N, &mut h.dev, r.start * o * naux, r.len() * o)?;
+                    continue;
+                }
+                let (b, st) = match &mut bufs {
+                    Some(x) => x,
+                    None => bufs.insert((
+                        gpu.alloc_zeros_granted::<f64>(grant, host_rows * o * naux)?,
+                        gpu.alloc_zeros_granted::<f64>(grant, (host_rows * ns_max * o).max(1))?,
+                    )),
+                };
+                // the chunk's rows on the device (dr, the first) and in host memory (hr, from
+                // its row h0 of the host's)
+                let dr = h.kd.saturating_sub(r.start);
+                let hr = r.len() - dr;
+                let h0 = r.start + dr - h.kd;
+                let at_dev = r.start * o * naux;
+                if dr > 0 {
+                    gpu.copy_range(&h.dev, at_dev, b, 0, dr * o * naux)?;
+                }
+                let hcols = b.at(dr * o * naux);
+                let kernel = |k: &Kernel, ns: usize, pa: usize, src: Arg, dst: Arg| {
+                    // SAFETY: hd_scatter_h (stage to b) and hd_gather_h (b to stage): rows
+                    // pa..pa + ns of the chunk's hr host rows of o columns (naux each, in b after
+                    // its dr device rows) and the stage's hr rows of ns o values (both sized for
+                    // the largest chunk and sub-chunk).
+                    unsafe {
+                        launch(
+                            gpu,
+                            k,
+                            hr * ns * o,
+                            &[
+                                Arg::I32(ns as i32),
+                                Arg::I64(hr as i64),
+                                Arg::I32(o as i32),
+                                Arg::I32(naux as i32),
+                                Arg::I32(pa as i32),
+                                src,
+                                dst,
+                            ],
+                        )
+                    }
+                };
+                for (si, &(_, pa, ns)) in subs.iter().enumerate() {
+                    let at = h.off[si] + h0 * ns * o;
+                    gpu.upload_into(st, 0, &h.host[at..at + hr * ns * o])?;
+                    kernel(
+                        &self.kernels.scatter_h,
+                        ns,
+                        pa,
+                        Arg::buf(st),
+                        Arg::from(hcols),
+                    )?;
+                }
+                self.trsm_at(Op::N, b, 0, r.len() * o)?;
+                for (si, &(_, pa, ns)) in subs.iter().enumerate() {
+                    let at = h.off[si] + h0 * ns * o;
+                    kernel(
+                        &self.kernels.gather_h,
+                        ns,
+                        pa,
+                        Arg::from(hcols),
+                        Arg::buf_mut(st),
+                    )?;
+                    gpu.download_into(st, 0, &mut h.host[at..at + hr * ns * o])?;
+                }
+                if dr > 0 {
+                    gpu.copy_range(b, 0, &mut h.dev, at_dev, dr * o * naux)?;
+                }
             }
             Ok(())
         }
@@ -1747,8 +2488,8 @@ mod device {
         ) -> Result<(), GpuError> {
             let (naux, npk) = (c.naux, kx.npk);
             let s = c.tl.mark()?;
-            for &(_, pa, ns) in subs {
-                kx.gather(ch.hs, &mut ws.hg, pa, ns)?;
+            for (si, &(_, pa, ns)) in subs.iter().enumerate() {
+                self.load(c, ch.hs, &mut ws.hg, (si, pa, ns))?;
                 if ws.ep.len() < 3 * naux * npk || pa + ns > naux {
                     return Err(err("E buffer"));
                 }
@@ -1784,23 +2525,24 @@ mod device {
             kx: &XKernels,
             ch: &mut XChannel,
             ws: &mut XWork,
-            gms: &mut DeviceBuf<f64>,
-            (pa, ns): (usize, usize),
+            (gms, zps): (&mut DeviceBuf<f64>, &DeviceBuf<f64>),
+            (si, pa, ns): (usize, usize, usize),
         ) -> Result<(), GpuError> {
             let len = ns * kx.npk;
             let s = c.tl.mark()?;
-            self.exchange_r(c, kx, ch, ws, (pa, ns))?;
+            self.exchange_r(c, kx, ch, ws, (si, pa, ns))?;
+            let rbuf = ws.rbuf.as_ref().ok_or_else(|| err("R buffer"))?;
             // Gram: sum_P R~^x . R~^y
             self.gemm.gemm(
                 Arith::Fp64,
                 GemmDims::new(Op::T, Op::N, c.n3, c.n3, len),
                 (1.0, 1.0),
-                MatRef::new(&ws.rbuf, 0, len),
-                MatRef::new(&ws.rbuf, 0, len),
+                MatRef::new(rbuf, 0, len),
+                MatRef::new(rbuf, 0, len),
                 MatMut::new(gms, 0, c.n3),
             )?;
             let s1 = c.tl.mark()?;
-            self.exchange_wr(c, ch, ws, (pa, ns))?;
+            self.exchange_wr(c, ch, ws, zps, (pa, ns))?;
             c.tl.span(|ts| &mut ts.rz, s, s1);
             c.tl.close(|ts| &mut ts.t2, s1)?;
             Ok(())
@@ -1814,13 +2556,14 @@ mod device {
             kx: &XKernels,
             ch: &XChannel,
             ws: &mut XWork,
-            (pa, ns): (usize, usize),
+            (si, pa, ns): (usize, usize, usize),
         ) -> Result<(), GpuError> {
             let (naux, natom, npk) = (c.naux, c.natom, kx.npk);
             let len = ns * npk;
-            kx.gather(ch.hs, &mut ws.hg, pa, ns)?;
+            self.load(c, ch.hs, &mut ws.hg, (si, pa, ns))?;
+            let rbuf = ws.rbuf.as_mut().ok_or_else(|| err("R buffer"))?;
             // b part: sym(C_A^T H~^k[A rows]) for every x
-            kx.symc(&self.sym_atoms, 1.0, &ws.hg, ns, ws.rbuf.ptr(), len)?;
+            kx.symc(&self.sym_atoms, 1.0, &ws.hg, ns, rbuf.ptr(), len)?;
             for a in 0..natom {
                 let r = &self.plan.xr[a];
                 if r.is_empty() {
@@ -1835,7 +2578,7 @@ mod device {
                         (-1.0, 1.0),
                         MatRef::new(ch.xps, r.start * npk, npk),
                         MatRef::new(&self.gt, k * naux * naux + pa + r.start * naux, naux),
-                        MatMut::new(&mut ws.rbuf, xo, npk),
+                        MatMut::new(rbuf, xo, npk),
                     )?;
                     // a part: sum_{Q in A} (L^-1)_PQ E^k_Q (L^-1 is lower triangular: nothing
                     // for Q beyond the sub-chunk)
@@ -1846,7 +2589,7 @@ mod device {
                             (1.0, 1.0),
                             MatRef::new(&ws.ep, (k * naux + r.start) * npk, npk),
                             MatRef::new(&self.linv, pa + r.start * naux, naux),
-                            MatMut::new(&mut ws.rbuf, xo, npk),
+                            MatMut::new(rbuf, xo, npk),
                         )?;
                     }
                 }
@@ -1861,9 +2604,13 @@ mod device {
             c: &mut HessCall,
             ch: &mut XChannel,
             ws: &mut XWork,
+            zps: &DeviceBuf<f64>,
             (pa, ns): (usize, usize),
         ) -> Result<(), GpuError> {
             let (gpu, n, naux, n3, o) = (c.gpu, c.n, c.naux, c.n3, ch.o);
+            let (Some(rbuf), Some(ubuf)) = (ws.rbuf.as_ref(), ws.ubuf.as_mut()) else {
+                return Err(err("R and U buffers"));
+            };
             // SAFETY: hd_unpack_r: reads n3 ns npk of rbuf, writes ns o n3 o.
             unsafe {
                 launch(
@@ -1874,8 +2621,8 @@ mod device {
                         Arg::I32(n3 as i32),
                         Arg::I32(ns as i32),
                         Arg::I32(o as i32),
-                        Arg::buf(&ws.rbuf),
-                        Arg::buf_mut(&mut ws.ubuf),
+                        Arg::buf(rbuf),
+                        Arg::buf_mut(ubuf),
                     ],
                 )?
             };
@@ -1889,8 +2636,8 @@ mod device {
                     n3 * o,
                     ns * o,
                     1.0,
-                    (ch.zps, pa * o, naux * o),
-                    (&ws.ubuf, 0, ns * o),
+                    (zps, pa * o, naux * o),
+                    (&*ubuf, 0, ns * o),
                     1.0,
                     (&mut *ch.kacc, 0, n),
                     &mut c.emu_work,
@@ -1899,8 +2646,8 @@ mod device {
                     Arith::Fp64,
                     GemmDims::new(Op::T, Op::N, n, n3 * o, ns * o),
                     (1.0, 1.0),
-                    MatRef::new(ch.zps, pa * o, naux * o),
-                    MatRef::new(&ws.ubuf, 0, ns * o),
+                    MatRef::new(zps, pa * o, naux * o),
+                    MatRef::new(ubuf, 0, ns * o),
                     MatMut::new(ch.kacc, 0, n),
                 )?,
             }
@@ -2205,6 +2952,11 @@ mod device {
         /// The most functions of an auxiliary block, the most orbitals of a channel.
         maxq: usize,
         omax: usize,
+        /// A split store's rows of H on the device per channel (None: all of them; with
+        /// exchange only), and the exchange's sub-chunks per channel (atom, first function,
+        /// functions).
+        split: Option<Vec<usize>>,
+        subs: Vec<Vec<(usize, usize, usize)>>,
         emu_work: crate::emu::OzakiWork,
         tl: Timeline<'a, GpuDfHessTimes>,
     }
@@ -2248,12 +3000,28 @@ mod device {
         j1c: Vec<DeviceBuf<f64>>,
         /// J1^k = sum_P c_P I^k_P (with the Coulomb terms).
         j1: Option<DeviceBuf<f64>>,
-        /// H^k_s for every P (\[k\]\[a\]\[i\]\[P\], with exchange); H~ after the exchange's solve.
-        hst: Vec<Option<DeviceBuf<f64>>>,
+        /// H^k_s for every P (with exchange; [`HStore`]); H~ after the exchange's solve.
+        hst: Vec<Option<HStore>>,
+    }
+
+    /// One channel's H^k_s for every P (then H~): the rows ka = k nbf + a below `kd` on the
+    /// device, their `o` columns (ka, i) of naux values (\[ka\]\[i\]\[P\]); a split store's other
+    /// rows in host memory, by the exchange's sub-chunks: sub-chunk j's \[ka - kd\]\[q\]\[i\] at
+    /// `off[j]` (what its gathered H holds after the device's rows).
+    struct HStore {
+        o: usize,
+        /// The rows (3 nbf) and those on the device.
+        nka: usize,
+        kd: usize,
+        dev: DeviceBuf<f64>,
+        host: Vec<f64>,
+        off: Vec<usize>,
     }
 
     /// Pass 1's per-block workspace, freed at the pass's end in the order listed.
     struct Pass1Work {
+        /// A split store's packing of a sub-chunk's host rows.
+        hstage: Option<DeviceBuf<f64>>,
         /// The block's six derivative planes (and the erf operator's, for both parts).
         dbuf: DeviceBuf<f64>,
         dbuf2: Option<DeviceBuf<f64>>,
@@ -2271,9 +3039,11 @@ mod device {
     /// One channel's part of the exchange: the stored H (solved in place to H~), X packed, W~
     /// (\[m\]\[P\]\[i\]), the K side of F^x C, its orbitals and its first element in `cmo`.
     struct XChannel<'b> {
-        hs: &'b mut DeviceBuf<f64>,
+        sch: usize,
+        hs: &'b mut HStore,
         xps: &'b DeviceBuf<f64>,
-        zps: &'b DeviceBuf<f64>,
+        /// W~ (None: a split store's, formed again after the solve).
+        zps: Option<&'b DeviceBuf<f64>>,
         kacc: &'b mut DeviceBuf<f64>,
         o: usize,
         cc: usize,
@@ -2284,52 +3054,22 @@ mod device {
     struct XWork {
         ep: DeviceBuf<f64>,
         hg: DeviceBuf<f64>,
-        ubuf: DeviceBuf<f64>,
-        rbuf: DeviceBuf<f64>,
+        ubuf: Option<DeviceBuf<f64>>,
+        rbuf: Option<DeviceBuf<f64>>,
     }
 
-    /// The exchange's gather and symmetrized-product kernels for one channel: the device, the
+    /// The exchange's symmetrized-product kernel for one channel: the device, the
     /// sizes and the channel's orbitals C (n x o, `cptr`).
     struct XKernels<'b> {
         gpu: &'b Gpu,
         kr: &'b Kernels,
         n: usize,
-        naux: usize,
         o: usize,
         npk: usize,
         cptr: Arg,
     }
 
     impl XKernels<'_> {
-        /// Rows pa..pa + ns of the 3 n o columns of the stored H (or H~) into `dst` (3 n ns o).
-        fn gather(
-            &self,
-            src: &DeviceBuf<f64>,
-            dst: &mut DeviceBuf<f64>,
-            pa: usize,
-            ns: usize,
-        ) -> Result<(), GpuError> {
-            let (n, o, naux) = (self.n, self.o, self.naux);
-            // SAFETY: hd_gather_h: reads rows pa..pa + ns of the 3 n o columns
-            // (naux each), writes 3 n ns o.
-            unsafe {
-                launch(
-                    self.gpu,
-                    &self.kr.gather_h,
-                    3 * n * ns * o,
-                    &[
-                        Arg::I32(ns as i32),
-                        Arg::I64(n as i64),
-                        Arg::I32(o as i32),
-                        Arg::I32(naux as i32),
-                        Arg::I32(pa as i32),
-                        Arg::buf(src),
-                        Arg::buf_mut(dst),
-                    ],
-                )
-            }
-        }
-
         /// The packed symmetric parts of C_A^T h for the outputs `ys`, times `fct`, at `out`
         /// (output y at y `ystride`; hd_symc).
         fn symc(
@@ -2375,5 +3115,105 @@ mod device {
         hacc: DetAcc,
         /// gamma_PQ of the two-center term.
         gam2: Option<DeviceBuf<f64>>,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The solve's chunks follow the sizes alone: one chunk up to `chunk_bytes` of H (the
+    /// molecules whose H fits it keep the single solve's bits), else the fewest chunks of equal
+    /// rows within it, the last one shorter, covering every row once.
+    #[test]
+    fn h_chunks_follow_the_sizes() {
+        const G: usize = 1 << 30;
+        // u1an39/def2-TZVP: 3 x 1034 rows of 120 x 2556 values, 7.1 GiB: one chunk
+        assert_eq!(h_chunks(3 * 1034, 120, 2556, 8 * G), vec![0..3102]);
+        // ts113/def2-TZVP: 62 GiB in eight chunks of at most 8 GiB
+        let c = h_chunks(3 * 2155, 233, 5520, 8 * G);
+        assert_eq!(c.len(), 8);
+        assert!(c.iter().all(|r| 8 * r.len() * 233 * 5520 <= 8 * G));
+        assert!(c
+            .windows(2)
+            .all(|w| w[0].end == w[1].start && w[0].len() >= w[1].len()));
+        assert_eq!((c[0].start, c[7].end), (0, 3 * 2155));
+        assert!(h_chunks(0, 10, 10, G).is_empty());
+        // more chunks than rows: one row each
+        assert_eq!(h_chunks(3, 1, 1000, 8).len(), 3);
+    }
+
+    /// The store: all of H on the device where its whole workspace fits; else the split store
+    /// with as many leading rows on the device as fit (the host keeping the rest), its device
+    /// workspace within the memory given and growing with the rows it keeps; none where not even
+    /// the split store fits; the Ozaki scheme's workspace left free beside it.
+    #[test]
+    fn the_store_splits_where_the_device_runs_short() {
+        const G: usize = 1 << 30;
+        // ts113's sizes (B3LYP/def2-TZVP: one call of J and exchange, closed shell)
+        let s = HessSizes {
+            nbf: 2155,
+            naux: 5520,
+            natom: 113,
+            nx: 1_500_000,
+            maxq: 9,
+            dense: 24_314,
+            rows: 24_314,
+            mrange: 163,
+            sub_rows: 48_628,
+            rz_bytes: 2 << 30,
+            h_chunk_bytes: H_CHUNK_BYTES,
+            emu_slices: None,
+        };
+        let (ncols, calls) = ([233], [(true, false)]);
+        let full = s.workspace_bytes(&ncols, true, false);
+        // the call's allocations beside its grant stay free too
+        let o = OUTSIDE_GRANT_BYTES;
+        let all = s.store(&ncols, &calls, full + o, None).unwrap();
+        assert_eq!(
+            (all.split, all.host_bytes, all.device_bytes),
+            (None, 0, full)
+        );
+        let row = 8 * 233 * 5520;
+        let h = 3 * 2155 * row;
+        let mut last = 0;
+        for free in [60 * G, 75 * G, 90 * G] {
+            let st = s.store(&ncols, &calls, free, None).unwrap();
+            let kd = st.split.clone().unwrap()[0];
+            assert!(st.device_bytes + o <= free && st.device_bytes < full);
+            assert_eq!(st.host_bytes, h - kd * row);
+            // the most rows that fit
+            assert!(kd == 3 * 2155 || s.split_bytes(&ncols, false, &[kd + 1]) + o > free);
+            assert!(kd >= last);
+            last = kd;
+        }
+        assert!(last > 0);
+        // the split store with no row on the device needs far less than all of it
+        let least = s.split_bytes(&ncols, false, &[0]);
+        assert!(least < full / 2, "{least} of {full}");
+        let least = least + o;
+        assert!(s.store(&ncols, &calls, least - 1, None).is_none());
+        assert_eq!(
+            s.store(&ncols, &calls, least, None).unwrap().split,
+            Some(vec![0])
+        );
+        // the Ozaki scheme's workspace stays free beside the grant: fewer rows on the device
+        let emu = HessSizes {
+            emu_slices: Some(7),
+            ..s
+        };
+        let e = emu.emu_bytes(&ncols);
+        assert!(e > 4 * G, "{e}");
+        let a = s.store(&ncols, &calls, 75 * G, None).unwrap();
+        let b = emu.store(&ncols, &calls, 75 * G, None).unwrap();
+        assert!(b.device_bytes + e + o <= 75 * G && b.host_bytes > a.host_bytes);
+        assert!(emu
+            .store(&ncols, &calls, full + o, None)
+            .unwrap()
+            .split
+            .is_some());
+        // a cap on the device's rows forces the split store even where all of it fits
+        let capped = s.store(&ncols, &calls, usize::MAX, Some(1000)).unwrap();
+        assert_eq!(capped.split, Some(vec![1000]));
     }
 }

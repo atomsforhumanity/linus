@@ -75,6 +75,14 @@ example `systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 <comm
    (cd crates/linus-py && maturin develop --release --extras test)
    PYTHONPATH=crates/linus-py/python pytest crates/linus-py/tests -q
    ```
+   and its types (mypy 2.4.1, as CI): the stub of the compiled module,
+   `crates/linus-py/python/linus/_linus.pyi`, against the build (change it with any
+   `#[pyfunction]`, `#[pymethods]` or module attribute of `crates/linus-py/src/lib.rs`), and the
+   package with that stub, strict (`[tool.mypy]` in `crates/linus-py/pyproject.toml`):
+   ```bash
+   PYTHONPATH=crates/linus-py/python python -m mypy.stubtest linus._linus
+   (cd crates/linus-py && python -m mypy)
+   ```
 3. The validation matrix against the stored reference results (needs the reference
    environment, [reference/README.md](reference/README.md)); exit code 0 and no unexplained
    cells:
